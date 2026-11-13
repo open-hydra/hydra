@@ -612,7 +612,11 @@ contains
       end associate
 
       ! gas inflow mass flow on the inlet faces (MOSE_domain%bc is flat over blocks and faces);
-      ! other records carry no mass flow and leave IGLOO's value alone
+      ! other records carry no mass flow and leave IGLOO's value alone. A solid-propellant grain in its
+      ! inflow mode (ATLAS 502, grain-wall = F: a 404 with srm_inflow) hands the gas mass flux MOSE last
+      ! computed at the face, bc%g_srm = mdot_ref (p/p_ref)^n at the pressure of the boundary cell (its
+      ! mdot_ref already carries 1 - krho_tot, ATLAS), not the flux at p_ref: IGLOO then injects
+      ! krho/(1 - krho_tot) times it.
       do f = 1, 6
         lower = upper + 1
         upper = upper + MOSE_domain%n_bf(b,f)
@@ -626,8 +630,12 @@ contains
           select case (MOSE_domain%bc(i)%type)
           case (401, 402, 405, 406, 407)   ! mdot is the face mass flow MOSE computes [kg/s]
             mdot = MOSE_domain%bc(i)%mdot
-          case (403, 404, 420)             ! mdot is the prescribed mass flux [kg/(s m2)]
-            mdot = MOSE_domain%bc(i)%mdot * IGLOO%geoblock(b)%face(f)%cell(m,n)%area
+          case (403, 404, 420)             ! mdot is the prescribed mass flux [kg/(s m2)], or the burn law's
+            if ( MOSE_domain%bc(i)%srm_inflow ) then
+              mdot = MOSE_domain%bc(i)%g_srm * IGLOO%geoblock(b)%face(f)%cell(m,n)%area
+            else
+              mdot = MOSE_domain%bc(i)%mdot * IGLOO%geoblock(b)%face(f)%cell(m,n)%area
+            end if
           case default
             cycle
           end select
