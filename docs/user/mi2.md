@@ -413,10 +413,11 @@ At each coupling step in which it runs, each condensed solver receives the gas s
 
 - **IGLOO**: the density of each gas species, the velocity, temperature, ratio of specific heats, gas constant,
   viscosity and conductivity; and, on the gas inlet faces, the gas mass flow \(\dot m\) [kg/s] of each face cell,
-  which scales a particle inlet that injects in proportion to the gas (particle boundary 401). The mass flow is the
+  which scales a particle inlet that injects in proportion to the gas (particle boundary 401, or 411: the same inlet whose
+  speed comes from the acceleration length delta instead of the ratio kV). The mass flow is the
   one MOSE computes at the face for gas boundaries 401, 402, 405, 406 and 407, and the prescribed mass flux times the
   face area for 403, 404 and 420 (for a solid-propellant grain in its inflow mode, the burn law's flux at the cell
-  pressure). A particle inlet 401 on a gas boundary of another kind stops the run. When IGLOO solves before MOSE's
+  pressure). A particle inlet 401 or 411 on a gas boundary of another kind stops the run. When IGLOO solves before MOSE's
   first iteration of the run (`MOSE-iter = 0` in the first cycle, or a restart that runs IGLOO first), the coupler
   first has MOSE evaluate the finest grid as an iteration does before its update (fluxes and boundary records, no
   update, no condensed source): the mass flow is then that of the initial field.
@@ -639,7 +640,7 @@ table quotes their characteristic words.
 | setup | `newrun = false with IGLOO, and IGLOO iterates in cycle <c>, a time-accurate cycle` | a cold IGLOO start does not continue a time-accurate run: start a new run from the fields ([restart](#a-restart-that-cannot-be-continued-exactly)) |
 | step | `MOSExIGLOO: IGLOO gasblock <b> extends beyond MOSE's ghosted range` | the gas and particle meshes disagree |
 | step | `record <i> of INPUT/<gas>-bc.txt is of block ...` | gas boundary records out of order |
-| step | `particles injected in proportion to the gas mass flow (particle BC 401) on a gas boundary of kind ...` | |
+| step | `particles injected in proportion to the gas mass flow (particle BC 401 or 411) on a gas boundary of kind ...` | |
 | step | `ICE family <g> (material <m>) loses mass and INPUT/<name>-products.txt has no record for its material` | |
 | step | `ICE handed a non-finite source`; `IGLOO handed a non-finite source`; `IGLOO handed a non-finite Eulerian field` | |
 | re-read | `[ERROR] Required parameter not set: <key>` | see [Reading `input.ini` again](#reading-inputini-again) |

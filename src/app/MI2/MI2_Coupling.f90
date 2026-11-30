@@ -644,8 +644,9 @@ contains
             else
               mdot = abs(MOSE_domain%bc(i)%mdot) * IGLOO%geoblock(b)%face(f)%cell(m,n)%area
             end if
-          case default                     ! no mass flow in the record: a particle inlet that scales with it is refused below
-            if (IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == 401) noFlow = max(noFlow, i)
+          case default                     ! no mass flow in the record: a particle inlet that scales with it (401, or 411,
+                                           ! its variant whose field 2 is the acceleration length delta) is refused below
+            if (any(IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == [401, 411])) noFlow = max(noFlow, i)
             cycle
           end select
           IGLOO%geoblock(b)%face(f)%cell(m,n)%mdotGas = mdot
@@ -655,7 +656,7 @@ contains
         !$OMP END PARALLEL DO
         if (noFlow > 0) then
           write(*,'(A,I0,A,I0,A,I0,A)') E_//'block ', b, ' face ', f, ': particles injected in proportion to '// &
-            'the gas mass flow (particle BC 401) on a gas boundary of kind ', MOSE_domain%bc(noFlow)%type, &
+            'the gas mass flow (particle BC 401 or 411) on a gas boundary of kind ', MOSE_domain%bc(noFlow)%type, &
             ', whose record holds no mass flow'
           error stop 1
         endif
