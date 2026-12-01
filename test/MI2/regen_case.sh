@@ -6,9 +6,8 @@
 # was configured with, the md5 of BCB and ICB, the Fortran compiler of its build, the Python that ran GPB) is printed
 # and kept as atlas-provenance.txt in the scratch copy. With --install the regenerated files are copied into INPUT/,
 # the previous INPUT/ kept as INPUT.pre-regen-<date>-<tag>/ (checked against INPUT/ before anything is installed)
-# with the provenance beside it. A models file of INPUT/ that GPB no longer writes for a phase it wrote (no constant
-# of a burning model is left in the deck) is reported as STALE, and --install removes it from INPUT/ (the backup keeps
-# it): the solvers would read it.
+# with the provenance beside it. A models or products file, of an earlier ATLAS, is reported as STALE, and --install
+# removes it from INPUT/ (the backup keeps it): the solvers stop on a models file.
 # ATLASDIR selects the ATLAS tree (default: the checked-out utils/ATLAS); ATLAS_PYTHON bypasses conda.
 # Byte identity with a stored INPUT/ needs ATLAS built with the compiler that wrote it (gfortran for the cases of this
 # repository): an ifx build of ICB moves the *-ic.tec values by about 5e-9 relative.
@@ -74,8 +73,10 @@ done
 stale=()
 for f in fromATLAStoSolver/*phase.txt; do
   [ -f "$f" ] || continue
-  b=$(basename "$f"); b=${b%phase.txt}models.txt
-  if [ ! -e "fromATLAStoSolver/$b" ] && [ -e "INPUT/$b" ]; then stale+=("$b"); echo "   $b: STALE (in INPUT, GPB writes none now)"; fi
+  for b in models products; do
+    b=$(basename "${f%phase.txt}$b.txt")
+    if [ ! -e "fromATLAStoSolver/$b" ] && [ -e "INPUT/$b" ]; then stale+=("$b"); echo "   $b: STALE (in INPUT, GPB writes none now)"; fi
+  done
 done
 if [ $install = 1 ]; then
   bak=$(mktemp -d "$src/INPUT.pre-regen-$(date +%Y%m%d-%H%M%S)-XXXX") \

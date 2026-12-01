@@ -23,7 +23,7 @@ judging them, and accept the ICE-against-IGLOO comparison on a gas that still mo
 is the same to its printed digits at one and at eight threads. The gate prints W1 and W1b with these values and the
 bounds 1e-8 and 1e-7.
 
-IGLOO's Eulerian field is mollified over +-`mollify-passes` cells (`[IGLOO-General]`, 8 by default; +-1 more with
+IGLOO's Eulerian field is mollified over +-`mollify-passes` cells (`[IGLOO-Numerics]`, 8 by default; +-1 more with
 `gas-order` 2), ICE's is not: `compare_freezing.py` leaves out max(3, passes) cells upstream of IGLOO's first plateau
 cell in T1, the passes read from the case's `input.ini` (on a 3-coupling-step smoke at one thread the plan's 3-cell set
 gives delta 0.045 with 8 passes and 0.006 with `mollify-passes = 0`, bound 0.031), and judges IGLOO's plateau

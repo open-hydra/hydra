@@ -1,9 +1,9 @@
 !> The exchange between MOSE and the two condensed solvers of hydra-MI2.
 !
 !  The gas is the ledger of every exchange. A condensed mass that leaves its solver enters the gas's books at the
-!  solver's energy plus its datum offset; a record of the products file turns it into gas species; a condensed product
-!  of that record born in another solver leaves the gas's books at the receiver's energy plus its own offset. So a
-!  route between two solvers needs no code of its own: it is a record, read from the products file ATLAS writes.
+!  solver's energy plus its datum offset; a record (a reaction of the coupling file) turns it into gas species; a
+!  condensed product of that record born in another solver leaves the gas's books at the receiver's energy plus its own
+!  offset. So a route between two solvers needs no code of its own: it is a record, read from the file ATLAS writes.
 !
 !  Within a coupling step:
 !    MOSExIGLOO, MOSExICE : the gas state a condensed solver steps on
@@ -191,9 +191,9 @@ contains
                          ICE_condensed(:)%combSelect > 0, none, none )
     call Set_Datum_Offsets( IS_ICE, eref, Lv, eref )
 
-    ! the mass ICE's burning materials generate, which ICE makes itself, in the family the record names
+    ! the mass ICE's burning materials generate, which ICE makes itself, in the family of the generated material
     do m = 1, nm
-      if ( .not. chemICE%mat(m)%process%on .or. len_trim(chemICE%mat(m)%process%phase) == 0 ) cycle
+      if ( .not. chemICE%mat(m)%process%generates ) cycle
       call Gen_Family( trim(names(m)), chemICE%mat(m)%process%product, chemICE%mat(m)%process%phase, &
                        chemICE%mat(m)%process%hProduct, gs, dh )
       call set_generation( m, chemICE%mat(m)%process%product, chemICE%mat(m)%process%nuProduct, why )
@@ -333,8 +333,8 @@ contains
       yield = IGLOO%material(m)%carryYield
       ! 1e-7: one formula with two tables of atomic weights that differ in their last digit stays within it
       if ( abs(chemIGLOO%mat(m)%carry%nuProduct - yield) > 1.e-7_R8*yield ) then
-        write(*,'(A,ES15.7,A,ES15.7,A)') E_//'the carry record of IGLOO material '//trim(names(m))//' forms ', &
-          chemIGLOO%mat(m)%carry%nuProduct, ' kg per kg, and its carry row gives yield = ', yield, &
+        write(*,'(A,ES15.7,A,ES15.7,A)') E_//'the carry reaction of IGLOO material '//trim(names(m))//' forms ', &
+          chemIGLOO%mat(m)%carry%nuProduct, ' kg per kg, and IGLOO has yield = ', yield, &
           ': run ATLAS GPB again'
         error stop 1
       endif
@@ -397,7 +397,7 @@ contains
         else
           cycle
         endif
-        if ( .not. rec%on .or. len_trim(rec%phase) == 0 ) cycle
+        if ( .not. rec%generates ) cycle
         if ( .not. hydra_MI2_obj%run_ICE ) then
           write(*,'(A)') E_//who//' generates '//trim(rec%product)//', born in ICE, and ICE is not run'
           error stop 1
@@ -467,8 +467,8 @@ contains
     character(len=:), allocatable :: why
 
     if ( trim(phase) /= trim(ICE_phase_prefix) ) then
-      write(*,'(A)') E_//'the mass '//owner//' generates is born in the phase '//trim(phase)//', and ICE runs '// &
-        'the phase '//trim(ICE_phase_prefix)//': run ATLAS GPB again'
+      write(*,'(A)') E_//'the mass '//owner//' generates is born in the phase of INPUT/'//trim(phase)// &
+        'phase.txt, and ICE runs that of INPUT/'//trim(ICE_phase_prefix)//'phase.txt: run ATLAS GPB again'
       error stop 1
     endif
     gs = birth_family( product, why )
@@ -1129,7 +1129,7 @@ contains
 
 
   !> ICE's sources, the slots exchange_rate reads: the momentum source(2:4) and the energy source(nbase-1) of every
-  !  family, the mass source(1) of a material that converts. And a family whose material has no record in the products
+  !  family, the mass source(1) of a material that converts. And a family whose material has no reaction in the coupling
   !  file that loses mass: ICExMOSE would not hand that mass to the gas.
   subroutine Check_ICE_Sources ( MOSE_domain, ICE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
@@ -1160,7 +1160,7 @@ contains
       enddo
       if (peak > 0._R8) then
         write(*,'(A,I0,A,I0,3A,ES12.4,A)') E_//'ICE family ', g, ' (material ', mat_of(g), &
-          ') loses mass and INPUT/', trim(ICE_phase_prefix), 'products.txt has no record for its material (peak of '// &
+          ') loses mass and INPUT/', trim(ICE_phase_prefix), 'coupling.txt has no reaction for its material (peak of '// &
           'cond_phase%source(1) ', peak, ' kg/(m3 s)): the gas would not receive it'
         error stop 1
       endif

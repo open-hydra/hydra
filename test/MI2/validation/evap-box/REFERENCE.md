@@ -48,7 +48,7 @@ linear between integer-kelvin nodes as `tableValue`, and burnout at m = min(1e-6
 The inputs are T_boil 373.15, Le 1, Y_∞ 0 and α_e 1 from `input.ini`, and L_v, M_v where IGLOO takes them: the
 `Lv` and `Mv` columns ATLAS GPB writes into the properties table for the `psat-vapour` pair (L_v at the droplet
 temperature, linear between the integer-kelvin rows, 2.4383e6 J/kg at 300 K; M_v 18.015), or an
-`[IGLOO-Properties]` value for a table without them (IGLOO refuses both). The p_sat source is the one IGLOO uses:
+value of `input.ini` for a table without them (IGLOO refuses both). The p_sat source is the one IGLOO uses:
 the Psat column when the properties table carries a non-zero one, else Clausius–Clapeyron with L_v(298.15 K).
 
 The independent parts:
@@ -78,7 +78,7 @@ The stop point with d and T frozen is x0 + u0 τ_p = 0.0205463 m: the drop evapo
 ## What `check_reference.py` checks
 
 Two sweeps are checked by default (`--sweeps 0,last`): sweep 0 against the initial gas, and the last sweep
-against `OUTPUT/gas-field.tec`, sampled as `[IGLOO-General] gas-order` says (cell-wise constant at 1; at 2, below).
+against `OUTPUT/gas-field.tec`, sampled as `[IGLOO-Numerics] gas-order` says (cell-wise constant at 1; at 2, below).
 The sweeps in between are not checkable: their gas is not written.
 
 **Gas order 2** (`evap-box-ord2`; IGLOO's default when the key is absent). IGLOO samples the gas on the dual mesh
@@ -124,7 +124,7 @@ source-field identity does not depend on the gas and is always gated.
 - The closures themselves against experiment. They are re-typed, so this verifies the integration path, how the
   pieces combine, the gas sampling and the tabulated p_sat, not whether CEM + LK is right. IGLOO's own suite
   pins the closures (`test_evaporation`, `test_interface_lk`, `mhb98-water`).
-- The vapour already in the gas. IGLOO takes Y_∞ from `[IGLOO-Properties]` (0), not from the local gas, so the
+- The vapour already in the gas. IGLOO takes Y_∞ from `[IGLOO-Evaporation]` (0), not from the local gas, so the
   reference does too.
 - The steady gas field, which has no physical meaning.
 - At gas order 2, a drop that crosses a face of its dual cell: the reference switches cells on the face, IGLOO samples
@@ -139,8 +139,8 @@ source-field identity does not depend on the gas and is always gated.
 
 **Output keys.** The case's `input.ini` sets three keys that change what is written, not what is computed; the first
 two make the lifetimes exact:
-- `[IGLOO-General] out-time = on` adds the parcel time to the exit and trajectory rows;
-- `[IGLOO-General] print-dtime = 1.0e-3` writes a trajectory row at the end of every segment past the next print
+- `[IGLOO-IO] out-time = on` adds the parcel time to the exit and trajectory rows;
+- `[IGLOO-IO] print-dtime = 1.0e-3` writes a trajectory row at the end of every segment past the next print
   time; here that is one final row at the exit mass, which pairs the exit T and time exactly;
 - `[MOSE-IO] sol-diter = 267` divides the run's 801 MOSE iterations, so that the last periodic output was already
   the field of iteration 801, the one the last sweep sampled, when MI2 did not yet write the end-of-run output.

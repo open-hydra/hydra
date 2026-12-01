@@ -9,10 +9,10 @@ argument is test/MI2/cases/ice-exchange, whose check.py gives the readers of the
 
 The Eulerian phase (ICE, [GPB-Phase3], combustion = Beckstead) is a uniform cloud at rest with a frozen source; the
 Lagrangian phase (IGLOO, [GPB-Phase2], combustion = direct) is four steady streams that burn down to their residue.
-Each phase burns into its own species of the gas (its record of INPUT/<phase>-products.txt, "formation"): the
+Each phase burns into its own species of the gas (its reaction of INPUT/<phase>-coupling.txt): the
 Lagrangian one into the species of a-ar.yaml, the Eulerian one into that of a-he.yaml, so each species gains what
 its phase burns and the carrier gains nothing. Closed forms, from input.ini and the INPUT files (V the box volume,
-T_ref = 298.15 K, dh = h298 - h_c(T_ref) of each material, h298 from its record):
+T_ref = 298.15 K, dh = h298 - h_c(T_ref) of each material, h298 from its reaction):
   ICE     mdot = rho pi K-burn X-eff/(2 n) d^(3-n)      M_E = n_p mdot V
           Qc   = n_p Nu pi d k_g (T_g - T_p) V          Q_E = M_E (c T_p + dh - beta q) - Qc
   IGLOO   M_L = SUM mdot (1 - r)                        Q_L = SUM mdot [h_c(T0) + u^2/2 - r h_c(T_end) + (1 - r) dh]
@@ -35,6 +35,8 @@ icebox = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else os.path.join(her
 spec = importlib.util.spec_from_file_location('icebox_check', os.path.join(icebox, 'check.py'))
 ib = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ib)     # read_ini, read_tec, read_table, flint_interp, uniform, NU
+sys.path.insert(0, os.path.join(here, '..', '..'))
+import mi2check as mc      # test/MI2/mi2check.py: reactions
 
 TOL_ICE = 1e-8      # T1  ICE's reported mass and energy rates against the closed forms (measured 1e-14)
 TOL_IGLOO = 1e-9    # T2  IGLOO's (the residue's end state is read with seven figures)
@@ -91,15 +93,6 @@ def at(rows, T, col):
     return rows[lo][col] + (rows[lo + 1.0][col] - rows[lo][col]) * (T - lo)
 
 
-def record(path, material):
-    """The combustion record of a material in <phase>products.txt: (energy word, h298, {species: nu_mass})."""
-    lines = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
-    for i, f in enumerate(lines):
-        if f[0] == 'material' and f[1] == material and f[2] == 'combustion':
-            return f[4], float(f[5]), {g[0]: float(g[1]) for g in lines[i + 1:i + 1 + int(f[3])]}
-    return 'none', 0.0, {}
-
-
 def values(sec, key, n):
     v = [float(x) for x in sec[key].split()]
     return v * n if len(v) == 1 else v
@@ -111,10 +104,9 @@ def main():
     cfg = ib.read_ini(os.path.join(run, 'input.ini'))
     gL, gE, bc = cfg['GPB-Phase2'], cfg['GPB-Phase3'], cfg['IGLOO-BC']
     pL, pE = gL['name'], gE['name']
-    lineL = [l for l in open(os.path.join(run, 'INPUT', pL + '-phase.txt')) if l.startswith('A ')][0]
-    lineE = [l for l in open(os.path.join(run, 'INPUT', pE + '-phase.txt')) if l.startswith('A ')][0]
-    (ok if 'combustion=direct' in lineL and 'combustion=Beckstead' in lineE else ko)(
-        'P  two phases, two models: %s (IGLOO) "%s", %s (ICE) "%s"' % (pL, lineL.split()[2], pE, lineE.split()[2]))
+    mL, mE = cfg['IGLOO-Physics'].get('combustion'), cfg['ICE-Physics'].get('combustion')
+    (ok if mL == 'direct' and mE == 'Beckstead' and cfg['IGLOO-Parameters']['phase'] == pL and cfg['ICE-Parameters']['phase'] == pE else ko)(
+        'P  two phases, two models: %s (IGLOO) %s, %s (ICE) %s' % (pL, mL, pE, mE))
 
     # ---- the gas and the box
     gic = ib.read_tec(os.path.join(run, 'INPUT', 'gas-ic.tec'))
@@ -127,10 +119,10 @@ def main():
     sp = cfg['GPB-Phase1']['species'].split()[0]      # the carrier: the one species of the gas at the start
     order = [l.split()[0] for l in open(os.path.join(run, 'INPUT', 'gas-phase.txt')).read().split('\n')[1:] if l.strip()]
     Wm = {l.split()[0]: float(l.split()[1]) for l in open(os.path.join(run, 'INPUT', 'gas-phase.txt')).read().split('\n')[1:] if l.strip()}
-    enL, h298L, nuL = record(os.path.join(run, 'INPUT', pL + '-products.txt'), 'A')
-    enE, h298E, nuE = record(os.path.join(run, 'INPUT', pE + '-products.txt'), 'A')
+    cL, cE = [mc.reactions(os.path.join(run, 'INPUT', p + '-coupling.txt'), 'A')['combustion'] for p in (pL, pE)]
+    h298L, nuL, h298E, nuE = cL['h298'], cL['gas'], cE['h298'], cE['gas']
     sL, sE = (list(nuL) + ['?'])[0], (list(nuE) + ['?'])[0]
-    (ok if enL == enE == 'formation' and len(nuL) == len(nuE) == 1 and len({sp, sL, sE}) == 3 and sL in order and sE in order else ko)(
+    (ok if len(nuL) == len(nuE) == 1 and len({sp, sL, sE}) == 3 and sL in order and sE in order else ko)(
         'P  each phase burns into its own species of the gas: %s into %s, %s into %s, the carrier %s' % (pL, sL, pE, sE, sp))
     txt = open(log, errors='replace').read()
     g = re.search(r'mass-weighted gas T:\s+(\S+)\s+->\s+(\S+)', txt)

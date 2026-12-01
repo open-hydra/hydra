@@ -16,12 +16,12 @@ lie outside `test/`. Each case's PASS/FAIL lines are left in `<scratch>/<case>.c
 
 | Case | What moves | Judged |
 |---|---|---|
-| `igloo-evap` | IGLOO drops evaporate into the gas (evaporation record) | mass, species, energy books |
+| `igloo-evap` | IGLOO drops evaporate into the gas (an `evaporation` reaction) | mass, species, energy books |
 | `igloo-evap-sa` | the same, the gas RANS (Spalart-Allmaras) | the books; the turbulence variable left alone |
 | `igloo-two-materials` | two IGLOO materials, each into its own species (evaporation, combustion) | each material's mass to its species |
-| `igloo-burn` | IGLOO drops burn into the gas (combustion record) | mass, momentum, heat of reaction, energy against closed forms |
+| `igloo-burn` | IGLOO drops burn into the gas (a `combustion` reaction) | mass, momentum, heat of reaction, energy against closed forms |
 | `igloo-al` | IGLOO aluminium burns, carries its oxide, generates alumina in ICE | mass, species, momentum, energy across the three solvers; number; hand-off |
-| `igloo-al-release` | as `igloo-al`, the carried oxide released into ICE at burnout (release record) | the same |
+| `igloo-al-release` | as `igloo-al`, the carried oxide released into ICE at burnout (a `release` reaction) | the same |
 | `ice-exchange` | ICE drag and heat to the gas, no mass | the frozen source against closed forms |
 | `ice-burn` | ICE drops burn into the gas | mass, heat of reaction, energy against closed forms |
 | `ice-burnout` | ICE drops burn out; what is left at d-burnout is stored and handed whole to the gas | the books of the removal |
@@ -38,9 +38,10 @@ The cases below test what is not a path of mass: the solvers against each other,
 
 | Case | What | Judged |
 |---|---|---|
-| `twins` | one burning section in ICE and in IGLOO (`twins/igloo`): direct, Beckstead, burnout | each its closed forms; the energy per kg and the law constant, ICE against IGLOO |
+| `twins` | one burning material in ICE and in IGLOO (`twins/igloo`): direct, Beckstead, burnout | each its closed forms; the energy per kg and the law constant, ICE against IGLOO |
 | `burnout` | `ice-burnout` with a long step, frozen (one and two ICE steps), cold; `d-stop` beside `d-burnout` | `ice-burnout/check.py` in each mode; the refusal |
-| `routing` | which solver takes which `INPUT/<phase>phase.txt` | exit status and message of 20 decks |
+| `routing` | the phase each solver runs, and the names of the phases | exit status and message of 18 decks |
+| `coupling-file` | `INPUT/<phase>coupling.txt`: one line wrong, missing or repeated at a time | the message, before any step |
 | `ini-reread` | `[HYDRA-IO] ini-diter`: input.ini re-read during the run | OUTPUT byte-identical to the run without |
 | `floor-guard` | the consumed-species guard on rates | no clamp of a legitimate sink; one warning on an empty species |
 | `multigrid` | MOSE's start on its coarse grids and its V cycle, with IGLOO, ICE and the law channels | what each hands the gas on the coarse level against the finest grid; the refusals |

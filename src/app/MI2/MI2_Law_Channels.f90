@@ -264,7 +264,7 @@ contains
       type(law_channel_t), intent(inout) :: c
       type(obj_IGLOO),     intent(in)    :: IGLOO
       if (c%to%at == AT_GAS) call Refuse('a channel ends in ICE or IGLOO: the gas receives a condensed mass through '// &
-                                         'the record of its process (products.txt)')
+                                         'the reaction of its process (the coupling file)')
       if (c%from%at == c%to%at) call Refuse('a channel joins two solvers')
       if (c%law%needsDonor .and. c%from%at == AT_IGLOO) &
         call Refuse('the law '//trim(c%law%name)//' needs the donor''s mass in a cell, which IGLOO does not give')
@@ -292,7 +292,7 @@ contains
                     'second, and a time-accurate MOSE and ICE do not step together')
     end subroutine Check_Route
 
-    !> A condensed end's datum offset: the material's formation enthalpy (a record of products.txt) less the energy its
+    !> A condensed end's datum offset: the material's formation enthalpy (of the coupling file) less the energy its
     !  solver credits it at T_datum_ref.
     real(R8) function Offset ( x, IGLOO )
       use hydraMI2_Chemistry,      only: Formation_Enthalpy, T_datum_ref
@@ -304,7 +304,7 @@ contains
       real(R8) :: h, pk(5)
       Offset = 0._R8
       if (.not. Formation_Enthalpy(x%name, h)) &
-        call Refuse(trim(x%name)//' has no formation enthalpy in products.txt (no record names it): the coupler '// &
+        call Refuse(trim(x%name)//' has no formation enthalpy in the coupling files (no reaction names it): the coupler '// &
                     'cannot book its energy against the gas''s')
       if (.not. hydra_MI2_obj%datum_correction) return
       if (x%at == AT_ICE) then

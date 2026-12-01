@@ -319,7 +319,7 @@ contains
 
   !> After every solver's setup: a cycle that advances MOSE and ICE together while either is time-accurate (they do
   !  not share a time step) and the Eulerian coupling of an IGLOO material that converts are refused; a material both
-  !  condensed solvers carry and burn differently by their sections' defaults is warned about.
+  !  condensed solvers run and burn with two models is warned about.
   subroutine Check_Coupled_Inputs ( IGLOO )
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
@@ -348,68 +348,32 @@ contains
       error stop 1
     endif
 
-    if ( hydra_MI2_obj%run_ICE .and. hydra_MI2_obj%run_IGLOO ) call Check_Burning_Defaults( IGLOO )
+    if ( hydra_MI2_obj%run_ICE .and. hydra_MI2_obj%run_IGLOO ) call Check_Burning_Models( IGLOO )
 
   end subroutine Check_Coupled_Inputs
 
 
-  !> A material name that ICE and IGLOO both carry and burn differently, where a phase file does not say the model
-  !  (no combustion token on the material line: the solver's section decided): a warning.
-  subroutine Check_Burning_Defaults ( IGLOO )
-    use ICE_Global_m,       only: ICE_phase_prefix
+  !> A warning for each material that ICE and IGLOO both run and burn with two models.
+  subroutine Check_Burning_Models ( IGLOO )
     use ICE_Config_Types_m, only: ICE_condensed => obj_condensed
     use IGLOO_module,       only: obj_IGLOO
-    use IGLOO_variables,    only: IGLOO_phase_prefix
     implicit none
     type(obj_IGLOO), intent(in) :: IGLOO
     ! the two solvers number their models alike (COMB_BECKSTEAD = 1, COMB_DIRECT = 2)
-    character(len=9), parameter :: WORD(0:2) = ['none     ', 'Beckstead', 'direct   ']
+    character(len=9), parameter :: MODEL(0:2) = ['none     ', 'Beckstead', 'direct   ']
     integer :: mi, mg
-    logical :: saidICE, saidIGLOO
 
     do mi = 1, size(ICE_condensed)
       do mg = 1, size(IGLOO%material)
         if ( trim(adjustl(ICE_condensed(mi)%name)) /= trim(adjustl(IGLOO%material(mg)%matName)) ) cycle
         if ( IGLOO%material(mg)%ngroups == 0 ) cycle
         if ( ICE_condensed(mi)%combSelect == IGLOO%material(mg)%combSelect ) cycle
-        saidICE   = Line_Says_Model( 'INPUT/'//trim(ICE_phase_prefix)//'phase.txt',   ICE_condensed(mi)%name )
-        saidIGLOO = Line_Says_Model( 'INPUT/'//trim(IGLOO_phase_prefix)//'phase.txt', IGLOO%material(mg)%matName )
-        if ( saidICE .and. saidIGLOO ) cycle
         write(*,'(A)') ' [WARNING] MI2: material '//trim(adjustl(ICE_condensed(mi)%name))//' burns as '// &
-          trim(WORD(ICE_condensed(mi)%combSelect))//' in ICE and as '//trim(WORD(IGLOO%material(mg)%combSelect))// &
-          ' in IGLOO, and '//trim(merge('neither phase file says    ', 'one phase file does not say', &
-          .not. (saidICE .or. saidIGLOO)))//' its model: the solver''s section decided. Write combustion in both '// &
-          '[GPB-Phase*] sections (none for a material that does not burn) to say it is meant'
+          trim(MODEL(ICE_condensed(mi)%combSelect))//' in ICE and as '//trim(MODEL(IGLOO%material(mg)%combSelect))// &
+          ' in IGLOO (combustion in [ICE-Physics] and in [IGLOO-Physics])'
       enddo
     enddo
 
-  contains
-
-    !> True when the line of the material in a phase file carries a combustion token.
-    logical function Line_Says_Model ( file, material ) result(says)
-      character(len=*), intent(in) :: file, material
-      character(len=1024) :: line
-      character(len=64)   :: first
-      integer :: u, ios
-      logical :: exists
-
-      says = .false.
-      inquire(file=file, exist=exists)
-      if ( .not. exists ) return
-      open(newunit=u, file=file, status='old', action='read')
-      read(u,'(A)',iostat=ios) line                 ! the type word
-      do
-        read(u,'(A)',iostat=ios) line
-        if ( ios /= 0 ) exit
-        read(line,*,iostat=ios) first
-        if ( ios /= 0 ) cycle
-        if ( trim(first) /= trim(adjustl(material)) ) cycle
-        says = index(line, ' combustion=') > 0
-        exit
-      enddo
-      close(u)
-    end function Line_Says_Model
-
-  end subroutine Check_Burning_Defaults
+  end subroutine Check_Burning_Models
 
 end module hydraMI2_Read_Ini

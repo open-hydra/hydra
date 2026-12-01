@@ -39,7 +39,7 @@ For a gas carrying drops or particles (MOSE with ICE and/or IGLOO):
 figaro hydra-MI2 -p 8 solve
 ```
 
-See [Multiphase Coupling](mi2.md) for its case directory, phase routing and coupling schedule.
+See [Multiphase Coupling](mi2.md) for its case directory, phases and coupling schedule.
 
 ### B. Single solver through Hydra CLI
 

@@ -64,7 +64,7 @@ f403z=$(flux "$d/run/OUTPUT/part-field.tec"); echo "  403 (gp=0) inlet-column co
 python3 -c "import sys; a,b=float('$f401'),float('$f403z'); sys.exit(0 if b < 0.5*a else 1)" && ok "gp = 0 drains the inlet column" || ko "gp = 0 did not drain the inlet column"
 
 # --- group-count warning ---
-d=$(mk groups); sed -i '2s/ 1$/ 2/' "$d/INPUT/part-phase.txt"; sed -n 1,2p "$d/INPUT/part-phase.txt"
+d=$(mk groups); sed -i '2s/^A 1 /A 2 /' "$d/INPUT/part-phase.txt"; sed -n 1,2p "$d/INPUT/part-phase.txt"
 bash "$M2/run_case.sh" "$d" "$d/run" 1 "$d/run.log" "$exe" > /dev/null 2>&1; rc=$?
 grep -q "phase.txt declares 2 population(s) over 1 material(s), but \[ICE-Family\*\] defines" "$d/run.log" && ok "group-count mismatch warned" || ko "group-count mismatch not warned"
 

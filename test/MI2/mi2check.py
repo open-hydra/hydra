@@ -153,17 +153,24 @@ def at(rows, T):
     return rows[lo] if T == lo else rows[lo] + (rows[lo + 1.0] - rows[lo]) * (T - lo)
 
 
-def records(path, material):
-    """The records of a material in a products.txt (material <name> <kind> <terms> <datum> <h298> [tail], then the
-    terms): {kind: {'gas': {species: nu}, 'h298', 'tail'}}. The tail: product, nu, h298 (and phase of a generated
-    product) of a combustion, carry or release."""
-    lines = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
-    out = {}
-    for i, f in enumerate(lines):
-        if f[0] == 'material' and f[1] == material:
-            n = int(f[3])
-            out[f[2]] = {'h298': float(f[5]), 'tail': f[6:],
-                         'gas': {t[0]: float(t[1]) for t in lines[i + 1:i + 1 + n]}}
+def reactions(path, material):
+    """The reactions of a material in a coupling file, {process: {'h298': its enthalpy [J/kg] or None, 'gas': {species:
+    kg/kg}, 'oxidiser': {species: weight}, 'product': (material, kg/kg, h298, the phase it is born in or None when the
+    drop carries it), or None}}."""
+    out, cur = {}, None
+    for line in open(path):
+        f = line.split()
+        if not f or f[0].startswith('#'):
+            continue
+        keys = dict(t.split('=', 1) for t in f[1:] if t.startswith(('h298=', 'phase=')))
+        if f[0] == 'reaction':
+            cur = {'h298': float(keys['h298']) if 'h298' in keys else None, 'gas': {}, 'oxidiser': {}, 'product': None}
+            if f[1] == material:
+                out[f[2]] = cur
+        elif cur is not None and f[0] in ('gas', 'oxidiser'):
+            cur[f[0]][f[1]] = float(f[2])
+        elif cur is not None and f[0] in ('generated', 'carried'):
+            cur['product'] = (f[1], float(f[2]), float(keys['h298']), keys.get('phase'))
     return out
 
 

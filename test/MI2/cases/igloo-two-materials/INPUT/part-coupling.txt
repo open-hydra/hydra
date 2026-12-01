@@ -1,0 +1,15 @@
+# ATLAS GPB: what the mass of a condensed material becomes, per kg of it, for hydra-MI2.
+# Generated: edit the INI and run ATLAS GPB again.
+# particle-mechanism: c-o2 (./c-o2.yaml)
+format 1
+gas phase=gas
+species CO2 H2O N2 O2
+
+# water -> H2O
+reaction water evaporation
+  gas H2O 1.0000000000e+00
+
+# C(gr) + O2 => CO2
+reaction C(gr) combustion h298=8.3099420337e-04
+  gas O2 -2.6640579469e+00
+  gas CO2 3.6640579469e+00

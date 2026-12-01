@@ -17,7 +17,7 @@ capacity ICE forms, Nu = 2 the Stokes heat law):
   F      = (rho_p (u_p - u_g)/tau + n_p mdot u_p) V              force on the gas, with the momentum of the burnt mass [N]
   W      = rho_p u_p (u_p - u_g)/tau V                           drag work [W]
   dh     = h298 - c T_ref, T_ref = 298.15 K                      datum offset: h298 the material's enthalpy on the gas's
-                                                                 scale, from the record of INPUT/part-products.txt [J/kg]
+                                                                 scale, from the reaction of INPUT/part-coupling.txt [J/kg]
   Q      = W + M (c T_p + |u_p|^2/2 + dh)                        energy to the gas [W]
 The heat of reaction Q_r = h298 - SUM nu h_s(T_ref) is inside dh: the gas receives the species of the record.
 For combustion = Beckstead (the drop keeps beta q-comb per kg burnt and exchanges heat as an inert one):
@@ -40,6 +40,8 @@ here = os.path.dirname(os.path.abspath(__file__))
 icebox = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else os.path.join(here, '..', 'ice-exchange')
 sys.path.insert(0, icebox)
 import check as ib          # test/MI2/cases/ice-exchange/check.py: read_ini, read_tec, read_table, flint_interp, uniform, parse_report, judge
+sys.path.insert(0, os.path.join(here, '..', '..'))
+import mi2check as mc      # test/MI2/mi2check.py: reactions
 
 TOL_M = 1e-8        # B1  reported mass rate against the closed form, and the gas mass gain against M t
 TOL_Q = 1e-8        # B2  reported energy rate against the closed form
@@ -68,16 +70,6 @@ def thermo_at(path, T):
     return a[1] + (b[1] - a[1]) * (T - lo), a[2] + (b[2] - a[2]) * (T - lo)
 
 
-def record(path, material):
-    """The combustion record of a material in <phase>products.txt: (energy word, h298, {species: nu_mass})."""
-    lines = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
-    for i, f in enumerate(lines):
-        if f[0] == 'material' and f[1] == material and f[2] == 'combustion':
-            return f[4], float(f[5]), {g[0]: float(g[1]) for g in lines[i + 1:i + 1 + int(f[3])]}
-    ib.ko('P  no combustion record of %s in %s' % (material, path))
-    return 'none', 0.0, {}
-
-
 def log_number(txt, pattern):
     m = re.search(pattern, txt)
     return float(m.group(1)) if m else None
@@ -89,21 +81,17 @@ def main():
     cfg = ib.read_ini(os.path.join(run, 'input.ini'))
     rho_mat = float(cfg['GPB-Phase2']['rho'])
     c_mat = float(cfg['GPB-Phase2']['cp'])
-    phys, gpb = cfg['ICE-Physics'], cfg['GPB-Phase2']
-
-    def key(name, default=None):
-        """A burning key: the material's ([GPB-Phase2], which GPB writes to the phase and models files), else [ICE-Physics]."""
-        return gpb.get(name, phys.get(name, default))
-    model = key('combustion')
+    gpb = cfg['GPB-Phase2']             # the constants of the burning, which GPB writes to the phase file
+    model = cfg['ICE-Physics'].get('combustion')
     if model not in ('direct', 'Beckstead'):
         ib.ko('P  the case names no burning model (combustion = %s)' % model)
-    q, d_res = float(key('q-comb')), float(key('d-stop'))
+    q, d_res = float(gpb['q-comb']), float(gpb['d-stop'])
     beta = 0.0
     if model == 'direct':
-        Lv, Tb = float(phys.get('latent-heat')), float(key('T-burn', phys.get('boiling-temperature')))
+        Lv, Tb = float(cfg['ICE-Phase']['latent-heat']), float(gpb['T-burn'])
     else:
-        Kb, nb, Xe = float(key('K-burn')), float(key('n-burn', 1.8)), float(key('X-eff', 1.0))
-        Tb, beta = float(key('T-ign', 2350.0)), float(key('beta-part', 0.0))
+        Kb, nb, Xe = float(gpb['K-burn']), float(gpb['n-burn']), float(gpb['X-eff'])
+        Tb, beta = float(gpb['T-ign']), float(gpb['beta-part'])
     ncyc = len(cfg['HYDRA-Parameters']['MOSE-iter'].split())
 
     gic = ib.read_tec(os.path.join(run, 'INPUT', 'gas-ic.tec'))
@@ -145,9 +133,10 @@ def main():
     M_an = n_p * mdot * Vbox
     F_an = (rho_p * slip / tau + n_p * mdot * up) * Vbox
     W_an = rho_p * float(np.dot(up, slip)) / tau * Vbox
-    energy, h298, nu = record(os.path.join(run, 'INPUT', 'part-products.txt'), gpb.get('material', 'A'))
-    (ib.ok if energy == 'formation' and list(nu) == [cfg['GPB-Phase1']['species'].split()[0]] else ib.ko)(
-        'P  the record of the material is "%s" and gives the one species of the gas (%s)' % (energy, ' '.join(nu)))
+    comb = mc.reactions(os.path.join(run, 'INPUT', 'part-coupling.txt'), gpb.get('material', 'A'))['combustion']
+    h298, nu = comb['h298'], comb['gas']
+    (ib.ok if list(nu) == [cfg['GPB-Phase1']['species'].split()[0]] else ib.ko)(
+        'P  the material burns into the one species of the gas (%s)' % ' '.join(nu))
     Qr = h298 - h_ref
     dh = h298 - c_mat * T_REF
     Q_an = W_an + M_an * (c_mat * Tp + 0.5 * float(np.dot(up, up)) + dh - beta * q) - Qc

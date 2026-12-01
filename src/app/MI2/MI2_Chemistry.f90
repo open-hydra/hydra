@@ -1,11 +1,12 @@
 !> What the mass a condensed material loses becomes. ATLAS GPB writes, for each condensed phase,
-!  INPUT/<prefix>products.txt: per material the records of the processes it can run, each a reaction:
-!    evaporation  the material -> its vapour                                    (energy word "latent")
-!    combustion   the material [+ gas species] -> gas species [+ a generated mass, born in an ICE family]
+!  INPUT/<prefix>coupling.txt: the reactions of its materials, at most one per material and process:
+!    evaporation  the material -> its vapour
+!    combustion   the material [+ gas species] -> gas species [+ a generated mass, born in an ICE family], and the
+!                 oxidisers of the burning rate
 !    carry        the material [+ gas species] -> gas species + the carried material, which stays on the drop
 !    release      a carried material handed to the gas at burnout -> gas species [+ a generated mass]
-!  This module reads the records a solver's materials use into one table per solver (chemIGLOO, chemICE) and holds
-!  each material's enthalpy-datum offset. Built at setup, read-only after.
+!  This module reads the reactions a solver's materials use, its records, into one table per solver (chemIGLOO,
+!  chemICE) and holds each material's enthalpy-datum offset. Built at setup, read-only after.
 module hydraMI2_Chemistry
   use iso_fortran_env, only: R8 => real64
 
@@ -22,14 +23,20 @@ module hydraMI2_Chemistry
   !> Reference temperature of the datum offsets (FLINT standard state).
   real(R8), parameter :: T_datum_ref = 298.15_R8
 
-  !> One record: per kg of the material it consumes, nu(s) kg of gas species s (< 0 consumed) and nuProduct kg of the
-  !  condensed product (the carried material of a carry record, else a generated mass born in the ICE phase `phase`).
-  !  h298 and hProduct: the formation-inclusive enthalpies at T_datum_ref of the material and of the product. dhProduct:
-  !  the product's datum offset in the solver that receives it (set by the coupler).
+  !> The format of the coupling file this module reads, and the longest word of it.
+  integer, parameter :: FILE_FORMAT = 1, WORD = 64
+
+  !> One record, a reaction of the coupling file: per kg of the material it consumes, nu(s) kg of gas species s (< 0
+  !  consumed) and nuProduct kg of the condensed product (the carried material of a carry reaction, else a generated
+  !  mass born in the ICE phase of prefix `phase`). evaporates: it is the material's evaporation. oxidiser(s): the
+  !  weight of gas species s in the burning rate (0: none). h298 and hProduct: the formation-inclusive enthalpies at
+  !  T_datum_ref of the material (a reaction that is not an evaporation) and of the product. dhProduct: the product's
+  !  datum offset in the solver that receives it (set by the coupler).
   type :: record_t
-    logical  :: on = .false., latent = .false.
-    real(R8), allocatable :: nu(:)
-    character(len=64) :: product = '', phase = ''
+    logical  :: on = .false., evaporates = .false., generates = .false.
+    real(R8), allocatable :: nu(:), oxidiser(:)
+    character(len=WORD)   :: product = ''
+    character(len=WORD+1) :: phase = ''
     real(R8) :: nuProduct = 0._R8, hProduct = 0._R8, h298 = 0._R8, dhProduct = 0._R8
   end type record_t
 
@@ -37,8 +44,8 @@ module hydraMI2_Chemistry
   !  datum offset (its formation-inclusive enthalpy less the one its solver credits, at T_datum_ref); h298 that
   !  enthalpy, when a record of its own gives it (known).
   type :: material_chem_t
-    character(len=64) :: name = ''
-    type(record_t)    :: process, carry, release
+    character(len=WORD) :: name = ''
+    type(record_t)      :: process, carry, release
     real(R8)          :: dh = 0._R8, h298 = 0._R8
     logical           :: known = .false.
   end type material_chem_t
@@ -67,30 +74,35 @@ contains
   end function Table
 
 
-  !> Read INPUT/<prefix>products.txt for solver which. Each material keeps the records it uses: its process (combustion
-  !  if it burns, else evaporation if it evaporates), its carry record when it carries a material, its release record
-  !  when a material carrying it hands it to the gas at burnout (released). Stops on a record that is missing or does
-  !  not close the mass, a file of another gas phase, an unknown material or species.
+  !> Read INPUT/<prefix>coupling.txt for solver which. Each material keeps the reactions it uses: its process
+  !  (combustion if it burns, else evaporation if it evaporates), its carry when it carries a material, its release when
+  !  a material carrying it hands it to the gas at burnout (released). Stops on a line it does not know, a value missing,
+  !  repeated or out of range, a file of another gas phase or format, a material or species that is not there, a
+  !  reaction that does not close the mass, and a reaction that is needed and missing.
   subroutine Load_Chemistry ( which, prefix, names, evaporates, burns, carries, released )
-    use FLINT_Lib_Thermodynamic, only: ns
+    use FLINT_Lib_Thermodynamic, only: ns, species_names
     use MOSE_Global_m,           only: MOSE_phase_prefix
     integer,          intent(in) :: which
     character(len=*), intent(in) :: prefix, names(:)
     logical,          intent(in) :: evaporates(:), burns(:), carries(:), released(:)
+    integer, parameter :: MAXW = 16
+    character(len=11), parameter :: PROCESSES(4) = ['evaporation', 'combustion ', 'carry      ', 'release    ']
     type(solver_chem_t), pointer :: t
-    type(record_t)      :: r
-    character(len=512)  :: line
-    character(len=64)   :: key, mname, proc, enword, gpref, spname
-    character(len=256)  :: fname
-    integer  :: u, ios, m, s, k, nterm, nsfile
-    real(R8) :: cmass, cmole
-    logical  :: exists, gasline
+    type(record_t)        :: r
+    character(len=1024)   :: line
+    character(len=WORD)   :: w(MAXW)
+    character(len=256)    :: fname
+    integer, allocatable  :: seen(:,:)            ! the line of each material's reaction, per process (0: none)
+    logical, allocatable  :: given(:)             ! the gas species that the reaction being read has a gas line for
+    integer :: u, ios, m, nw, nline, nspecies, proc
+    logical :: exists, hasFormat, hasGas
 
     t => Table(which)
-    fname  = 'INPUT/'//trim(prefix)//'products.txt'
+    fname  = 'INPUT/'//trim(prefix)//'coupling.txt'
     t%file = fname
     if (allocated(t%mat)) deallocate(t%mat)
-    allocate(t%mat(size(names)))
+    allocate(t%mat(size(names)), seen(size(names), size(PROCESSES)), given(ns))
+    seen = 0
     do m = 1, size(names)
       t%mat(m)%name = adjustl(names(m))
     enddo
@@ -101,68 +113,51 @@ contains
         if (evaporates(m) .or. burns(m) .or. carries(m)) then
           write(*,'(A)') E_//trim(SOLVER(which))//' material '//trim(t%mat(m)%name)//' converts and '//trim(fname)// &
             ' is missing: run ATLAS GPB, which writes it'
+          inquire(file='INPUT/'//trim(prefix)//'products.txt', exist=exists)
+          if (exists) write(*,'(A)') '        INPUT/'//trim(prefix)//'products.txt is of an earlier ATLAS: '// &
+            'the coupling file replaces it'
           error stop 1
         endif
       enddo
       return
     endif
 
-    gasline = .false.
+    hasFormat = .false.; hasGas = .false.
+    nspecies = 0; nline = 0
+    proc = 0                                      ! no reaction is being read
     open(newunit=u, file=fname, status='old', action='read')
     do
-      call Next_Line(u, line, ios); if (ios /= 0) exit
-      read(line,*) key
-      select case (trim(key))
-      case ('gas')
-        read(line,*,iostat=ios) key, gpref, nsfile
-        if (ios == 0 .and. trim(gpref) == '-') gpref = ''
-        if (ios /= 0 .or. trim(gpref) /= trim(MOSE_phase_prefix) .or. nsfile /= ns) &
-          call Bad('was written for another gas phase')
-        gasline = .true.
-      case ('material')
-        r = record_t()
-        allocate(r%nu(ns), source=0._R8)
-        read(line,*,iostat=ios) key, mname, proc, nterm, enword, r%h298
-        if (ios /= 0) call Bad('holds a record that does not read "material <name> <process> <terms> <energy> <h298>"')
-        ! the tail: the condensed product, then the phase a generated mass is born in
-        read(line,*,iostat=ios) key, mname, proc, nterm, enword, r%h298, r%product, r%nuProduct, r%hProduct, r%phase
-        if (ios /= 0) then
-          r%phase = ''
-          read(line,*,iostat=ios) key, mname, proc, nterm, enword, r%h298, r%product, r%nuProduct, r%hProduct
-          if (ios /= 0) then
-            r%product = ''; r%nuProduct = 0._R8; r%hProduct = 0._R8
-          endif
-        endif
-        r%latent = trim(enword) == 'latent'
-        m = Material_Index(mname)
-        do k = 1, nterm
-          call Next_Line(u, line, ios)
-          if (ios /= 0) call Bad('ends before the terms of the record of '//trim(mname))
-          read(line,*,iostat=ios) spname, cmass, cmole
-          if (ios /= 0) call Bad('holds a term that does not read "<species> <nu_mass> <nu_mole>"')
-          s = Species_Index(spname)
-          r%nu(s) = r%nu(s) + cmass
-        enddo
-        r%on = .true.
-        select case (trim(proc))
-        case ('none')
-        case ('evaporation')
-          if (evaporates(m) .and. .not. burns(m)) call Keep(t%mat(m)%process)
-        case ('combustion')
-          if (burns(m)) call Keep(t%mat(m)%process)
-        case ('carry')
-          if (carries(m)) call Keep(t%mat(m)%carry)
-        case ('release')
-          if (released(m)) call Keep(t%mat(m)%release)
-        case default
-          call Bad('names the process "'//trim(proc)//'"')
+      read(u,'(A)',iostat=ios) line
+      if (ios /= 0) exit
+      nline = nline + 1
+      if (len_trim(line) == len(line)) call Bad('is too long')
+      call Split()
+      if (nw == 0) cycle
+      if (.not. hasFormat) then
+        call Read_Format()
+      elseif (trim(w(1)) == 'reaction') then
+        call End_Reaction()
+        call Open_Reaction()
+      elseif (proc == 0) then
+        select case (trim(w(1)))
+        case ('gas');     call Read_Gas()
+        case ('species'); call Read_Species()
+        case default;     call Bad('"'//trim(w(1))//'" is not a line of the head: format, gas or species')
         end select
-      case default
-        call Bad('holds the line "'//trim(key)//'"')
-      end select
+      else
+        select case (trim(w(1)))
+        case ('gas');       call Read_Term()
+        case ('oxidiser');  call Read_Oxidiser()
+        case ('generated'); call Read_Product( .true. )
+        case ('carried');   call Read_Product( .false. )
+        case default;       call Bad('"'//trim(w(1))//'" is not a line of a reaction: gas, oxidiser, generated or carried')
+        end select
+      endif
     enddo
     close(u)
-    if (.not. gasline) call Bad('has no "gas" line')
+    if (.not. hasFormat) call Bad_File('is empty')
+    call End_Reaction()
+    call Check_Head()
 
     do m = 1, size(names)
       if ((evaporates(m) .or. burns(m)) .and. .not. t%mat(m)%process%on) &
@@ -174,14 +169,223 @@ contains
 
   contains
 
-    !> The record read becomes slot rec, once, and closes the mass.
-    subroutine Keep ( rec )
-      type(record_t), intent(inout) :: rec
-      if (rec%on) call Bad('holds two '//trim(proc)//' records for '//trim(mname))
-      if (abs(sum(r%nu) + r%nuProduct - 1._R8) > 1.e-8_R8) &
-        call Bad('holds a '//trim(proc)//' record of '//trim(mname)//' that does not close the mass')
-      rec = r
-    end subroutine Keep
+    !> The words of the line, w(1:nw), separated by blanks or tabs; none of a comment.
+    subroutine Split ()
+      integer :: i, i0
+      nw = 0
+      i  = 1
+      do
+        do while (i <= len_trim(line))
+          if (.not. Is_Blank(line(i:i))) exit
+          i = i + 1
+        enddo
+        if (i > len_trim(line)) return
+        if (nw == 0 .and. line(i:i) == '#') return
+        i0 = i
+        do while (i <= len_trim(line))
+          if (Is_Blank(line(i:i))) exit
+          i = i + 1
+        enddo
+        if (nw == MAXW) call Bad('has too many words')
+        if (i - i0 > WORD) call Bad('holds the word "'//line(i0:i-1)//'", which is too long')
+        nw = nw + 1
+        w(nw) = line(i0:i-1)
+      enddo
+    end subroutine Split
+
+    !> A blank, a tab or the carriage return of a file written on Windows.
+    pure logical function Is_Blank ( c )
+      character(len=1), intent(in) :: c
+      Is_Blank = c == ' ' .or. c == achar(9) .or. c == achar(13)
+    end function Is_Blank
+
+    !> Stops unless the line has n words.
+    subroutine Words ( n, form )
+      integer,          intent(in) :: n
+      character(len=*), intent(in) :: form
+      if (nw /= n) call Bad('does not read "'//form//'"')
+    end subroutine Words
+
+    !> The finite number a word gives. A word that is not one number is refused before the read, which would take
+    !  "1,5" as 1 and "1/2" as 1.
+    real(R8) function Number ( text ) result(x)
+      use ieee_arithmetic, only: ieee_is_finite
+      character(len=*), intent(in) :: text
+      x = 0._R8
+      ios = 1
+      if (len_trim(text) > 0 .and. verify(trim(text), '0123456789+-.eEdD') == 0) read(text,*,iostat=ios) x
+      if (ios == 0) then
+        if (ieee_is_finite(x)) return
+      endif
+      call Bad('holds "'//trim(text)//'", which is not a number')
+    end function Number
+
+    !> The value of key=value among the words from the first-th on ('' when it is not there); a key that is not one
+    !  of `known` (blank-separated) stops the run, as a key given twice.
+    function Value_Of ( key, first, known ) result(v)
+      character(len=*), intent(in) :: key, known
+      integer,          intent(in) :: first
+      character(len=WORD) :: v
+      integer :: k, e, n
+      v = ''
+      n = 0
+      do k = first, nw
+        e = index(w(k), '=')
+        if (e < 2) call Bad('holds "'//trim(w(k))//'", which does not read key=value')
+        if (index(' '//known//' ', ' '//w(k)(:e-1)//' ') == 0) call Bad('holds the key "'//w(k)(:e-1)//'": not one of '//known)
+        if (w(k)(:e-1) /= key) cycle
+        n = n + 1
+        v = w(k)(e+1:)
+        if (len_trim(v) == 0) call Bad('gives no value to '//key)
+      enddo
+      if (n > 1) call Bad('gives '//key//' twice')
+    end function Value_Of
+
+    !> The value of a key that must be there.
+    function Required ( key, first, known ) result(v)
+      character(len=*), intent(in) :: key, known
+      integer,          intent(in) :: first
+      character(len=WORD) :: v
+      v = Value_Of(key, first, known)
+      if (len_trim(v) == 0) call Bad('has no '//key//'=')
+    end function Required
+
+    !> The output prefix of a phase name of the file ('-': a phase without a name).
+    function Prefix_Of ( phase ) result(p)
+      character(len=*), intent(in) :: phase
+      character(len=WORD+1) :: p
+      p = ''
+      if (trim(phase) /= '-') p = trim(phase)//'-'
+    end function Prefix_Of
+
+    subroutine Read_Format ()
+      character(len=4) :: num
+      write(num,'(I0)') FILE_FORMAT
+      if (nw /= 2 .or. trim(w(1)) /= 'format') call Bad('is the first one and does not read "format '//trim(num)//'"')
+      if (trim(w(2)) /= trim(num)) call Bad('gives the format '//trim(w(2))//', and this hydra reads the format '//trim(num))
+      hasFormat = .true.
+    end subroutine Read_Format
+
+    subroutine Read_Gas ()
+      character(len=WORD) :: phase
+      call Words(2, 'gas phase=<name>')
+      if (hasGas) call Bad('is a second gas line before the reactions')
+      phase = Required('phase', 2, 'phase')
+      if (trim(Prefix_Of(phase)) /= trim(MOSE_phase_prefix)) &
+        call Bad('names the gas phase "'//trim(phase)//'", and MOSE runs INPUT/'//trim(MOSE_phase_prefix)//'phase.txt')
+      hasGas = .true.
+    end subroutine Read_Gas
+
+    !> The species are the gas's, all of them and in its order.
+    subroutine Read_Species ()
+      integer :: k
+      if (nw < 2) call Bad('names no species')
+      do k = 2, nw
+        nspecies = nspecies + 1
+        if (nspecies > ns) call Bad('names more species than the gas phase has: the file is of another gas')
+        if (trim(adjustl(species_names(nspecies))) /= trim(w(k))) &
+          call Bad('names the species '//trim(w(k))//' where the gas phase has '// &
+                   trim(adjustl(species_names(nspecies)))//': the file is of another gas')
+      enddo
+    end subroutine Read_Species
+
+    !> The gas phase the reactions are written for has been read whole.
+    subroutine Check_Head ()
+      if (.not. hasGas) call Bad_File('has no gas line before its reactions')
+      if (nspecies /= ns) call Bad_File('names fewer species than the gas phase has: it is of another gas')
+    end subroutine Check_Head
+
+    !> A reaction line: the record is reset and its lines follow.
+    subroutine Open_Reaction ()
+      character(len=*), parameter :: FORM = 'reaction <material> <process> [h298=<J/kg>]'
+      character(len=WORD) :: h
+      integer :: k
+      call Check_Head()
+      if (nw < 3 .or. nw > 4) call Bad('does not read "'//FORM//'"')
+      m = Material_Index(w(2))
+      do k = 1, size(PROCESSES)
+        if (trim(PROCESSES(k)) == trim(w(3))) proc = k
+      enddo
+      if (.not. any(PROCESSES == w(3))) call Bad('names the process "'//trim(w(3))//'"')
+      if (seen(m, proc) > 0) call Bad('is a second '//trim(w(3))//' reaction of '//trim(w(2)))
+      seen(m, proc) = nline
+      r = record_t()
+      allocate(r%nu(ns), r%oxidiser(ns), source=0._R8)
+      given = .false.
+      r%evaporates = trim(w(3)) == 'evaporation'
+      h = Value_Of('h298', 4, 'h298')
+      if (r%evaporates) then
+        if (len_trim(h) > 0) call Bad('gives h298 to an evaporation, whose energy is the vapour''s and the latent heat')
+      else
+        if (len_trim(h) == 0) call Bad('has no h298=')
+        r%h298 = Number(h)
+      endif
+    end subroutine Open_Reaction
+
+    !> gas <species> <kg/kg>: what the reaction gives the gas, or takes from it.
+    subroutine Read_Term ()
+      integer :: is
+      call Words(3, 'gas <species> <kg/kg>')
+      is = Species_Index(w(2))
+      if (given(is)) call Bad('is a second gas line of '//trim(w(2))//' in the reaction')
+      given(is) = .true.
+      r%nu(is)  = Number(w(3))
+      if (r%nu(is) == 0._R8) call Bad('gives 0 kg of '//trim(w(2)))
+    end subroutine Read_Term
+
+    !> oxidiser <species> <weight>: what a gas species weighs in the rate of a combustion.
+    subroutine Read_Oxidiser ()
+      integer :: is
+      call Words(3, 'oxidiser <species> <weight>')
+      if (trim(PROCESSES(proc)) /= 'combustion') call Bad('is an oxidiser, which only a combustion reaction has')
+      is = Species_Index(w(2))
+      if (r%oxidiser(is) > 0._R8) call Bad('is a second oxidiser line of '//trim(w(2))//' in the reaction')
+      r%oxidiser(is) = Number(w(3))
+      if (.not. r%oxidiser(is) > 0._R8) call Bad('gives '//trim(w(2))//' a weight that is not positive')
+    end subroutine Read_Oxidiser
+
+    !> generated <material> <kg/kg> h298=<J/kg> phase=<name>, or carried <material> <kg/kg> h298=<J/kg>: the one
+    !  condensed product of the reaction, born in ICE or kept on the drop.
+    subroutine Read_Product ( generated )
+      logical, intent(in) :: generated
+      character(len=WORD) :: home
+      if (len_trim(r%product) > 0) call Bad('is a second condensed product of the reaction')
+      if (generated) then
+        if (trim(PROCESSES(proc)) /= 'combustion' .and. trim(PROCESSES(proc)) /= 'release') &
+          call Bad('generates a mass, which only a combustion or a release reaction does')
+        home = Required('phase', 4, 'h298 phase')
+        call Words(5, 'generated <material> <kg/kg> h298=<J/kg> phase=<name>')
+        r%phase = Prefix_Of(home)
+      else
+        if (trim(PROCESSES(proc)) /= 'carry') call Bad('gives a carried material, which only a carry reaction does')
+        call Words(4, 'carried <material> <kg/kg> h298=<J/kg>')
+        if (Material_Index(w(2)) == m) call Bad('has '//trim(w(2))//' carry itself')
+      endif
+      r%generates = generated
+      r%product   = w(2)
+      r%nuProduct = Number(w(3))
+      if (.not. r%nuProduct > 0._R8) call Bad('gives '//trim(w(2))//' a mass that is not positive')
+      r%hProduct  = Number(Required('h298', 4, 'h298 phase'))
+    end subroutine Read_Product
+
+    !> The reaction that ends here, if any: complete, its mass closed; the material keeps it when it uses it.
+    subroutine End_Reaction ()
+      character(len=:), allocatable :: what
+      if (proc == 0) return
+      what = 'has a '//trim(PROCESSES(proc))//' reaction of '//trim(t%mat(m)%name)
+      if (r%evaporates .and. count(given) /= 1) call Bad_File(what//' that does not give one gas species, its vapour')
+      if (trim(PROCESSES(proc)) == 'carry' .and. len_trim(r%product) == 0) &
+        call Bad_File(what//' without its carried line')
+      if (abs(sum(r%nu) + r%nuProduct - 1._R8) > 1.e-8_R8) call Bad_File(what//' that does not close the mass')
+      r%on = .true.
+      select case (trim(PROCESSES(proc)))
+      case ('evaporation'); if (evaporates(m) .and. .not. burns(m)) t%mat(m)%process = r
+      case ('combustion');  if (burns(m))    t%mat(m)%process = r
+      case ('carry');       if (carries(m))  t%mat(m)%carry   = r
+      case ('release');     if (released(m)) t%mat(m)%release = r
+      end select
+      proc = 0
+    end subroutine End_Reaction
 
     integer function Material_Index ( name )
       character(len=*), intent(in) :: name
@@ -195,7 +399,6 @@ contains
     end function Material_Index
 
     integer function Species_Index ( name )
-      use FLINT_Lib_Thermodynamic, only: species_names
       character(len=*), intent(in) :: name
       integer :: i
       Species_Index = 0
@@ -208,32 +411,27 @@ contains
     subroutine Missing ( mm, what )
       integer,          intent(in) :: mm
       character(len=*), intent(in) :: what
-      write(*,'(A)') E_//trim(fname)//' has no '//what//' record for the '//trim(SOLVER(which))//' material '// &
+      write(*,'(A)') E_//trim(fname)//' has no '//what//' reaction for the '//trim(SOLVER(which))//' material '// &
         trim(t%mat(mm)%name)//', which needs one: give its reaction (particle-mechanism) or its vapour (psat-vapour) '// &
         'in its [GPB-Phase*] section and run ATLAS GPB again'
       error stop 1
     end subroutine Missing
 
+    !> Stops on the line being read.
     subroutine Bad ( what )
+      character(len=*), intent(in) :: what
+      character(len=12) :: num
+      write(num,'(I0)') nline
+      call Bad_File('line '//trim(num)//' '//what)
+    end subroutine Bad
+
+    subroutine Bad_File ( what )
       character(len=*), intent(in) :: what
       write(*,'(A)') E_//trim(fname)//' '//what//': run ATLAS GPB again'
       error stop 1
-    end subroutine Bad
+    end subroutine Bad_File
 
   end subroutine Load_Chemistry
-
-
-  !> The next line that is neither blank nor a comment.
-  subroutine Next_Line ( unit, buf, stat )
-    integer,          intent(in)  :: unit
-    character(len=*), intent(out) :: buf
-    integer,          intent(out) :: stat
-    do
-      read(unit,'(A)',iostat=stat) buf; if (stat /= 0) return
-      buf = adjustl(buf)
-      if (len_trim(buf) > 0 .and. buf(1:1) /= '#') return
-    enddo
-  end subroutine Next_Line
 
 
   !> The gas species that F kg of material through record rec makes (< 0 consumed), added to r(1:ns).
@@ -247,7 +445,7 @@ contains
 
 
   !> Each material's datum offset in solver which, from href(m), the enthalpy its solver credits it at T_datum_ref on
-  !  its own datum, and Lv(m) its latent heat there: an evaporation record, the vapour's enthalpy less (href + Lv); a
+  !  its own datum, and Lv(m) its latent heat there: an evaporation, the vapour's enthalpy less (href + Lv); another
   !  reaction, h298 - href. hcarried(m): the solver's enthalpy at T_datum_ref of the material m carries, for its
   !  offset. [MI2-Coupling] datum-correction = false sets every offset to 0 (diagnostic use only).
   subroutine Set_Datum_Offsets ( which, href, Lv, hcarried )
@@ -263,7 +461,7 @@ contains
       associate (c => t%mat(m))
       c%dh = 0._R8
       if (c%process%on) then
-        if (c%process%latent) then
+        if (c%process%evaporates) then
           c%dh = - href(m) - Lv(m)
           do s = 1, size(c%process%nu)
             c%dh = c%dh + c%process%nu(s)*H0i(s, T_datum_ref)
@@ -386,9 +584,17 @@ contains
       enddo
       if (len_trim(rec%product) > 0) &
         write(buf,'(A,A,ES12.4,A)') trim(buf)//' | ', trim(rec%product), rec%nuProduct, &
-          trim(merge(' (born in '//trim(rec%phase)//')', ' (carried)               ', len_trim(rec%phase) > 0))
+          Where_To(rec)
       write(*,'(A)') '   - '//trim(t%mat(m)%name)//' '//what//':'//trim(buf)
     end subroutine Echo
+
+    !> Where the condensed product of rec goes.
+    function Where_To ( rec ) result(text)
+      type(record_t), intent(in) :: rec
+      character(len=:), allocatable :: text
+      text = ' (carried)'
+      if (rec%generates) text = ' (born in ICE)'
+    end function Where_To
 
   end subroutine Report_Chemistry
 

@@ -2,8 +2,8 @@
 
 One run of `hydra-MI2` with two condensed phases that burn on different models, each solved by its own solver: the
 Lagrangian phase `partL` (IGLOO, `combustion = direct`, the burning section of `test/MI2/cases/igloo-burn-box-direct`) and the
-Eulerian phase `partE` (ICE, `combustion = Beckstead`, the burning section of `test/MI2/cases/ice-burn-box-beckstead`). The
-model is a word on each material's line of its phase file, so nothing in the run is common to the two but the gas.
+Eulerian phase `partE` (ICE, `combustion = Beckstead`, the burning section of `test/MI2/cases/ice-burn-box-beckstead`). Each
+solver's section names its model, so nothing in the run is common to the two but the gas.
 
 ## The case
 
@@ -14,12 +14,12 @@ with `h0 = 1.0e6`. ICE's cloud is uniform and at rest (loading 0.3 of the gas de
 the four streams of `test/MI2/cases/igloo-burn-box-direct`. Cycle 1 runs one forward-Euler ICE step, so the source ICE stores
 is that of the initial state; cycle 2 keeps it frozen (`ICE-iter = 0`) while IGLOO is solved before each block of 50
 time-accurate MOSE iterations. `INPUT/` is what ATLAS writes for `input.ini` and the two reaction files
-(`GPB BCB ICB`): two phase files and two products files, `partL-*` and `partE-*`.
+(`GPB BCB ICB`): two phase files and two coupling files, `partL-*` and `partE-*`.
 
 ## The oracle
 
 Each solver against its own closed form, with `V` the box volume, `T_ref` = 298.15 K and `dh = h298 - h_c(T_ref)`
-of each material (`h298` from its record):
+of each material (`h298` from its reaction):
 
 ```
 ICE     mdot = rho pi K-burn X-eff/(2 n) d^(3-n)      M_E = n_p mdot V
@@ -38,6 +38,5 @@ with the internal energies of the three species.
 test/MI2/run.sh ice-igloo-burn
 ```
 
-runs the case, then `check.py <run-dir> <log>`; it also checks that ICE's model given by `[ICE-Physics] combustion`
-instead of its material line writes the same bytes and makes the coupler print one warning: the material `A` is in
-both solvers, burns on two models, and one phase file does not say so.
+runs the case, then `check.py <run-dir> <log>`. The coupler warns that the material `A`, which both solvers run, burns
+with two models.

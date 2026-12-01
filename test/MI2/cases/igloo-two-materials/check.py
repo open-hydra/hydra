@@ -12,8 +12,8 @@ writes the untagged files): the mass rate material m loses there is IGLOO's own 
   r_m(k) = SUM_i mdot_i (1 - rho_m(T_end) d_end^3 / (rho_m(T0_i) d0_i^3))
 over the end records of OUTPUT/part-outloc-<m>[-sweep<k>].dat (burnt out, or stopped at time-end), rho_m the Density
 column of the material's zone of part-properties.dat, and L_m = SUM_k r_m(k) dt_k what it lost over the run. nu(m,s) is
-the row of its record in part-products.txt (kg of species s per kg of m converted).
-  M1  setup: two materials, each injected (groups >= 1), each with a record; the records' species do not overlap
+its reaction in part-coupling.txt (kg of species s per kg of m converted).
+  M1  setup: two materials, each injected (groups >= 1), each with one reaction; their species do not overlap
   M2  every sweep applied: one end record per stream and material, and both materials lose mass
   M3  per block: SUM_m (SUM_s nu(m,s)) r_m(k) = the coupler's M of the block's igloo-to-gas line
   M4  per species, the gas gained (the closed-domain balance) = SUM_m nu(m,s) L_m: each material's mass reaches its
@@ -29,7 +29,7 @@ import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, '..', '..'))
-import mi2check as eb      # test/MI2/mi2check.py: read_ini, values, read_report
+import mi2check as eb      # test/MI2/mi2check.py: read_ini, values, read_report, reactions
 
 # Measured on hydra 220487a (ifx), 1 thread: the run is byte-identical at 1 and 2 threads, so the floor of M3/M4 is
 # the six figures IGLOO prints d_end with and the seven of the closed-domain balance (time-end 0.02 as shipped, 0.04
@@ -64,16 +64,6 @@ def materials(inp):
     """[(name, groups)] of INPUT/part-phase.txt."""
     rows = [l.split() for l in open(inp + 'part-phase.txt') if l.strip()]
     return [(f[0], int(f[1])) for f in rows[1:]]
-
-
-def records(inp):
-    """{material: (process, {species: nu})} of INPUT/part-products.txt."""
-    lines = [l.split() for l in open(inp + 'part-products.txt') if l.strip() and not l.startswith('#')]
-    out = {}
-    for i, f in enumerate(lines):
-        if f[0] == 'material':
-            out[f[1]] = (f[2], {t[0]: float(t[1]) for t in lines[i + 1:i + 1 + int(f[3])]})
-    return out
 
 
 def density(inp):
@@ -145,15 +135,19 @@ def main():
     txt = open(log, errors='replace').read()
 
     mats = materials(inp)
-    rec = records(inp)
     rho = density(inp)
     names = [m for m, _ in mats]
+    rec = {}                            # material: (process, {species: nu})
+    for m in names:
+        rs = eb.reactions(inp + 'part-coupling.txt', m)
+        if len(rs) == 1:
+            rec[m] = [(p, r['gas']) for p, r in rs.items()][0]
     sets = [set(rec[m][1]) if m in rec else set() for m in names]
     disjoint = len(names) == 2 and not (sets[0] & sets[1])
     good = (len(mats) == 2 and all(g >= 1 for _, g in mats) and all(m in rec for m in names) and disjoint
             and re.search(r'IGLOO materials\s+-->\s+2\b', txt) is not None)
-    (ok if good else ko)('M1 two injected materials, each with its record, their species apart: %s' % '; '.join(
-        '%s (%d group(s), %s: %s)' % (m, g, rec[m][0] if m in rec else 'NO RECORD',
+    (ok if good else ko)('M1 two injected materials, each with one reaction, their species apart: %s' % '; '.join(
+        '%s (%d group(s), %s: %s)' % (m, g, rec[m][0] if m in rec else 'NO REACTION',
                                       ' '.join('%s %+.6f' % kv for kv in sorted(rec[m][1].items())) if m in rec else '-')
         for m, g in mats))
     if not good:

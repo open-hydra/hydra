@@ -7,7 +7,7 @@ the gas.
 RUN_DIR holds input.ini, INPUT/ and OUTPUT/ of the run; LOG is its log with the [MI2-report] lines (default
 RUN_DIR/run.log).
 
-The case: a closed box of N2 whose drops burn (combustion = Beckstead) into that species (a-n2.yaml). The record of INPUT/part-products.txt is "formation" in both. Every stream burns out inside
+The case: a closed box of N2 whose drops burn (combustion = Beckstead) into that species (a-n2.yaml). Its reaction is in INPUT/part-coupling.txt. Every stream burns out inside
 the box and inside time-end, so everything it carries in ends in the gas, whatever the burning law does on the way
 (the share beta-part of the heat that the law leaves on the drop returns with it). Closed forms, from input.ini and
 the INPUT files, per stream of mass flow mdot injected at u_inj and T0 (h_c the material's enthalpy table of
@@ -45,8 +45,6 @@ sys.path.insert(0, os.path.join(here, '..', '..'))
 import mi2check as eb      # test/MI2/mi2check.py: read_ini, values, read_report
 
 TOL_RATE = 1e-12    # D1  M, Fx and Q of the report against the closed forms (telescoped sums: round-off)
-TOL_REC = 1e-10     # D1  the same for a capped material handed whole to the gas (residue = off): its mass is the sum
-#                         of three rows of the products file, which prints eleven figures (3e-12 measured)
 TOL_EN = 1e-5       # D2  E1 - E0 = Q (t1 - t0) per block, against the larger of Q and the heat-of-reaction rate
 #                         Q_r M: igloo-evap's E3 tolerance (MOSE's energy round trip loses about 1e-10 J per block)
 TOL_BOOK_M = 1e-9   # D3  the coupler's closed-domain mass balance (the gas gains 1e-4 of its mass: round-off 1e-12)
@@ -104,15 +102,6 @@ def at(rows, T, col):
     return rows[lo][col] + (rows[lo + 1.0][col] - rows[lo][col]) * (T - lo)
 
 
-def record(path, material):
-    """The combustion record of a material in <phase>products.txt: (energy word, h298, {species: nu_mass})."""
-    lines = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
-    for i, f in enumerate(lines):
-        if f[0] == 'material' and f[1] == material and f[2] == 'combustion':
-            return f[4], float(f[5]), {g[0]: float(g[1]) for g in lines[i + 1:i + 1 + int(f[3])]}
-    eb.die('no combustion record of %s in %s' % (material, path))
-
-
 def outloc(path):
     """{ID: (T, t, d)} of the end records of a part-outloc file."""
     out = {}
@@ -141,8 +130,7 @@ def law(run, ini, material, model, d0, rho):
             d_an = (d ** n - KX * te) ** (1.0 / n)
             k_meas, tol = (d ** n - de ** n) / te, TOL_LAW
         else:
-            p = ini.get('IGLOO-Properties', {})
-            Lv, Tb, q = float(p.get('Lv')), float(g.get('T-burn', p.get('boiling-temperature'))), float(g['q-comb'])
+            Lv, Tb, q = float(ini['IGLOO-Phase']['latent-heat']), float(g['T-burn']), float(g['q-comb'])
             tt, _ = zones(os.path.join(run, 'INPUT', 'gas-transport.dat'))
             th, _ = zones(os.path.join(run, 'INPUT', 'gas-thermo.dat'))
             sp = ini['GPB-Phase1']['species'].split()[0]
@@ -174,16 +162,19 @@ def main():
     T0 = eb.values(ini, 'IGLOO-BC', 'temp0', n)
     material = ini['GPB-Phase2'].get('material', 'A').split()[0]
     species = ini['GPB-Phase1']['species'].split()
-    energy, h298, nu = record(os.path.join(run, 'INPUT', 'part-products.txt'), material)
-    model = ini['GPB-Phase2'].get('combustion', 'none').split()[0]
+    comb = eb.reactions(os.path.join(run, 'INPUT', 'part-coupling.txt'), material).get('combustion')
+    if comb is None:
+        eb.die('part-coupling.txt has no combustion reaction of %s' % material)
+    h298, nu = comb['h298'], comb['gas']
+    model = ini['IGLOO-Physics'].get('combustion', 'none').split()[0]
     (ok if model in ('Beckstead', 'direct') else ko)('C  the material burns with combustion = %s' % model)
     d0 = eb.values(ini, 'IGLOO-BC', 'diam', n)
     if 'law' in sys.argv[2:]:
         law(run, ini, material, model, d0, float(ini['GPB-Phase2']['rho']))
     d_res = float(ini['GPB-Phase2'].get('d-stop', 0.0))
-    (ok if energy == 'formation' and all(s in species for s in nu) else ko)(
-        'C  the record of %s is "%s" and its species (%s) are species of the gas (%s)'
-        % (material, energy, ' '.join(nu), ' '.join(species)))
+    (ok if nu and all(s in species for s in nu) else ko)(
+        'C  the species of the reaction of %s (%s) are species of the gas (%s)'
+        % (material, ' '.join(nu), ' '.join(species)))
 
     ptab, pnames = zones(os.path.join(run, 'INPUT', 'part-properties.dat'))
     hcol = [i for i, v in enumerate(pnames) if v.startswith('Enthalpy')][0]
@@ -196,9 +187,6 @@ def main():
     dh = h298 - at(hc, T_REF, hcol)
     Qr = h298 - sum(nu[s] * hgas[s] for s in nu)
     r, Tend, tol_m, tol_f = [0.0] * n, list(T0), TOL_RATE, TOL_RATE
-    if any(l.split()[:3] == ['material', material, 'cap'] for l in open(os.path.join(run, 'INPUT', 'part-products.txt'))) \
-            and 'xi-cap' in ini['GPB-Phase2']:
-        tol_m = TOL_REC
     if d_res > 0.0:
         # the end records of the sweep whose sources the last report carries: the k-th block with sources runs on
         # sweep k (part-outloc-<m>.dat is sweep 1, part-outloc-<m>-sweep<i>.dat sweep i + 1)

@@ -24,7 +24,7 @@ program hydra_MI2_program
   use hydraMI2_Build_Stamp,    only: Print_Build_Stamp
   use hydraMI2_Read_Ini,       only: Read_Inifile_MI2, Read_Inifile_MI2_Runtime, Check_MOSE_Grid_Levels,    &
                                      Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter
-  use hydraMI2_Mod_Import,     only: Assign_Phases
+  use hydraMI2_Mod_Import,     only: Find_Phases, Take_Phase, Report_Phases
   use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, mdotHanded, nHanded, &
                                      Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches, Gas_Field_For_IGLOO, &
                                      MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE, Check_IGLOO_Sources, Check_ICE_Sources, &
@@ -69,7 +69,7 @@ program hydra_MI2_program
   call Set_Threads()
 
   call Read_Inifile_MI2()      ! input.ini -> hydra_obj_*, hydra_MI2_obj; echoes the schedule
-  call Assign_Phases()         ! every phase file of INPUT -> the solver that owns it
+  call Find_Phases()           ! the phase files of INPUT, and the gas to MOSE
   call Setup_Solvers()
 
   ! ---------------------------------------------------------------------------
@@ -134,18 +134,23 @@ contains
   !> Set up MOSE, then each enabled condensed solver on MOSE's gas field with its side of the coupler; then what a
   !  restart reads back, the checks that need every solver's inputs and the baseline of the books.
   subroutine Setup_Solvers()
-    use Lib_ORION_data, only: orion_data
+    use Lib_ORION_data,  only: orion_data
+    use ICE_Global_m,    only: ICE_phase_prefix, ICE_gas_by_coupler
+    use IGLOO_variables, only: IGLOO_phase_prefix
     implicit none
     type(orion_data) :: gas_for_igloo
 
     ! ICE must know it is two-way coupled before setup (it then fills cond_phase%source)
     ICE_obj_sim_param%twcoupled = hydra_MI2_obj%run_ICE
+    ! the gas phase and the species a burnt mass becomes are the coupler's
+    ICE_gas_by_coupler = hydra_MI2_obj%run_ICE
 
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
 
     if ( hydra_MI2_obj%run_ICE ) then
       call ICE%setup( ICE_simulation, MOSE_simulation%IOfield(1) )
+      call Take_Phase( 'ICE', ICE_phase_prefix )
       call Check_ICE_Grid_Levels()
     endif
 
@@ -157,9 +162,11 @@ contains
     if ( hydra_MI2_obj%run_IGLOO ) then
       call Gas_Field_For_IGLOO( MOSE_simulation%domain(1), MOSE_simulation%IOfield(1), gas_for_igloo )
       call IGLOO%setup( gas_for_igloo )
+      call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )
     endif
 
+    call Report_Phases()
     call Check_Coupled_Inputs( IGLOO )
     call Read_Law_Channels( MOSE_simulation%domain(1), IGLOO )
     call Report_Start( MOSE_simulation, ICE_simulation, IGLOO )

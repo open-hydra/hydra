@@ -76,11 +76,11 @@ HOS='ICE restarts ([ICE-Parameters] newrun = false) and its hand-off cannot be u
 sched() {  # sched <input.ini> <N-coupling> <MOSE-iter> <ICE-iter>
   sed -i -e "s/^N-coupling *=.*/N-coupling    = $2/" -e "s/^MOSE-iter *=.*/MOSE-iter     = $3/" \
          -e "s/^ICE-iter *=.*/ICE-iter      = $4/" "$1"; }
-mk() {  # mk <case> <name> <N-coupling> <MOSE-iter> <ICE-iter> <MOSE sol-diter> <ICE sol-diter> [ini sed] [models sed]
+mk() {  # mk <case> <name> <N-coupling> <MOSE-iter> <ICE-iter> <MOSE sol-diter> <ICE sol-diter> [ini sed] [phase file sed]
   local d=$run/$2; rm -rf "$d"; mkdir -p "$d"; cp -rpL "$1/INPUT" "$1/MESH" "$1/input.ini" "$d/"
   sched "$d/input.ini" "$3" "$4" "$5"
   [ -n "${8:-}" ] && sed -i "$8" "$d/input.ini"
-  [ -n "${9:-}" ] && sed -i "$9" "$d/INPUT/part-models.txt"
+  [ -n "${9:-}" ] && sed -i "$9" "$d/INPUT/part-phase.txt"
   awk -v m="$6" -v k="$7" '/^\[/ {s=$0} /^sol-diter/ && s=="[MOSE-IO]" {$0="sol-diter     = " m}
                            /^sol-diter/ && s=="[ICE-IO]" {$0="sol-diter   = " k} {print}' "$d/input.ini" > "$d/ini" &&
     mv "$d/ini" "$d/input.ini"
@@ -141,7 +141,7 @@ killed_run() {  # killed_run <dir> <log> <test command...>: start the run, kill 
   wait $pid 2>/dev/null; return 1; }
 
 leg() {  # leg <tag> <case> <part-1 N-coupling> <MOSE-iter> <ICE-iter> <one-go N-coupling> <MOSE-iter> <ICE-iter>
-        #     [ini sed] [models sed]: part 1, the run in one go, part 1 restarted on part 1's schedule; judged
+        #     [ini sed] [phase file sed]: part 1, the run in one go, part 1 restarted on part 1's schedule; judged
   local d t=$1 c=$2 sm=${SDM:-$M} sk=${SDK:-$K}
   d=$(mk "$c" "$t-part1" "$3" "$4" "$5" $sm $sk "${9:-}" "${10:-}"); bash "$M2/run_case.sh" "$d" "$d/run" 1 "$run/$t-part1.log" "$exe" > /dev/null 2>&1
   clean "$t-part1" "$run/$t-part1.log" $?
