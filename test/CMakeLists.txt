@@ -109,6 +109,7 @@ if(EXE_NAME STREQUAL "MI2")
     mi2_case(ch-gas-igloo        exact    "channel gas to IGLOO: the lag and the books against igloo-al"
              REQUIRES MI2.igloo-al)
     mi2_case(ch-steady           exact    "channels IGLOO-ICE and gas-ICE in pseudo-time: the rates")
+    mi2_case(ch-books            exact    "channels move the same mass at both ends: shared totals, frozen IGLOO, a short gas")
     mi2_case(refusals            contract "[MI2-Channels] lines refused at setup")
     mi2_case(twins               identity "one burning section in ICE and IGLOO: energy per kg and law constant agree")
     mi2_case(burnout             exact    "ice-burnout variants: long step, frozen, cold; d-stop beside d-burnout refused")

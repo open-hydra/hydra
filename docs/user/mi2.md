@@ -664,6 +664,9 @@ Warnings and notes do not stop the run:
 | `[WARNING] MI2: ICE's hand-off is not used: ...` | the hand-off cannot be used and no time-accurate run is continued: the first MOSE block runs without ICE's source ([restart](#a-restart-that-cannot-be-continued-exactly)) |
 | `[MI2] ICE starts anew: OUTPUT/<prefix>coupling.tec of an earlier run removed` | [restart](#restart) |
 | `[MI2] MOSE (ICE) made no iteration in this run` | a restarted solver writes no end-of-run output |
+| `[WARNING] MI2: [MI2-Channels] <name>: IGLOO took in more <species> than the gas could give` | once per channel: IGLOO absorbs before the gas gives, and the gas ran short |
+| `[WARNING] MI2: [MI2-Channels] <name>: ICE holds no drops where IGLOO's last sweep moved a mass` | once per channel, in a cycle with `IGLOO-iter = 0`: that mass is left out |
+| `[MI2] WARNING: [MI2-Channels]: <n> (species,cell,iteration) limits` | end of run: the gas could not give all that the laws asked for |
 | `[MI2] WARNING: the consumed-species floor guard clamped <n> (cell,species) extractions` | end of run: a mass-limited reaction |
 | `[WARNING] <n> coupling step(s) used the EULERIAN branch` | end of run: those steps are not in the balances |
 | `[WARNING] [ICE::Setup_Materials] ... is ignored: ICE has no breakup model` | a `breakup=` word or a `breakup` row in the phase ICE solves: ICE has no breakup model and goes on without it |

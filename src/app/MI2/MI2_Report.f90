@@ -326,8 +326,8 @@ contains
     endif
     if ( lawsOn ) then
       !$omp parallel
-      call LawxMOSE( fine )
-      call LawxMOSE( crs )
+      call LawxMOSE( fine, asked=.true. )
+      call LawxMOSE( crs, asked=.true. )
       !$omp end parallel
       call Report_Probe( 'channels', fine, crs )
     endif
@@ -437,15 +437,22 @@ contains
 
 
   ! ---------------------------------------------------------------------------------------------
-  ! End of the run: the floor-guard count and the books closed against the gas inventory. The balances are
-  ! meaningful for a time-accurate run on a domain without boundary flux.
+  ! End of the run: the channels' limits, the floor-guard count and the books closed against the gas inventory. The
+  ! balances are meaningful for a time-accurate run on a domain without boundary flux.
   ! ---------------------------------------------------------------------------------------------
 
   subroutine Report_End ( MOSE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use hydraMI2_Mod_Coupling, only: nMassLimited
+    use hydraMI2_Law_Channels, only: nLawLimited
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
+
+    if ( nLawLimited > 0 ) then
+      write(*,*)
+      write(*,'(A,I0,A)') ' [MI2] WARNING: [MI2-Channels]: ', nLawLimited, ' (species,cell,iteration) limits: the '// &
+        'gas could not give all that the laws asked for, and the channels moved less'
+    endif
 
     if ( nMassLimited > 0 ) then
       write(*,*)

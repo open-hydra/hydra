@@ -31,6 +31,7 @@ lie outside `test/`. Each case's PASS/FAIL lines are left in `<scratch>/<case>.c
 | `ch-gas-ice` | `[MI2-Channels]`: gas → ICE, born as new drops | ICE's gain; the gas's rate |
 | `ch-gas-igloo` | `[MI2-Channels]`: gas → IGLOO, absorbed (lagged books) | the lag; steady absorption; the gas's books against IGLOO's report |
 | `ch-steady` | `[MI2-Channels]`: IGLOO → ICE, ICE → IGLOO, gas → ICE in pseudo-time | the rates of each channel |
+| `ch-books` | `[MI2-Channels]`: channels that share IGLOO's total, cycles without a sweep of IGLOO, a gas short of the species | the same mass at both ends |
 | `refusals` | `[MI2-Channels]` lines refused at setup | the message, before any step |
 
 The cases below test what is not a path of mass: the solvers against each other, the set-up, and the run.

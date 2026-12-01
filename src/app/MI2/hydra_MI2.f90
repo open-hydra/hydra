@@ -31,7 +31,8 @@ program hydra_MI2_program
                                      Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean,                   &
                                      IGLOO_Gen_Accumulate, IGLOO_Gen_Deliver, Before_MOSE_Iteration, Fill_Finest_Grid, &
                                      Evaluate_Gas_Once
-  use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_IGLOO, LawxMOSE, lawsOn
+  use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_Iteration, Law_After_MOSE,       &
+                                     Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration
   use hydraMI2_Report,         only: Report_Start, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
@@ -68,7 +69,7 @@ program hydra_MI2_program
   call Set_Threads()
 
   call Read_Inifile_MI2()      ! input.ini -> hydra_obj_*, hydra_MI2_obj; echoes the schedule
-  call Assign_Phases()         ! every INPUT/*phase.txt -> the solver that owns it
+  call Assign_Phases()         ! every phase file of INPUT -> the solver that owns it
   call Setup_Solvers()
 
   ! ---------------------------------------------------------------------------
@@ -86,13 +87,11 @@ program hydra_MI2_program
       call Read_Inifile_MI2_Runtime( n_couple )
 
       ! the imports of the condensed solvers, and the mass channels' rates, on the state the step starts from
-      call Law_Step_Start( MOSE_simulation%domain(1), ICE_simulation, IGLOO )
+      call Law_Step_Start( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_Sweeps() )
       call Advance_MOSE()
       if ( hydra_MI2_obj%run_IGLOO ) call Advance_IGLOO()
-      if ( lawsOn .and. hydra_MI2_obj%run_IGLOO ) then
-        if ( hydra_MI2_obj%IGLOO_iter(n_cycle) /= 0 ) &
-          call Law_After_IGLOO( MOSE_simulation%domain(1), ICE_simulation, IGLOO )
-      endif
+      if ( lawsOn .and. IGLOO_Sweeps() ) &
+        call Law_After_IGLOO( MOSE_simulation%domain(1), ICE_simulation, IGLOO )
       if ( hydra_MI2_obj%run_ICE )   call Advance_ICE()
 
       if ( n_couple >= hydra_obj_sim_param%N_Coupling(n_cycle) ) exit
@@ -217,6 +216,7 @@ contains
         MOSE_ended = .true.
       endif
       nRun = nRun + 1
+      if ( lawsOn ) call Law_After_Iteration( MOSE_simulation%domain(level) )
       if ( genIGOn .and. IGLOO_src%ready .and. .not. IGLOO_src%eulerian ) &
         call IGLOO_Gen_Accumulate( MOSE_simulation%domain(level), IGLOO )
       if ( MOSE_obj_sim_param%TODO <= 2 ) call MOSE%postprocess( MOSE_simulation )
@@ -229,6 +229,9 @@ contains
     call Fill_Finest_Grid( MOSE_simulation )
 
     if ( hydra_MI2_obj%run_ICE ) call Close_Removals( MOSE_simulation%domain(1), nRun, removals )
+
+    ! what the gas gave the mass channels over this block, to ICE and to IGLOO's births
+    if ( lawsOn ) call Law_After_MOSE( MOSE_simulation%domain(1), ICE_simulation, IGLOO )
 
     ! the mass IGLOO's materials generated over this block, which the gas did not get, to ICE
     if ( genIGOn ) call IGLOO_Gen_Deliver( MOSE_simulation%domain(1), ICE_simulation%domain(1), IGLOO, &
@@ -373,6 +376,16 @@ contains
     call Report_End( MOSE_simulation%domain(1) )
 
   end subroutine Final_Postprocess
+
+
+  !> Whether IGLOO makes a sweep in the current coupling step (a run without IGLOO has no list of cycles).
+  logical function IGLOO_Sweeps ()
+    implicit none
+
+    IGLOO_Sweeps = .false.
+    if ( hydra_MI2_obj%run_IGLOO ) IGLOO_Sweeps = hydra_MI2_obj%IGLOO_iter(n_cycle) /= 0
+
+  end function IGLOO_Sweeps
 
 
   !> Whether iteration i of the current coupling step is the solver's last of the run: the step ends its cycle, i is
