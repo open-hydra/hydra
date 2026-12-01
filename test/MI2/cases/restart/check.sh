@@ -30,7 +30,7 @@
 #            time-accurate ICE run, a warning, completes;
 #  stale   : a new run (newrun = true) in an OUTPUT/ holding jpl part 1's files removes their hand-off; killed after
 #            ICE's output of iteration 100 (the stale file's), its restart never reads it: steady, a warning, completes;
-#  stale-refused: a new run refused at set-up (MOSE and ICE time-accurate in one cycle) keeps the earlier hand-off;
+#  stale-refused: a new run refused at set-up (MOSE and ICE together in physical time, with several iterations per step) keeps the earlier hand-off;
 #  missing : (missing) the jpl restart without part-coupling.tec: steady, a warning naming the file, completes;
 #  first-coincidence: (missing) jpl with MOSE sol-diter 150 (no step end with both outputs before 300), killed after
 #            MOSE's output of 150: no hand-off on disk; steady, a warning, completes;
@@ -212,7 +212,7 @@ if killed_run "$d/run" "$run/stale-part1.log" aux_eq "$o/part-field.tec" ICE_ITE
 else ko "stale-part1: the run ended before ICE's output of iteration 100 (nothing killed)"; fi
 rm -rf "$run/stale-refused"; cp -rp "$run/jpl-part1/run" "$run/stale-refused"; sed -i 's/^time-accurate *= *false/time-accurate = true/' "$run/stale-refused/input.ini"
 go "$run/stale-refused" "$run/stale-refused.log"; rc=$?
-refused stale-refused "$run/stale-refused.log" $rc 'advances MOSE and ICE together with time-accurate on'
+refused stale-refused "$run/stale-refused.log" $rc 'advances MOSE and ICE together in physical time: a coupling step is one time step of both'
 cmp -s "$run/jpl-part1/run/OUTPUT/part-coupling.tec" "$run/stale-refused/OUTPUT/part-coupling.tec" \
   && ok "stale-refused: a new run refused at set-up keeps the earlier hand-off" \
   || ko "stale-refused: a new run refused at set-up removed or changed the earlier hand-off"

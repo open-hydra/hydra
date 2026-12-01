@@ -64,6 +64,7 @@ contains
     use hydra_Config_Types_m,    only: hydra_obj_io
     use hydra_Input_Registry,    only: Validate_Registry
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Shared_Step,    only: Check_Shared_Cycles
     implicit none
     integer, intent(in) :: n_couple      !> coupling step of the cycle
     type(file_ini) :: fini
@@ -81,6 +82,7 @@ contains
     endif
 
     call Normalize_MI2_Params()
+    call Check_Shared_Cycles()
     ! relaxation read again under a start on MOSE's coarse grids
     if (hydra_MI2_obj%coarse_start) call Check_Coarse_Start()
 
@@ -317,30 +319,18 @@ contains
   end subroutine Check_ICE_Grid_Levels
 
 
-  !> After every solver's setup: a cycle that advances MOSE and ICE together while either is time-accurate (they do
-  !  not share a time step) and the Eulerian coupling of an IGLOO material that converts are refused; a material both
+  !> After every solver's setup: a cycle that cannot advance MOSE and ICE together in physical time, and the Eulerian
+  !  coupling of an IGLOO material that converts, are refused; a material both
   !  condensed solvers run and burn with two models is warned about.
   subroutine Check_Coupled_Inputs ( IGLOO )
-    use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     use hydraMI2_Chemistry,      only: chemIGLOO
-    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
-    use ICE_Config_Types_m,      only: ICE_time_scheme  => obj_time_scheme
+    use hydraMI2_Shared_Step,    only: Check_Shared_Cycles
     use IGLOO_module,            only: obj_IGLOO
     implicit none
     type(obj_IGLOO), intent(in) :: IGLOO
-    integer :: c
 
-    if ( hydra_MI2_obj%run_ICE .and. (MOSE_time_scheme%time_accurate .or. ICE_time_scheme%time_accurate) ) then
-      do c = 1, size(hydra_obj_sim_param%MOSE_iter)
-        if ( hydra_obj_sim_param%MOSE_iter(c) > 0 .and. hydra_MI2_obj%ICE_iter(c) > 0 ) then
-          write(*,'(A,I0,A)') '[ERROR] [MI2] cycle ', c, ' advances MOSE and ICE together with time-accurate on: they '// &
-            'do not share a time step, so their physical times would part. Advance them in separate cycles, or set '// &
-            'time-accurate = false in [MOSE-Numerics] and [ICE-Numerics].'
-          error stop 1
-        endif
-      enddo
-    endif
+    call Check_Shared_Cycles()
 
     if ( chemIGLOO%active .and. any(hydra_MI2_obj%IGLOO_iter == 2) ) then
       write(*,'(A)') ' [ERROR] MI2: an IGLOO material evaporates or burns and a cycle has IGLOO-iter = 2: the '// &

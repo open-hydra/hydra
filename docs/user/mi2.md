@@ -150,6 +150,7 @@ its own in `[HYDRA-Parameters]`. Lists hold one value per **cycle**; the number 
 | `relaxation` | `false` | Under-relax IGLOO's source on the gas |
 | `relaxation-coeff` | `0.5` | Under-relaxation coefficient: one value, or one per cycle |
 | `time-accurate` | `false` | Labels the end-of-run balances only (see [Steady and time-accurate runs](#steady-and-time-accurate-runs)) |
+| `time-threshold` | `1e30` | The end of a run that advances MOSE and ICE together [in physical time](#mose-and-ice-in-physical-time) [s] |
 
 `ICE-iter` and `IGLOO-iter` must hold as many values as `MOSE-iter`; with `relaxation = true`, `relaxation-coeff` holds
 one value or one per cycle. The keys must be in `[HYDRA-Parameters]`, whose name is case-sensitive.
@@ -166,7 +167,8 @@ Each coupling step runs, in this order:
    sources.
 
 A cycle ends after `N-coupling` coupling steps. A solver's own stopping condition (`res-threshold`, ...) ends only
-the current block of its iterations, never the cycle.
+the current block of its iterations, never the cycle
+([MOSE and ICE in physical time](#mose-and-ice-in-physical-time) differ).
 
 The run ends as a run of each solver alone ends. The last iteration the schedule gives a solver (the last of its
 cycle's last coupling step, no later cycle advancing it) is its last: MI2 sets the solver's own iteration limit there.
@@ -208,19 +210,10 @@ clipped to \([0, 1]\); \(c = r\) when \(N = 1\), and \(c = 1\) otherwise. ICE's 
 `[ICE-Numerics]`. `[HYDRA-Parameters] time-accurate` only labels the end-of-run balances (with it off they are
 pseudo-time integrals, not physical amounts).
 
-- A cycle that advances MOSE and ICE together (`MOSE-iter > 0` and `ICE-iter > 0`) is refused while either is
-  time-accurate: the two solvers do not share a time step, so their physical times would part. Advance them in
-  separate cycles, as `test/ice-burn-box` does:
-
-    ```ini
-    [HYDRA-Parameters]
-    N-coupling    = 1 200
-    MOSE-iter     = 0 1
-    ICE-iter      = 1 0
-    relaxation    = false
-    time-accurate = true
-    ```
-
+- A cycle that advances MOSE and ICE together needs the same `time-accurate` in both. When both are time-accurate,
+  they [share their time step](#mose-and-ice-in-physical-time).
+- MOSE and IGLOO can run together with MOSE time-accurate. IGLOO's own solve has no time step: each sweep tracks the
+  parcels through the gas as it is then.
 - When MOSE or ICE steps in pseudo-time, what the coupler moves between ICE and the gas or IGLOO (ICE's burn-out
   removals, the mass IGLOO's materials generate) is handed as **rates**, so that a converged steady field does not depend on the local time
   steps. When both are time-accurate it is handed as **amounts**.
@@ -238,6 +231,72 @@ ICE-iter      = 250
 relaxation    = false
 time-accurate = false
 ```
+
+### MOSE and ICE in physical time
+
+To run MOSE and ICE together in physical time, make both time-accurate and give each one iteration per coupling step:
+
+```ini
+[HYDRA-Parameters]
+N-coupling     = 100000   ; the number of time steps, at most
+MOSE-iter      = 1
+ICE-iter       = 1
+relaxation     = false
+time-accurate  = true     ; labels the end-of-run balances
+time-threshold = 5.0e-4   ; the end of the run [s]
+
+[MOSE-Numerics]
+time-accurate = true
+
+[ICE-Numerics]
+time-accurate = true
+```
+
+Each coupling step is **one time step that both solvers take**:
+
+1. ICE receives the gas at the start of the step.
+2. The step is the smallest that MOSE and ICE allow.
+3. ICE makes its step.
+4. MOSE makes the same step, with what ICE's step gave it.
+
+So over each step the gas receives exactly what the drops lost, and nothing is left over at the end of the run. The
+one exception is a reaction that runs out of a gas species ([consumed species](#condensed-solvers-to-the-gas)).
+
+**Accuracy.** The coupling is first order in time, also with RK2 or RK3 in the solvers: halving the step halves its
+error. Set a smaller step with `dt-max` in `[ICE-Numerics]`, or with a smaller `cfl`.
+
+**The time step.** It is limited by:
+
+| Limit | Keys |
+|---|---|
+| MOSE's | `cfl`, `vnn` and `cfl-rise-threshold` in `[MOSE-Numerics]` |
+| ICE's | `cfl`, `dt-max`, `tau-factor` and `cfl-rise-threshold` in `[ICE-Numerics]` |
+| The gas and the drops relaxing to each other | `tau-factor` in `[ICE-Numerics]` |
+
+The last one matters with a heavy load of drops. The more drops there are, the faster they change the gas. A longer
+step makes the exchange oscillate and then grow, sometimes without stopping the run. For Stokes drag, the step is at
+most
+
+$$
+\Delta t \le f\,\frac{\tau}{1 + \rho_p/\rho_g},
+$$
+
+with \(f\) the `tau-factor` (1 by default), \(\tau\) the relaxation time of the drops, and \(\rho_p/\rho_g\) the mass of
+the drops over that of the gas. The heat exchange has its own limit
+([ICE](https://open-hydra.github.io/ICE/development/coupling/#one-time-step-for-every-solver)). With
+`tau-factor = 0` there are no relaxation limits: use it only for light loads of slow drops.
+
+Small drops relax fast and can make the step very small for both solvers.
+
+**The end of the run.** It ends at `[HYDRA-Parameters] time-threshold`, where the last step is cut to land on that
+time, or after the schedule's steps. `iter-threshold` or `time-threshold` of either solver also ends the run, for
+both. The run says so.
+
+**Start and restart.** MOSE and ICE must start at the same time. ICE takes the time of MOSE when it has made no step
+yet: drops can start in a gas that already runs, after a cycle of MOSE alone or from a MOSE restart. A restart with
+`newrun = false` in both goes on as the run in one go.
+
+**Not supported:** IGLOO in the same run, more than one iteration per step, and `[MI2-Channels]` with an ICE end.
 
 ### MOSE's grid levels
 
@@ -632,7 +691,9 @@ table quotes their characteristic words.
 | setup | `an IGLOO material evaporates or burns and a cycle has IGLOO-iter = 2` | |
 | setup, or `input.ini` read again | `[MI2-Channels] <name>: IGLOO absorbs and gives up mass with IGLOO-iter = 1 only` | a channel with `birth-d` into IGLOO runs with both |
 | setup | `its combustion row gives no d-gen`; `cannot be born in ICE: ...`; `is born in the phase of INPUT/..., and ICE runs that of INPUT/...`; `born in ICE, and ICE is not run`; `relaxation = true blends two coupling steps` | [generated mass](#generated-mass) |
-| setup | `cycle <c> advances MOSE and ICE together with time-accurate on` | [time modes](#steady-and-time-accurate-runs) |
+| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together, and only ... is time-accurate` | set `time-accurate` alike in both |
+| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together in physical time: ...`; `..., and IGLOO runs too` | [MOSE and ICE in physical time](#mose-and-ice-in-physical-time) |
+| step | `MOSE is at ... s while ICE is at ... s. Start both from the same time` | the same |
 | setup | `ICE restarts ([ICE-Parameters] newrun = false) and its hand-off cannot be used: ...` (a time-accurate continuation, or ICE in no cycle) | [restart](#a-restart-that-cannot-be-continued-exactly) |
 | setup | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and the run is time-accurate ...` | run steady, or set `level<m>-iter = 0` for every m > 1 |
 | setup, step | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and relaxation = true ...` | set `relaxation = false`, or `level<m>-iter = 0` for every m > 1 |
@@ -657,6 +718,9 @@ Warnings and notes do not stop the run:
 | `[WARNING] MI2: material ... burns as ... in ICE and as ... in IGLOO` | the two solvers run the same material with two models |
 | `[WARNING] MI2: in <n> cells ... ... born with no parcel's state` | generated mass born at rest, 298.15 K |
 | `[MI2] ... source FROZEN this cycle` | [frozen sources](#frozen-sources) |
+| `[MI2] ICE starts at MOSE's time` | drops that start in a gas that already runs |
+| `[MI2] the run ends at ... s` | `time-threshold` was reached, or a solver's own condition was met |
+| `[MI2] ... has met its own stop condition` | MOSE and ICE advance together, so it ends the run for both |
 | `[WARNING] MI2: an overset mesh: <n> chimera (102) boundary cells on <b> block(s)` | set-up: the coupler makes no correction for a chimera overlap; every sum over the domain it prints (the gas content, what ICE and IGLOO hand the gas, the [coupling report](#coupling-report), the [end-of-run balances](#end-of-run-balances)) counts the overlap once per block that covers it |
 | `[WARNING] MI2: input.ini, read again, advances <solver> after the iteration the schedule had made its last` | the rows and the solution due at that iteration were not written ([one coupling step](#one-coupling-step)) |
 | `[WARNING] MI2: newrun = false with IGLOO` | IGLOO starts empty on the restored fields ([restart](#a-restart-that-cannot-be-continued-exactly)) |

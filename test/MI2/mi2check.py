@@ -226,6 +226,45 @@ def family(cols, vol, fam, H, h298):
     return {'M': M, 'P': P, 'E': E, 'N': N, 'cells': full}
 
 
+def shared_books(run, families):
+    """The books of a run that advances MOSE and ICE together, from the state of each solver and not from the coupler's
+    own: {'t', 'steps', 'dt': [every step], 'drops0', 'drops1': family() of the sum of ICE's families at the start and
+    at the end, 'gas_P', 'gas_E': what the gas gained (momentum along x, energy), 'gas_M': the species it gained}. The
+    drops' energies are on the gas's scale. families: {family: (its zone of part-properties.dat, its enthalpy at T_REF)}."""
+    inp = run + '/INPUT/'
+    txt = read_log(run + '/run.log')
+    st = report(txt)
+    H = zones(inp + 'part-properties.dat', 3)
+    a, vol = ic_field(inp + 'part-ic.tec')
+    b, _ = field(run + '/OUTPUT/part-field.tec')
+
+    def drops(cols):
+        out = {'M': 0.0, 'P': [0.0, 0.0, 0.0], 'E': 0.0}
+        for f, (zone, h298) in families.items():
+            q = family(cols, vol, f, H[zone], h298)
+            out['M'] += q['M']
+            out['P'] = [x + y for x, y in zip(out['P'], q['P'])]
+            out['E'] += q['E']
+        return out
+
+    mom = [[float(x) for x in l.split()[2:]] for l in txt.split('\n') if l.startswith(' [MI2-report] gas-momentum')]
+    return {'t': st[-1]['t1'], 'steps': len(st), 'dt': [s['t1'] - s['t0'] for s in st],
+            'drops0': drops(a), 'drops1': drops(b), 'gas_P': mom[-1][3] - mom[0][0],
+            'gas_E': st[-1]['E1'] - st[0]['E0'], 'gas_M': balance(txt, species(inp))}
+
+
+def history_times(path):
+    """The iteration and time of every row of a solver's residual history."""
+    rows = []
+    for line in open(path):
+        f = line.split()
+        try:
+            rows.append((int(f[0]), float(f[1])))
+        except (ValueError, IndexError):
+            pass
+    return rows
+
+
 def outloc(path):
     """{parcel ID: (T, |u|, d)} of the end records of an IGLOO outloc file."""
     out = {}

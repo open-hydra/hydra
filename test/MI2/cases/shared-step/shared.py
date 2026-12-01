@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""shared.py <mode> ...: the decks and the checks of check.sh. A check prints one PASS or FAIL line per claim.
+
+  cloud  <run> <phi> <d>          ice-exchange's cloud with phi times the mass of the gas, in drops of diameter d [m]
+  half   <run>                    ice-exchange's cloud in the half x < L/2 of the box, the rest empty
+  order  drag|both <run> x3       three runs, the step halved twice
+  load   <run>                    the gas's momentum never passes its equilibrium, and ends at it
+  heat   <run>                    the temperatures meet, and the gas passes the equilibrium by less than 1 %
+  books  <run> <tolP> <tolE> <zone>   the momentum along x and the energy of gas and drops, one inert family
+  burnout <run>                   all the cloud held is in the gas
+  al     <run>                    aluminium and alumina
+  same   <run> <run> <file>...    every number of the files equal
+  clocks <run>                    the times of both solvers' last rows
+  end    <run> [t|-] [steps]      the end of both solvers, each row once
+  ramp   <run> <n>                the steps of a CFL ramp of n iterations"""
+import math
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+import mi2check as m
+
+mode, args = sys.argv[1], sys.argv[2:]
+CELLS = (20, 20, 1)
+
+
+def state(run):
+    """The gas's density and speed, and the drops' bulk density, speed and temperature, at the start and at the end
+    (means), and the final gas temperature."""
+    g0, vol = m.field(run + '/INPUT/gas-ic.tec')
+    g1, _ = m.field(run + '/OUTPUT/gas-field.tec')
+    p0, _ = m.ic_field(run + '/INPUT/part-ic.tec')
+    p1, _ = m.field(run + '/OUTPUT/part-field.tec')
+    mean = lambda x: sum(x) / len(x)
+    rho = lambda g: mean([sum(v) for v in zip(*[x for k, x in g.items() if k.startswith('rho')])])
+    return {'rg': rho(g0), 'rp': mean(p0['rho_p1']), 'up0': mean(p0['u_p1']), 'Tp0': mean(p0['T_p1']),
+            'ug': mean(g1['u']), 'up': mean(p1['u_p1']), 'Tp': mean(p1['T_p1']),
+            'Tg': mean(g1['T']) if 'T' in g1 else None, 'vol': sum(vol)}
+
+
+def set_cells(path, change):
+    """Rewrite the cell values of ICB's initial field, change(name, i, value) -> value."""
+    L = open(path).read().split('\n')
+    head = max(i for i, l in enumerate(L) if re.match(r'\s*[A-Za-z]', l)) + 1
+    names = L[0].split('=')[1].split()
+    at = [i for i in range(head, len(L)) if L[i].strip()]
+    nn = (CELLS[0] + 1) * (CELLS[1] + 1) * (CELLS[2] + 1)
+    nc = CELLS[0] * CELLS[1] * CELLS[2]
+    if len(at) != 3 * nn + (len(names) - 3) * nc:
+        m.die(path + ' does not hold one value per line for the mesh')
+    for v, name in enumerate(names[3:]):
+        for c in range(nc):
+            i = at[3 * nn + v * nc + c]
+            L[i] = ' %.17E' % change(name, c % CELLS[0], float(L[i]))
+    open(path, 'w').write('\n'.join(L))
+
+
+if mode in ('cloud', 'half'):
+    run = args[0]
+    s0, _ = m.ic_field(run + '/INPUT/part-ic.tec')
+    if mode == 'cloud':
+        phi, d = float(args[1]), float(args[2])
+        g, _ = m.field(run + '/INPUT/gas-ic.tec')
+        rp = phi * sum(x[0] for k, x in g.items() if k.startswith('rho'))
+        rho = float(m.read_ini(run + '/input.ini')['ICE-Phase']['density'])
+        new = {'rp_11': rp, 'np_11': rp / (rho * math.pi / 6.0 * d ** 3)}
+        set_cells(run + '/INPUT/part-ic.tec', lambda name, i, x: new.get(name, x))
+    else:
+        # ICB's empty cell
+        set_cells(run + '/INPUT/part-ic.tec', lambda name, i, x: x if i < CELLS[0] // 2 else 1e-20)
+    sys.exit(0)
+
+if mode == 'order':
+    what, runs = args[0], args[1:]
+    err, slip, dT = [], [], []
+    for r in runs:
+        s, st = state(r), m.report(m.read_log(r + '/run.log'))
+        m.judge('end', st[-1]['t1'], 3.2e-4, 1e-15, '%d steps to time-threshold' % len(st))
+        P0, P1 = s['rp'] * s['up0'], s['rg'] * s['ug'] + s['rp'] * s['up']
+        m.judge('momentum', P1, P0, 1e-13, 'gas and drops at the end vs at the start')
+        slip.append(s['up'] - s['ug'])
+        dT.append(s['Tp'])
+        if what == 'drag':
+            line = [l for l in m.read_log(r + '/run.log').split('\n') if '[MI2-report] ice-to-gas ' in l][-1]
+            tau = float(line.split()[-1])
+            err.append(slip[-1] / (s['up0'] * math.exp(-(1.0 + s['rp'] / s['rg']) * 3.2e-4 / tau)) - 1.0)
+    if what == 'drag':
+        for a, b in ((0, 1), (1, 2)):
+            q = err[a] / err[b]
+            m.claim(1.95 < q < 2.05, 'the slip against exp(-(1 + phi) t/tau): error %.3e, and %.3e at half the step '
+                    '(ratio %.4f)' % (err[a], err[b], q))
+    else:
+        for name, x in (('slip', slip), ('drop temperature', dT)):
+            q = (x[0] - x[1]) / (x[1] - x[2])
+            m.claim(1.9 < q < 2.1, 'the %s: differences of %.3e, and %.3e at half the step (ratio %.4f)'
+                    % (name, x[0] - x[1], x[1] - x[2], q))
+
+elif mode == 'load':
+    run = args[0]
+    s = state(run)
+    phi = s['rp'] / s['rg']
+    eq = s['rp'] * s['up0'] / (1.0 + phi) * s['vol']
+    P = [x['p1'][0] for x in m.report(m.read_log(run + '/run.log'))]
+    rise = [b - a for a, b in zip([0.0] + P, P)]
+    m.claim(min(rise) >= -1e-9 * eq and max(P) <= eq * (1.0 + 1e-9),
+            'the gas speeds up to %.4f of the equilibrium after 1 step and never passes it (%.10f at most)'
+            % (P[0] / eq, max(P) / eq))
+    m.judge('end', P[-1], eq, 1e-4, 'the gas\'s momentum vs the equilibrium')
+    m.judge('momentum', s['rg'] * s['ug'] + s['rp'] * s['up'], s['rp'] * s['up0'], 1e-12, 'gas and drops')
+
+elif mode == 'heat':
+    run = args[0]
+    b = m.shared_books(run, {1: ('A', 0.0)})
+    steps = m.report(m.read_log(run + '/run.log'))
+    total = steps[-1]['E1'] - steps[0]['E0']
+    off = [abs((x['E1'] - steps[0]['E0']) / total - 1.0) for x in steps]
+    # the properties of the gas change over its 100 K, so a step that would reach the equilibrium passes it a little
+    m.claim(all((x['E1'] - steps[0]['E0']) / total < 1.01 for x in steps) and
+            all(y <= max(0.1 * x, 1e-9) for x, y in zip(off, off[1:])),
+            'the gas passes the equilibrium by less than 1 %% (after 1 step %.4f of the way) and ends there' % (1.0 - off[0]
+            if (steps[0]['E1'] - steps[0]['E0']) / total < 1.0 else 1.0 + off[0]))
+    m.judge('energy', b['gas_E'], b['drops0']['E'] - b['drops1']['E'], 1e-8, 'the gas gained vs the drops lost')
+
+elif mode == 'books':
+    run, tolP, tolE, zone = args[0], float(args[1]), float(args[2]), args[3]
+    b = m.shared_books(run, {1: (zone, 0.0)})
+    d0, d1 = b['drops0'], b['drops1']
+    print('      %d steps; %d cells hold drops at the start' % (b['steps'], CELLS[0] * CELLS[1] // 2))
+    m.judge('mass', d1['M'], d0['M'], 1e-12, 'the drops at the end vs at the start')
+    m.judge('momentum', b['gas_P'], d0['P'][0] - d1['P'][0], tolP, 'the gas gained vs the drops lost', scale=d0['P'][0])
+    m.judge('energy', b['gas_E'], d0['E'] - d1['E'], tolE, 'the gas gained vs the drops lost')
+    g, _ = m.field(run + '/OUTPUT/gas-field.tec')
+    m.claim(max(g['u']) - min(g['u']) > 1e-3, 'the gas is not uniform: u from %.4f to %.4f m/s' % (min(g['u']), max(g['u'])))
+
+elif mode == 'burnout':
+    run = args[0]
+    txt = m.read_log(run + '/run.log')
+    h298 = m.reactions(run + '/INPUT/part-coupling.txt', 'A')['combustion']['h298']
+    b = m.shared_books(run, {1: ('A', h298)})
+    d0, d1 = b['drops0'], b['drops1']
+    m.claim(d1['M'] <= 1e-12 * d0['M'], 'the cloud has burnt out: %.2e of its mass is left' % (d1['M'] / d0['M']))
+    m.claim('ice-removed-delivered' in txt, 'a removal was handed to the gas')
+    m.judge('mass', b['gas_M'].get('N2', 0.0), d0['M'], 1e-6, 'the gas gained vs the cloud held (seven figures)')
+    m.judge('momentum', b['gas_P'], d0['P'][0], 1e-10, 'the gas gained vs the cloud held')
+    m.judge('energy', b['gas_E'], d0['E'], 1e-8, 'the gas gained vs the cloud held')
+
+elif mode == 'al':
+    run = args[0]
+    comb = m.reactions(run + '/INPUT/part-coupling.txt', 'AL(L)')['combustion']
+    prod, nu, hprod, _ = comb['product']
+    b = m.shared_books(run, {1: ('AL(L)', comb['h298']), 2: (prod, hprod)})
+    inp = run + '/INPUT/'
+    H = m.zones(inp + 'part-properties.dat', 3)
+    a, vol = m.ic_field(inp + 'part-ic.tec')
+    c, _ = m.field(run + '/OUTPUT/part-field.tec')
+    al = [m.family(x, vol, 1, H['AL(L)'], comb['h298'])['M'] for x in (a, c)]
+    ox = [m.family(x, vol, 2, H[prod], hprod)['M'] for x in (a, c)]
+    burnt = al[0] - al[1]
+    m.claim(burnt > 1e-3 * al[0], 'the aluminium burns: %.3f %% of it' % (100.0 * burnt / al[0]))
+    m.judge('alumina', ox[1] - ox[0], nu * burnt, 1e-9, 'born in family 2 vs nu x the aluminium burnt')
+    for sp, g in comb['gas'].items():
+        m.judge(sp, b['gas_M'].get(sp, 0.0), g * burnt, 1e-6, 'the gas gained vs its part of the reaction')
+    d0, d1 = b['drops0'], b['drops1']
+    m.judge('momentum', b['gas_P'], d0['P'][0] - d1['P'][0], 1e-9, 'the gas gained vs both families lost')
+    m.judge('energy', b['gas_E'], d0['E'] - d1['E'], 1e-7, 'the gas gained vs both families lost')
+
+elif mode == 'same':
+    for f in args[2:]:
+        x, y = [open('%s/OUTPUT/%s' % (r, f), 'rb').read() for r in args[:2]]
+        m.claim(x == y and len(x) > 0, '%s: the same bytes as the run in one go (%d)' % (f, len(x)))
+
+elif mode in ('clocks', 'end'):
+    run = args[0]
+    st = m.report(m.read_log(run + '/run.log'))
+    last = {}
+    for who, name in (('MOSE', 'gas'), ('ICE', 'part')):
+        rows = m.history_times('%s/OUTPUT/%s-residual-history.dat' % (run, name))
+        last[who] = rows[-1]
+        m.claim(len({r[0] for r in rows}) == len(rows), '%s: %d rows, each once' % (who, len(rows)))
+    t = st[-1]['t1']
+    for who in last:
+        m.claim(abs(last[who][1] - t) <= 1e-9 * t, '%s ends at %.9e s, the report at %.9e s' % (who, last[who][1], t))
+    if mode == 'end':
+        m.claim(last['MOSE'][0] == last['ICE'][0] == len(st), 'both make %d steps (MOSE %d, ICE %d)'
+                % (len(st), last['MOSE'][0], last['ICE'][0]))
+        if len(args) > 1 and args[1] != '-':
+            m.judge('end', t, float(args[1]), 1e-15, 'the time of the last step vs the end time')
+        if len(args) > 2:
+            m.claim(len(st) == int(args[2]), '%d steps, as asked' % len(st))
+        for f in ('gas-field.tec', 'part-field.tec', 'part-coupling.tec'):
+            m.claim(os.path.exists('%s/OUTPUT/%s' % (run, f)), 'OUTPUT/%s is written' % f)
+
+elif mode == 'ramp':
+    run, n = args[0], int(args[1])
+    dt = [s['t1'] - s['t0'] for s in m.report(m.read_log(run + '/run.log'))]
+    full = dt[n + 2]
+    m.claim(all(abs(dt[i] / full - (i + 1) / n) < 0.02 for i in range(n - 1)),
+            'the first %d steps rise from %.3f to %.3f of the full one' % (n - 1, dt[0] / full, dt[n - 2] / full))
+
+else:
+    m.die('unknown mode ' + mode)
+m.done(mode)

@@ -285,11 +285,10 @@ contains
       endif
       if (c%from%at /= AT_GAS) c%from%dh = Offset(c%from, IGLOO)
       c%to%dh = Offset(c%to, IGLOO)
-      ! MOSE and ICE never step in the same cycle when both are time-accurate: a rate in force would not be the
-      ! same amount at the two ends
+      ! a rate in force over the steps of two time-accurate solvers would not be the same amount at the two ends
       if ((c%from%at == AT_ICE .or. c%to%at == AT_ICE) .and. .not. handRates) &
         call Refuse('a channel with an ICE end needs a steady MOSE or ICE (time-accurate = false): its rate is per '// &
-                    'second, and a time-accurate MOSE and ICE do not step together')
+                    'second, and a time-accurate run would need the amount of each step')
     end subroutine Check_Route
 
     !> A condensed end's datum offset: the material's formation enthalpy (of the coupling file) less the energy its

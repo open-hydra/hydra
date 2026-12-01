@@ -8,6 +8,8 @@
 !>   IGLOO : one sweep on the new gas state   (IGLOO-iter: 0 none, 1 source mode, 2 Eulerian mode)
 !>   ICE   : ICE-iter iterations on the new gas state
 !> A solver that does not run in a cycle leaves its last sources in force: MOSE keeps reading them.
+!> Where MOSE and ICE run together in physical time, a coupling step is one time step that both take, ICE first
+!> (hydraMI2_Shared_Step).
 !> When MOSE starts on its coarse grids, IGLOO and ICE see the finest grid filled from the level MOSE steps.
 !>
 !> This file is the schedule. The input and its refusals are in hydraMI2_Read_Ini; the exchange, and what lands
@@ -33,6 +35,7 @@ program hydra_MI2_program
                                      Evaluate_Gas_Once
   use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_Iteration, Law_After_MOSE,       &
                                      Law_After_IGLOO, LawxMOSE, lawsOn
+  use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration
   use hydraMI2_Report,         only: Report_Start, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
@@ -61,6 +64,8 @@ program hydra_MI2_program
   integer :: n_cycle, n_couple, i_MOSE
   !> The solver made the iteration the schedule gives as its last of the run (its postprocess is the end-of-run output).
   logical :: MOSE_ended = .false., ICE_ended = .false.
+  !> MOSE and ICE, advanced together in physical time, have reached the end of the run before that of the schedule.
+  logical :: timeEnded = .false.
 
   ! ---------------------------------------------------------------------------
   ! Setup
@@ -79,12 +84,22 @@ program hydra_MI2_program
     write(*,*)
     write(*,'(A,I0,A,I0)') ' HYDRA-MI2: CYCLE ', n_cycle, ' / ', size(hydra_obj_sim_param%MOSE_iter)
 
-    ! the coupling-step count alone ends a cycle: a solver that meets its own stop condition ends
-    ! its part of the step, not the run
+    ! the coupling-step count ends a cycle: a solver that meets its own stop condition ends its part of the step, not
+    ! the run. Where MOSE and ICE share their steps, the end time ends the run, and so does either one's own condition
     n_couple = 0
     do
+      if ( Shares_Step(n_cycle) ) then
+        timeEnded = Run_Time_Reached( MOSE_simulation%domain(1)%time, hydra_obj_sim_param%time_threshold )
+        if ( timeEnded ) exit
+      endif
       n_couple = n_couple + 1
       call Read_Inifile_MI2_Runtime( n_couple )
+
+      if ( Shares_Step(n_cycle) ) then
+        call Advance_Together()
+        if ( timeEnded .or. n_couple >= hydra_obj_sim_param%N_Coupling(n_cycle) ) exit
+        cycle
+      endif
 
       ! the imports of the condensed solvers, and the mass channels' rates, on the state the step starts from
       call Law_Step_Start( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_Sweeps() )
@@ -96,7 +111,9 @@ program hydra_MI2_program
 
       if ( n_couple >= hydra_obj_sim_param%N_Coupling(n_cycle) ) exit
     enddo
+    if ( timeEnded ) exit
   enddo
+  if ( timeEnded ) write(*,'(A,ES15.7,A)') ' [MI2] the run ends at ', MOSE_simulation%domain(1)%time, ' s'
 
   call Final_Postprocess()
 
@@ -350,6 +367,83 @@ contains
     call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
 
   end subroutine Advance_ICE
+
+
+  !> A coupling step of a cycle that advances MOSE and ICE together in physical time: the time step both take, ICE's
+  !  step on the gas at its start, then MOSE's with what that step gave it. Each solver's output comes after both have
+  !  stepped. timeEnded: the run has reached its end time, or either solver its own stop condition; the step's output
+  !  is then the end-of-run one.
+  subroutine Advance_Together()
+    implicit none
+    type(removals_t) :: removals
+    type(gen_t)      :: gen
+    logical :: atEnd, lastMOSE, lastICE, rebuilt
+    integer :: itermaxMOSE, itermaxICE
+
+    call Align_Clocks( MOSE_simulation%domain(1), ICE_simulation%domain(1), n_cycle )
+    call Report_Block_Start( MOSE_simulation%domain(1) )
+
+    ! the gas at the start of the step, then the step
+    call MOSExICE( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+    call Set_Shared_Step( MOSE_simulation%domain(1), ICE_simulation%domain(1), hydra_obj_sim_param%time_threshold, atEnd )
+    lastMOSE = atEnd .or. Last_Of_Run( hydra_obj_sim_param%MOSE_iter, 1 )
+    lastICE  = atEnd .or. Last_Of_Run( hydra_MI2_obj%ICE_iter, 1 )
+
+    ! ICE, and what it gives the gas over the step
+    if ( ICE_ended ) call Resumed( 'ICE', ICE_ended )
+    ICE_obj_sim_param%TODO = 1
+    itermaxICE = ICE_simulation%domain(1)%itermax
+    if ( lastICE ) ICE_simulation%domain(1)%itermax = ICE_obj_sim_param%iter_from_call + 1
+    call ICE%solve( ICE_simulation, Dummy_Function )
+    ICE_simulation%domain(1)%itermax = itermaxICE
+    ICE_ended = lastICE
+    call After_ICE_Step( ICE_simulation%domain(1) )
+    call ICE_Block_Mean( ICE_simulation%domain(1) )
+    ICE_src = source_state_t( ready=.true., cycle=n_cycle, step=n_couple )
+    call Check_ICE_Sources( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+
+    ! MOSE over the same step, which it does not compute
+    if ( MOSE_ended ) call Resumed( 'MOSE', MOSE_ended )
+    call Open_Removals( MOSE_simulation%domain(1), ICE_src%ready, 1, removals )
+    MOSE_obj_sim_param%TODO = 1
+    i_MOSE = 1
+    itermaxMOSE = MOSE_simulation%domain(1)%itermax
+    if ( lastMOSE ) MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
+    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+    MOSE_obj_sim_param%HYDRA_time_accurate = .true.
+    call MOSE%solve( MOSE_simulation, MOSE_external_routine )
+    MOSE_obj_sim_param%HYDRA_time_accurate = .false.
+    MOSE_simulation%domain(1)%itermax = itermaxMOSE
+    MOSE_ended = lastMOSE
+    call Close_Removals( MOSE_simulation%domain(1), 1, removals )
+    call Report_Block_End( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, &
+                           removals, gen )
+
+    ! a solver that meets its own stop condition ends the run for both
+    timeEnded = atEnd
+    if ( MOSE_obj_sim_param%TODO > 2 .and. .not. lastMOSE ) call Stopped( 'MOSE' )
+    if ( ICE_obj_sim_param%TODO  > 2 .and. .not. lastICE )  call Stopped( 'ICE' )
+    if ( timeEnded ) return
+
+    if ( ICE_obj_sim_param%TODO  <= 2 ) call ICE%postprocess( ICE_simulation )
+    if ( MOSE_obj_sim_param%TODO <= 2 ) call MOSE%postprocess( MOSE_simulation )
+    call Check_MOSE_Level1_Iter()
+    call Note_Outputs()
+    call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
+
+  end subroutine Advance_Together
+
+
+  !> A solver's own stop condition, met in a step MOSE and ICE take together, ends the run.
+  subroutine Stopped ( solver )
+    implicit none
+    character(len=*), intent(in) :: solver
+
+    write(*,'(A)') ' [MI2] '//solver//' has met its own stop condition ([' //solver//'-Parameters] iter-threshold '// &
+      'or time-threshold), which ends the run: MOSE and ICE advance together'
+    timeEnded = .true.
+
+  end subroutine Stopped
 
 
   !> Each solver's end-of-run output (TODO = 3): its last iteration's rows and the solution due there, written once,
