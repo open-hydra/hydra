@@ -5,12 +5,12 @@
 # the first step with the expected message.
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 
-# refuse <name> <base case> <channel line> <expected message> [sed edit of input.ini] [of INPUT/partL-phase.txt]
+# refuse <name> <base case> <channel line> <expected message> [sed edit of input.ini] [of IGLOO's line and models files]
 refuse() {
   local d; d=$(variant "$1" "$cases/$2")
   printf '\n[MI2-Channels]\nbad = %s\n' "$3" >> "$d/input.ini"
   [ -n "${5:-}" ] && sed -i "$5" "$d/input.ini"
-  [ -n "${6:-}" ] && sed -i "$6" "$d/INPUT/partL-phase.txt"
+  [ -n "${6:-}" ] && sed -i "$6" "$d/INPUT/partL-phase.txt" "$d/INPUT/partL-models.txt"
   RUN_TIMEOUT=300 runin "$d"; local rc=$?
   if [ $rc -ne 0 ] && grep -qF -- "$4" "$d/run.log" && ! grep -q 'Iter =' "$d/run.log"; then ok "$1: refused at setup ($4)"
   else ko "$1: exit $rc; expected \"$4\" before any step (see $d/run.log)"; fi
@@ -28,6 +28,8 @@ refuse igloo-donor   igloo-al   'IGLOO:AL(L) ICE:AL2O3(L) relaxation k=1'   "nee
 refuse carrier       igloo-al   'IGLOO:AL(L) ICE:AL2O3(L) constant rate=1 birth-d=3e-6' 'carries a second material'
 refuse freezes       igloo-al   'IGLOO:AL2O3(L) ICE:AL2O3(L) constant rate=1 birth-d=3e-6' 'moves liquid drops, not frozen ones' '' \
        's/^AL2O3(L) 0$/AL2O3(L) 0 solidification=on T-melt=2327 h-fus=1.07e6 cp-solid=1300/'
+refuse igloo-iter-2  igloo-al   'gas:H2O IGLOO:AL2O3(L) constant rate=1'    'gives up mass with IGLOO-iter = 1 only' \
+       's/^IGLOO-iter *=.*/IGLOO-iter = 2 0/' 's/^AL(L) 1 .*/AL(L) 1/; /^AL(L) c[ao]/d'
 refuse ice-unsteady  igloo-al   'gas:H2O ICE:AL2O3(L) constant rate=1 birth-d=3e-6' 'a channel with an ICE end needs a steady'
 refuse relaxation    igloo-evap 'gas:H2O IGLOO:A constant rate=1' \
        'relaxation = true blends two sweeps' 's/^relaxation *= *false/relaxation = true/'

@@ -628,6 +628,7 @@ table quotes their characteristic words.
 | products | `the row of ... with its smoke does not sum to 1` | |
 | products | `burns with an oxide cap and ... has no cap record`; `the cap record of ... makes ...`; `does not close the mass`; `forms ... kg of oxide per kg, and the cap law of IGLOO holds ...`; `hands its cap to the gas at burnout (residue = off) and ... has no release record`; `the release record of ... does not sum to 1` | [oxide cap](#oxide-cap-igloo) |
 | setup | `an IGLOO material evaporates or burns and a cycle has IGLOO-iter = 2` | |
+| setup, or `input.ini` read again | `[MI2-Channels] <name>: IGLOO absorbs and gives up mass with IGLOO-iter = 1 only` | a channel with `birth-d` into IGLOO runs with both |
 | setup | `burns into the smoke ... and its row of INPUT/<name>-models.txt gives no d-smoke`; `which is not a material of ICE's phase`; `is born in the phase ..., and ICE runs the phase ...`; `has <n> families in ICE`; `whose closure is ...`; `evaporates or burns in ICE: a smoke does neither` | [smoke](#smoke) |
 | setup | `the smoke has no family: ICE is not run`; `relaxation = true blends two coupling steps` | smoke of an IGLOO material |
 | setup | `cycle <c> advances MOSE and ICE together with time-accurate on` | [time modes](#steady-and-time-accurate-runs) |

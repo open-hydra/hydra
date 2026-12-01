@@ -106,6 +106,8 @@ module hydraMI2_Law_Channels
   type(book_t), allocatable :: volFine(:)
 
   character(len=*), parameter :: E_ = ' [ERROR] MI2: [MI2-Channels] '
+  character(len=*), parameter :: NEEDS_SOURCES = 'IGLOO absorbs and gives up mass with IGLOO-iter = 1 only, and a '// &
+    'cycle has IGLOO-iter = 2. Use 1 in every cycle that runs IGLOO (a channel with birth-d into IGLOO runs with both)'
 
 contains
 
@@ -274,6 +276,7 @@ contains
         if (IGLOO%material(c%from%id)%solidSelect > 0) &
           call Refuse('IGLOO''s '//trim(c%from%name)//' solidifies: a channel moves liquid drops, not frozen ones')
       endif
+      if (Lagged(c) .and. any(hydra_MI2_obj%IGLOO_iter == 2)) call Refuse(NEEDS_SOURCES)
       if (hydra_MI2_obj%relaxation .and. Has_IGLOO(c)) &
         call Refuse('relaxation = true blends two sweeps of IGLOO''s sources, and a channel''s books are not blended')
       if (c%to%at == AT_ICE .and. c%d == 0._R8) then
@@ -327,6 +330,7 @@ contains
   !    IGLOO -> ICE   IGLOO is asked to give it up; what it gives goes to ICE after its sweep
   !  A cell whose receiver must hold drops to take a mass in (ICE absorption) and holds none moves nothing.
   !  sweeps: IGLOO makes a sweep in this step; if not, the channels with an IGLOO end keep what its last one moved.
+  !  Stops on an IGLOO-iter = 2 that input.ini, read again, sets where IGLOO absorbs or gives up mass.
   subroutine Law_Step_Start ( MOSE_domain, ICE_sim, IGLOO, sweeps )
     use MOSE_Advanced_Types_m,   only: MOSE_domain_type
     use MOSE_Global_m,           only: nsc, np
@@ -348,6 +352,10 @@ contains
     type(law_cell_t) :: s
     real(R8) :: rhoi(nsc), R, gam, mu, kappa, rate, most, u(3), T, vol, dt
     integer  :: n, b, i, j, k, g
+
+    do n = 1, size(ch)
+      if (Lagged(ch(n)) .and. any(hydra_MI2_obj%IGLOO_iter == 2)) call Stop_If( trim(ch(n)%name)//': '//NEEDS_SOURCES )
+    enddo
 
     if (hydra_MI2_obj%run_ICE) then
       do g = 1, ngroups
