@@ -18,7 +18,7 @@ cases=("$@")
   igloo-evap igloo-evap-sa igloo-two-materials igloo-burn igloo-al igloo-al-release
   ice-exchange ice-burn ice-burnout ice-burnout-steady ice-al ice-igloo-burn
   ch-gas-ice ch-gas-igloo ch-steady refusals
-  twins burnout routing ini-reread floor-guard multigrid chimera ice-bc mass-flux-inlet restart)
+  twins burnout routing ini-reread floor-guard multigrid chimera cut-gas cut-refusals ice-bc mass-flux-inlet restart)
 exe=$(cd "$(dirname "$exe")" && pwd)/$(basename "$exe")
 mkdir -p "$scratch"; scratch=$(cd "$scratch" && pwd)
 case $scratch/ in "$(cd "$here/.." && pwd)"/*)
