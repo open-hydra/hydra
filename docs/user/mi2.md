@@ -290,6 +290,27 @@ have): without it the run stops after MOSE's set-up. IGLOO and ICE always see th
 - `IGLOO-iter = 2` in any cycle while an IGLOO material evaporates or burns: the Eulerian coupling hands the gas
   momentum and energy only. Use `IGLOO-iter = 1` in every cycle that runs IGLOO.
 
+### Cut-overlap meshes (105/106)
+
+On an overset mesh whose blocks ATLAS BCB joins by faces declared `chimera-cut` (boundary codes 105 and 106, and the
+cut file `INPUT/<name>-cut.txt` of each phase), one block owns the overlap and the other is cut along the owner's
+boundary, so that every point of the domain belongs to one cell. MOSE reads the cut; the coupler takes from MOSE, once
+at set-up, which cells are cut, merged in pairs or retired (it opens no cut file), and every sum over the domain it
+prints counts each point once: the gas content at set-up, in the [coupling report](#coupling-report) and in the
+[end-of-run balances](#end-of-run-balances).
+
+- A retired cell (inside the block that owns the overlap: filled from it, never stepped) is in no sum.
+- Two cells merged in pairs count once, at the cell MOSE holds the pair on, with the volume of the two.
+- A cut cell counts with its open volume; every other cell with its volume.
+
+The set-up says so: `[MI2] cut-overlap mesh: <n> cut cells (<m> merged in pairs), <r> retired cells: the coupler
+counts each point once, over <V> m3`, with V the volume of the cells the coupler counts (the domain's).
+
+This version couples the gas alone on such a mesh: `IGLOO-iter` or `ICE-iter` in `[HYDRA-Parameters]` stops the run
+after MOSE's set-up, before IGLOO or ICE reads the mesh. MOSE itself refuses more than one grid level on it
+(`[MOSE-Multigrid] levels` above 1), before it opens a coarse boundary file. A phase holds either chimera faces of
+kind 102 or cut-overlap faces, not both; the [warning](#messages) on kind 102 is unchanged.
+
 ### Reading `input.ini` again
 
 Every `[HYDRA-IO] ini-diter` coupling steps (default 1000) the values of the `[HYDRA-*]` keys are read again, so a
@@ -559,7 +580,8 @@ followed by `-dirty` when tracked files were modified, or `unknown` without git.
 
 Before the first cycle the run prints the coupling schedule as resolved (`HYDRA-MI2 coupling schedule`: cycles,
 which solvers run, each list after clamping), the [routing table](#the-routing-table), the species rows and datum
-offsets of each solver, the smoke lines, and the blocks and materials each solver built (`HYDRA-MI2 solvers`).
+offsets of each solver, the smoke lines, the blocks and materials each solver built (`HYDRA-MI2 solvers`) and, on a
+[cut-overlap mesh](#cut-overlap-meshes-105106), the cells the coupler counts.
 Each cycle starts with `HYDRA-MI2: CYCLE <c> / <n>`.
 
 ### End-of-run balances
@@ -637,6 +659,7 @@ table quotes their characteristic words.
 | setup | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and newrun = false ...` | set `newrun = true`, or `level<m>-iter = 0` for every m > 1 to restart on the finest grid |
 | setup, step | `[MOSE-Multigrid] level1-iter is not set: with levels > 1 it is the iteration limit of MOSE's finest grid ...` | set `level1-iter` (the value `iter-threshold` would have) |
 | setup | `[ICE-Multigrid] levels = <n>: the coupler hands the gas to ICE's finest grid ...` | ICE's coarse levels are not coupled: use `levels = 1` |
+| setup | `MI2: a cut-overlap mesh (MOSE holds 105/106 records), and IGLOO runs: this hydra-MI2 couples the gas alone on such a mesh` (same for `ICE`) | remove `IGLOO-iter` (`ICE-iter`) from `[HYDRA-Parameters]` ([cut-overlap meshes](#cut-overlap-meshes-105106)) |
 | setup | `newrun = false with IGLOO, and IGLOO iterates in cycle <c>, a time-accurate cycle` | a cold IGLOO start does not continue a time-accurate run: start a new run from the fields ([restart](#a-restart-that-cannot-be-continued-exactly)) |
 | step | `MOSExIGLOO: IGLOO gasblock <b> extends beyond MOSE's ghosted range` | the gas and particle meshes disagree |
 | step | `record <i> of INPUT/<gas>-bc.txt is of block ...` | gas boundary records out of order |
@@ -658,7 +681,8 @@ Warnings and notes do not stop the run:
 | `[WARNING] MI2: material ... burns as ... in ICE and as ... in IGLOO` | a section default decided one model |
 | `[WARNING] MI2: in <n> cells ... a smoke was born with no parcel's state` | smoke born at rest, 298.15 K |
 | `[MI2] ... source FROZEN this cycle` | [frozen sources](#frozen-sources) |
-| `[WARNING] MI2: an overset mesh: <n> chimera (102) boundary cells on <b> block(s)` | set-up: the coupler makes no correction for a chimera overlap; every sum over the domain it prints (the gas content, what ICE and IGLOO hand the gas, the [coupling report](#coupling-report), the [end-of-run balances](#end-of-run-balances)) counts the overlap once per block that covers it |
+| `[MI2] cut-overlap mesh: <n> cut cells (<m> merged in pairs), <r> retired cells: the coupler counts each point once` | set-up: the cells the coupler counts on a cut-overlap mesh ([cut-overlap meshes](#cut-overlap-meshes-105106)) |
+| `[WARNING] MI2: an overset mesh: <n> chimera (102) boundary cells on <b> block(s)` | set-up, chimera faces of kind 102 only: the coupler makes no correction for a chimera overlap; every sum over the domain it prints (the gas content, what ICE and IGLOO hand the gas, the [coupling report](#coupling-report), the [end-of-run balances](#end-of-run-balances)) counts the overlap once per block that covers it |
 | `[WARNING] MI2: input.ini, read again, advances <solver> after the iteration the schedule had made its last` | the rows and the solution due at that iteration were not written ([one coupling step](#one-coupling-step)) |
 | `[WARNING] MI2: newrun = false with IGLOO` | IGLOO starts empty on the restored fields ([restart](#a-restart-that-cannot-be-continued-exactly)) |
 | `[WARNING] MI2: ICE's hand-off is not used: ...` | the hand-off cannot be used and no time-accurate run is continued: the first MOSE block runs without ICE's source ([restart](#a-restart-that-cannot-be-continued-exactly)) |
