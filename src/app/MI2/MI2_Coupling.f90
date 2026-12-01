@@ -20,6 +20,10 @@
 !  When MOSE starts on its coarse grids, IGLOO and ICE still see its finest grid, filled from the level MOSE steps
 !  (Fill_Finest_Grid), and that level takes what they hand the gas restricted to it: the cell kernels' rates summed over
 !  each coarse cell's sub-cells (Before_MOSE_Iteration).
+!
+!  On a cut-overlap mesh (boundary codes 105/106) every point of the domain belongs to one of MOSE's cells: the cells
+!  the coupler counts, and the volume each stands for, come from MOSE's cut cells (Setup_Cut_Map). The gas is coupled
+!  alone there (Check_Cut_Support).
 module hydraMI2_Mod_Coupling
   use iso_fortran_env,   only: R8 => real64
   use hydraMI2_Channels, only: channel_t
@@ -28,8 +32,8 @@ module hydraMI2_Mod_Coupling
   implicit none
   private
 
-  public :: source_state_t, handed_t, removals_t, gen_t, restricted_t
-  public :: Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches
+  public :: source_state_t, handed_t, removals_t, gen_t, restricted_t, vol_t
+  public :: Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches, Setup_Cut_Map, Check_Cut_Support
   public :: Gas_State_From_Prim, Gas_Field_For_IGLOO, MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE
   public :: Check_IGLOO_Sources, Check_ICE_Sources, Check_Shortage
   public :: IGLOO_Handed, ICE_Handed, Removals_Handed
@@ -122,6 +126,17 @@ module hydraMI2_Mod_Coupling
   type :: cells_t
     real(R8), allocatable :: w(:,:,:,:)
   end type cells_t
+
+  !> On a cut-overlap mesh (cutOn; Setup_Cut_Map), the volume each interior cell of MOSE stands for in a sum over the
+  !  domain: MOSE's vol (a cut cell's open volume); at the cell MOSE holds a merged pair on, the pair's volume, and 0 at
+  !  the pair's other cell; 0 at a retired cell (inside the block that owns the overlap: filled from it, never
+  !  stepped). So every point is counted once. The counts and the total of the set-up's notice: cut cells, those of
+  !  them merged in pairs, retired cells, the sum of cutVol. Not allocated without a cut: every sum then runs over every
+  !  cell with MOSE's vol.
+  logical,                  protected, public :: cutOn = .false.
+  type(vol_t), allocatable, protected, public :: cutVol(:)
+  integer,                  protected, public :: nCutCells = 0, nCutMerged = 0, nCutRetired = 0
+  real(R8),                 protected, public :: cutVolume = 0._R8
 
   !> What the condensed solvers hand the gas, restricted from the finest grid to the coarser level MOSE steps (held,
   !  0: none), from the sources in force iglooAt and iceAt. In the residual's layout, summed over each coarse cell's
@@ -575,6 +590,85 @@ contains
     IGLOO%srcSwitch = .not. eulerian .or. last
 
   end subroutine Set_IGLOO_Switches
+
+
+  !> The cells the coupler counts on a cut-overlap mesh, once, after MOSE's set-up: cutVol and the counts of the
+  !  set-up's notice, from MOSE's cut cells (cut_class, Cut_Holder, Cut_Group_Volume; MOSE allocates cut_class only on
+  !  such a mesh). A cell stands for itself, or for the merged pair MOSE holds on it (the pair's volume), or for nothing:
+  !  the pair's other cell and a retired cell (Cut_Holder gives block 0). Without a cut nothing is built.
+  subroutine Setup_Cut_Map ( MOSE_domain )
+    use MOSE_Advanced_Types_m, only: MOSE_domain_type
+    use MOSE_Lib_Cut,          only: Cut_Holder, Cut_Group_Volume
+    implicit none
+    type(MOSE_domain_type), intent(in) :: MOSE_domain
+    type :: flags_t
+      logical, allocatable :: f(:,:,:)
+    end type flags_t
+    type(flags_t), allocatable :: inPair(:)
+    integer :: b, i, j, k, h(4), n(3)
+
+    if ( .not. MOSE_domain%cut%active ) return
+    cutOn = .true.
+    allocate(cutVol(size(MOSE_domain%blk)), inPair(size(MOSE_domain%blk)))
+    do b = 1, size(MOSE_domain%blk)
+      n = MOSE_domain%blk(b)%dim(1:3)
+      allocate(cutVol(b)%v(n(1),n(2),n(3)), source = 0._R8)
+      allocate(inPair(b)%f(n(1),n(2),n(3)), source = .false.)
+    enddo
+    ! a cell stands for itself or for its pair at the cell MOSE holds the pair on (the holder); the pair's other cell,
+    ! and a retired cell, for nothing
+    do b = 1, size(MOSE_domain%blk)
+      do k = 1, MOSE_domain%blk(b)%dim(3)
+      do j = 1, MOSE_domain%blk(b)%dim(2)
+      do i = 1, MOSE_domain%blk(b)%dim(1)
+        call Cut_Holder( MOSE_domain, b, i, j, k, h(1), h(2), h(3), h(4) )
+        if ( h(1) == 0 ) cycle
+        if ( any(h /= [b, i, j, k]) ) then
+          inPair(b)%f(i,j,k) = .true.
+          inPair(h(1))%f(h(2),h(3),h(4)) = .true.
+          cycle
+        endif
+        cutVol(b)%v(i,j,k) = Cut_Group_Volume( MOSE_domain, b, i, j, k )
+      enddo; enddo; enddo
+    enddo
+    ! the set-up's notice: cut cells, those of them in a pair, retired cells, the volume the coupler's cells hold
+    nCutCells = 0; nCutMerged = 0; nCutRetired = 0; cutVolume = 0._R8
+    do b = 1, size(MOSE_domain%blk)
+      if ( .not. allocated(MOSE_domain%blk(b)%cut_class) ) then
+        cutVolume = cutVolume + sum(cutVol(b)%v)
+        cycle
+      endif
+      do k = 1, MOSE_domain%blk(b)%dim(3)
+      do j = 1, MOSE_domain%blk(b)%dim(2)
+      do i = 1, MOSE_domain%blk(b)%dim(1)
+        select case ( int(MOSE_domain%blk(b)%cut_class(i,j,k)) )
+        case (1)
+          nCutCells = nCutCells + 1
+          if ( inPair(b)%f(i,j,k) ) nCutMerged = nCutMerged + 1
+        case (2)
+          nCutRetired = nCutRetired + 1
+        end select
+        cutVolume = cutVolume + cutVol(b)%v(i,j,k)
+      enddo; enddo; enddo
+    enddo
+
+  end subroutine Setup_Cut_Map
+
+
+  !> On a cut-overlap mesh this hydra-MI2 couples the gas alone: IGLOO or ICE in the schedule stops the run here, after
+  !  MOSE's set-up and before theirs, so that neither reads such a mesh.
+  subroutine Check_Cut_Support ()
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    implicit none
+    character(len=*), parameter :: MESH_ = 'a cut-overlap mesh (MOSE holds 105/106 records), and ', &
+                                   ALONE_ = ' runs: this hydra-MI2 couples the gas alone on such a mesh. Remove '
+
+    if ( .not. cutOn ) return
+    if ( hydra_MI2_obj%run_IGLOO ) write(*,'(A)') E_//MESH_//'IGLOO'//ALONE_//'IGLOO-iter from [HYDRA-Parameters]'
+    if ( hydra_MI2_obj%run_ICE )   write(*,'(A)') E_//MESH_//'ICE'//ALONE_//'ICE-iter from [HYDRA-Parameters]'
+    if ( hydra_MI2_obj%run_IGLOO .or. hydra_MI2_obj%run_ICE ) error stop 1
+
+  end subroutine Check_Cut_Support
 
 
   ! ---------------------------------------------------------------------------------------------
