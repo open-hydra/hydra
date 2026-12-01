@@ -1,0 +1,3 @@
+ideal-gas phase
+H2Of 18.015000
+N2f 28.014000
