@@ -9,6 +9,7 @@
 !>   ICE   : ICE-iter iterations on the new gas state
 !> A solver that does not run in a cycle leaves its last sources in force: MOSE keeps reading them.
 !> When MOSE starts on its coarse grids, IGLOO and ICE see the finest grid filled from the level MOSE steps.
+!> On a cut-overlap mesh (boundary codes 105/106) MOSE runs alone.
 !>
 !> This file is the schedule. The input and its refusals are in hydraMI2_Read_Ini; the exchange, and what lands
 !> between solver steps (ICE's removals, IGLOO's generated mass), in hydraMI2_Mod_Coupling; the restart rules and ICE's
@@ -30,7 +31,7 @@ program hydra_MI2_program
                                      MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE, Check_IGLOO_Sources, Check_ICE_Sources, &
                                      Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean,                   &
                                      IGLOO_Gen_Accumulate, IGLOO_Gen_Deliver, Before_MOSE_Iteration, Fill_Finest_Grid, &
-                                     Evaluate_Gas_Once
+                                     Evaluate_Gas_Once, Setup_Cut_Map, Check_Cut_Support
   use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration
@@ -144,6 +145,9 @@ contains
 
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
+    ! on a cut-overlap mesh, the cells the coupler counts; neither condensed solver runs on one
+    call Setup_Cut_Map( MOSE_simulation%domain(1) )
+    call Check_Cut_Support()
 
     if ( hydra_MI2_obj%run_ICE ) then
       call ICE%setup( ICE_simulation, MOSE_simulation%IOfield(1) )

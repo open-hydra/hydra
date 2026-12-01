@@ -1,5 +1,6 @@
 !> What the coupling amounts to, for the log. Nothing here acts on the solution.
-!    setup         : what got built, the overset-mesh warning, the gas inventory the books start from (Report_Start)
+!    setup         : what got built, the cut-overlap notice or the overset-mesh warning, the gas inventory the books
+!                    start from (Report_Start)
 !    every block   : the frozen-source notices; the books of what the block handed the gas and, under [MI2-Coupling]
 !                    report, its [MI2-report] lines (Report_Block_Start ... Report_Block_End); on a start on MOSE's
 !                    coarse grids, the totals of each restriction of the condensed sources (Report_Coarse_Sources)
@@ -40,14 +41,16 @@ contains
   ! Setup
   ! ---------------------------------------------------------------------------------------------
 
-  !> After every solver's setup: what got built, a warning on an overset mesh (gas faces of kind 102, whose overlap
-  !  every sum over the domain counts once per block that covers it), and the gas inventory the balances start from.
+  !> After every solver's setup: what got built, on a cut-overlap mesh the cells the coupler counts (each point once),
+  !  a warning on an overset mesh (gas faces of kind 102, whose overlap every sum over the domain counts once per block
+  !  that covers it), and the gas inventory the balances start from.
   subroutine Report_Start ( MOSE_simulation, ICE_simulation, IGLOO )
     use MOSE_Advanced_Types_m,   only: MOSE_simulation_type
     use MOSE_Global_m,           only: nsc
     use ICE_Advanced_Types_m,    only: ICE_simulation_type
     use IGLOO_module,            only: obj_IGLOO
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Mod_Coupling,   only: cutOn, nCutCells, nCutMerged, nCutRetired, cutVolume
     implicit none
     type(MOSE_simulation_type), intent(in) :: MOSE_simulation
     type(ICE_simulation_type),  intent(in) :: ICE_simulation
@@ -70,6 +73,10 @@ contains
     if (hydra_MI2_obj%run_IGLOO) write(*,'(A,I0)') ' -  IGLOO geometry blocks     --> ', size(IGLOO%geoblock)
     if (hydra_MI2_obj%run_IGLOO) write(*,'(A,I0)') ' -  IGLOO materials           --> ', size(IGLOO%material)
     write(*,*)
+
+    if ( cutOn ) write(*,'(A,I0,A,I0,A,I0,A,ES24.16,A)') ' [MI2] cut-overlap mesh: ', nCutCells, ' cut cells (', &
+      nCutMerged, ' merged in pairs), ', nCutRetired, ' retired cells: the coupler counts each point once, over ', &
+      cutVolume, ' m3'
 
     if ( .not. allocated(gas%bc) ) return
     allocate(has(gas%nb)); has = .false.
@@ -543,19 +550,34 @@ contains
 
 
   ! ---------------------------------------------------------------------------------------------
-  ! Gas inventories, over the interior cells
+  ! Gas inventories, over the interior cells. On a cut-overlap mesh over the cells the coupler counts, each with the
+  ! volume it stands for (cutVol, hydraMI2_Mod_Coupling): every point once.
   ! ---------------------------------------------------------------------------------------------
 
   !> Mass of each gas species in the domain [kg] = SUM_cells rho_s*vol.
   subroutine Gas_Species_Mass ( MOSE_domain, mass )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: nsc
+    use hydraMI2_Mod_Coupling, only: cutOn, cutVol
     implicit none
     type(MOSE_domain_type), intent(in)  :: MOSE_domain
     real(R8),               intent(out) :: mass(nsc)
     integer :: b, i, j, k, s
 
     mass = 0._R8
+    if ( cutOn ) then
+      do b = 1, size(MOSE_domain%blk)
+        do k = 1, MOSE_domain%blk(b)%dim(3)
+        do j = 1, MOSE_domain%blk(b)%dim(2)
+        do i = 1, MOSE_domain%blk(b)%dim(1)
+          if ( cutVol(b)%v(i,j,k) == 0._R8 ) cycle
+          do s = 1, nsc
+            mass(s) = mass(s) + MOSE_domain%blk(b)%P(s,i,j,k) * cutVol(b)%v(i,j,k)
+          enddo
+        enddo; enddo; enddo
+      enddo
+      return
+    endif
     do b = 1, size(MOSE_domain%blk)
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
@@ -573,12 +595,25 @@ contains
   subroutine Gas_Momentum ( MOSE_domain, mom )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: nsc, nu, nw
+    use hydraMI2_Mod_Coupling, only: cutOn, cutVol
     implicit none
     type(MOSE_domain_type), intent(in)  :: MOSE_domain
     real(R8),               intent(out) :: mom(3)
     integer :: b, i, j, k
 
     mom = 0._R8
+    if ( cutOn ) then
+      do b = 1, size(MOSE_domain%blk)
+        do k = 1, MOSE_domain%blk(b)%dim(3)
+        do j = 1, MOSE_domain%blk(b)%dim(2)
+        do i = 1, MOSE_domain%blk(b)%dim(1)
+          if ( cutVol(b)%v(i,j,k) == 0._R8 ) cycle
+          mom = mom + sum(MOSE_domain%blk(b)%P(1:nsc,i,j,k)) * MOSE_domain%blk(b)%P(nu:nw,i,j,k) &
+                    * cutVol(b)%v(i,j,k)
+        enddo; enddo; enddo
+      enddo
+      return
+    endif
     do b = 1, size(MOSE_domain%blk)
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
@@ -596,6 +631,7 @@ contains
     use MOSE_Advanced_Types_m,   only: MOSE_domain_type
     use MOSE_Global_m,           only: np
     use FLINT_Lib_Thermodynamic, only: prim2cons
+    use hydraMI2_Mod_Coupling,   only: cutOn, cutVol
     implicit none
     type(MOSE_domain_type), intent(in)  :: MOSE_domain
     real(R8),               intent(out) :: energy
@@ -603,6 +639,18 @@ contains
     real(R8) :: cons(np)
 
     energy = 0._R8
+    if ( cutOn ) then
+      do b = 1, size(MOSE_domain%blk)
+        do k = 1, MOSE_domain%blk(b)%dim(3)
+        do j = 1, MOSE_domain%blk(b)%dim(2)
+        do i = 1, MOSE_domain%blk(b)%dim(1)
+          if ( cutVol(b)%v(i,j,k) == 0._R8 ) cycle
+          cons   = prim2cons( MOSE_domain%blk(b)%P(1:np,i,j,k) )
+          energy = energy + cons(np) * cutVol(b)%v(i,j,k)
+        enddo; enddo; enddo
+      enddo
+      return
+    endif
     do b = 1, size(MOSE_domain%blk)
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
@@ -620,6 +668,7 @@ contains
     use MOSE_Advanced_Types_m,   only: MOSE_domain_type
     use MOSE_Global_m,           only: nsc, np
     use FLINT_Lib_Thermodynamic, only: EOS, co_rotot_Rtot, f_tabT, cp_tab, Ri_tab
+    use hydraMI2_Mod_Coupling,   only: cutOn, cutVol
     implicit none
     type(MOSE_domain_type), intent(in)  :: MOSE_domain
     real(R8),               intent(out) :: Tbar, mgas, cvbar
@@ -627,6 +676,30 @@ contains
     real(R8) :: rho, R, T, dm, cvcell
 
     Tbar = 0._R8; mgas = 0._R8; cvbar = 0._R8
+    if ( cutOn ) then
+      do b = 1, size(MOSE_domain%blk)
+        do k = 1, MOSE_domain%blk(b)%dim(3)
+        do j = 1, MOSE_domain%blk(b)%dim(2)
+        do i = 1, MOSE_domain%blk(b)%dim(1)
+          if ( cutVol(b)%v(i,j,k) == 0._R8 ) cycle
+          call co_rotot_Rtot ( MOSE_domain%blk(b)%P(1:nsc,i,j,k), rho, R )
+          T    = EOS ( MOSE_domain%blk(b)%P(np,i,j,k), rho, R )
+          dm   = rho * cutVol(b)%v(i,j,k)
+          cvcell = 0._R8
+          do s = 1, nsc
+            cvcell = cvcell + MOSE_domain%blk(b)%P(s,i,j,k) * ( f_tabT(T,s,cp_tab) - Ri_tab(s) )
+          enddo
+          mgas  = mgas  + dm
+          Tbar  = Tbar  + dm*T
+          cvbar = cvbar + cvcell * cutVol(b)%v(i,j,k)
+        enddo; enddo; enddo
+      enddo
+      if (mgas > 0._R8) then
+        Tbar  = Tbar  / mgas
+        cvbar = cvbar / mgas
+      endif
+      return
+    endif
     do b = 1, size(MOSE_domain%blk)
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
