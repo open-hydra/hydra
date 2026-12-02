@@ -10,6 +10,7 @@ stops within about half a millimetre and evaporates in place to burnout. Per str
     m c_l dT/dt = pi d k_g Nu (T_g - T) + mdot L_v,   Nu = 2 + 0.6 Re^1/2 Pr^1/3                    ([RM52])
     dm/dt = mdot = -pi d k_g/(c_pg Le) Sh ln(1 + B_M),  Sh = 2 + 0.6 Re^1/2 Sc^1/3,  B_M = (Y_s - Y_inf)/(1 - Y_s)
     X_s = p_sat(T)/p - (2 L_K/d) beta,  beta = -mdot Pr/(2 pi mu_g d)                     (CEM + LK, [MHB98])
+    Y_inf the vapour's mass fraction of the sampled gas, Y_s from X_s on the molar mass of the gas without it
 
 with its own adaptive Dormand-Prince 5(4) integrator (rtol 1e-11) and an exact solve of the LK fixed point,
 in the gas IGLOO sampled: the initial condition for sweep 0 (uniform), OUTPUT/gas-field.tec for the last
@@ -177,6 +178,10 @@ class GasTables:
     def __init__(self, inp):
         ph = [l.split() for l in open(os.path.join(inp, "gas-phase.txt")).read().splitlines()[1:] if l.strip()]
         self.species = [p[0] for p in ph]
+        vap = evaporation_vapour(inp)
+        if vap not in self.species:
+            raise SystemExit("[FAIL] the vapour %s of the coupling file is not a species of the gas" % vap)
+        self.iv = self.species.index(vap)
         self.wm = np.array([float(p[1]) for p in ph])
         self.ri = RU_FLINT / self.wm
         _, tz = read_columns_table(os.path.join(inp, "gas-thermo.dat"))
@@ -199,7 +204,8 @@ class GasTables:
         return tab[:, i1] + (tab[:, i2] - tab[:, i1]) * td
 
     def state(self, rhoi, u, v, w, p):
-        """rho, u, v, w, T, mu, k, gamma, R from the partial densities and pressure, as MI2 hands them over."""
+        """rho, u, v, w, T, mu, k, gamma, R from the partial densities and pressure, as MI2 hands them over, and the
+        vapour's mass fraction, which hydra gives IGLOO as the far field of the evaporation."""
         rhoi = np.asarray(rhoi, dtype=float)
         rho = rhoi.sum()
         R = float((self.ri * rhoi / rho).sum())
@@ -218,7 +224,23 @@ class GasTables:
         den = fi @ xi
         mu = float((xi * mui / den).sum())
         k = float((xi * ki / den).sum())
-        return (rho, u, v, w, T, mu, k, gam, R)
+        return (rho, u, v, w, T, mu, k, gam, R, float(rhoi[self.iv] / rho))
+
+
+def evaporation_vapour(inp):
+    """The gas species of the evaporation record of INPUT/*-coupling.txt (the vapour hydra reads the drops' far field
+    from)."""
+    paths = sorted(f for f in os.listdir(inp) if f.endswith("coupling.txt"))
+    if len(paths) != 1:
+        raise SystemExit("[FAIL] one coupling file expected in %s, found %s" % (inp, paths))
+    inside = False
+    for line in open(os.path.join(inp, paths[0])).read().splitlines():
+        w = line.split()
+        if w[:1] == ["reaction"]:
+            inside = len(w) >= 3 and w[2] == "evaporation"
+        elif inside and w[:1] == ["gas"]:
+            return w[1]
+    raise SystemExit("[FAIL] no evaporation record with a gas line in %s" % paths[0])
 
 
 # ------------------------------------------------------------------ the droplet model
@@ -254,7 +276,6 @@ class Droplet:
             raise SystemExit("[FAIL] no vapour molar mass: neither vapour-molar-mass nor an Mv column in the table")
         self.Tboil = float(evap.get("boiling-temperature", evap.get("Tboil")))
         self.Le = float(evap["lewis-number"])
-        self.Yinf = float(evap["vapour-mass-fraction"])
         self.alphaE = float(phase_tokens.get("alpha-e", "1.0"))
         self.lvmv = self.Lv * self.Mv / RU_IGLOO
         self.rho_l = tab[0, col["Density"]]
@@ -298,10 +319,16 @@ class Droplet:
         return self.table_at(self.psat_tab, T)
 
     def mdot(self, gas, T, d, Re):
-        rho_g, _, _, _, Tg, mu, k, gam, R = gas
+        rho_g, _, _, _, Tg, mu, k, gam, R, yinf = gas
         cpg = gam * R / (gam - 1.0)
         p = rho_g * R * Tg
+        # the far field: the vapour's mass fraction of the gas; the surface's is measured against the gas without it
         mg = RU_IGLOO / R
+        xinf = yinf * mg / self.Mv
+        if xinf > 0.0:
+            if xinf >= 1.0 - XS_CAP or yinf >= 1.0:
+                return 0.0
+            mg = (mg - xinf * self.Mv) / (1.0 - xinf)
         ps = self.psat(T)
         xs_eq = 1.0 - XS_CAP if ps >= p else min(ps / p, 1.0 - XS_CAP)
         pr = mu * cpg / k
@@ -311,9 +338,9 @@ class Droplet:
 
         def cem(xs):
             ys = xs * self.Mv / (xs * self.Mv + (1.0 - xs) * mg)
-            if ys <= self.Yinf:
+            if ys <= yinf:
                 return 0.0
-            bm = (ys - self.Yinf) / (1.0 - ys)
+            bm = (ys - yinf) / (1.0 - ys)
             return pref * math.log1p(bm) if bm > 0.0 else 0.0
 
         md_eq = cem(xs_eq)
@@ -371,7 +398,7 @@ class Droplet:
     def rhs(self, s, gas):
         x, y, u, v, T, m = s
         gas = local(gas, x, y)
-        rho_g, ug, vg, _, Tg, mu, k, gam, R = gas
+        rho_g, ug, vg, _, Tg, mu, k, gam, R, _ = gas
         d = self.diameter(m)
         du, dv = ug - u, vg - v
         slip = math.hypot(du, dv)
@@ -385,7 +412,7 @@ class Droplet:
 
     def t_quasi_steady(self, gas, d, u=0.0, v=0.0):
         """T at which pi d k Nu (Tg - T) + mdot(T) Lv(T) = 0 (the wet-bulb balance at diameter d, slip from u, v)."""
-        rho_g, ug, vg, _, Tg, mu, k, gam, R = gas
+        rho_g, ug, vg, _, Tg, mu, k, gam, R, _ = gas
         slip = math.hypot(ug - u, vg - v)
         Re = rho_g * slip * d / mu
         pr = mu * gam * R / ((gam - 1.0) * k)
