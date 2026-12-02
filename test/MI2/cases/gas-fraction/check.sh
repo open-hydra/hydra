@@ -11,9 +11,12 @@
 #   ice-half  the same, the gas half saturated: the drops evaporate, less than into the dry gas of ice-dry
 #   igloo-sat igloo-evap, the gas at the drops' 320 K, 1.001 times saturated: no drop evaporates (time-end 0.02 s ends
 #             the parcels, which stay in the box)
+#   igloo-stay igloo-sat without time-end: its parcels drift in the closed box without end, and IGLOO stops the run with
+#             the reason once a parcel's records pass 1 GiB (no crash)
 #   ice-noox  ice-al, the gas of N2 alone (the H2O of the stock case's half moved to N2): its aluminium burns on
 #             0.6 X(H2O) and finds none, so it does not burn: H2 and H2O untouched, no alumina generated
-#   igloo-noox the same of igloo-al in IGLOO, its parcels injected at 2790 K
+#   igloo-noox the same of igloo-al in IGLOO, its parcels at the gas's 2791 K: an inert carrying parcel that the drag
+#             stops short of a cell face ends its segment inside the cell (the solver does not fail)
 #   no-ox     igloo-al with the oxidiser line taken out of its coupling file: a Beckstead material in a gas of several
 #             species without oxidiser stops the setup
 #   direct    ice-igloo-burn with IGLOO's direct reaction A => 2 Ar - N2: combustion = direct consumes nothing, the
@@ -57,17 +60,20 @@ runin "$d"; h=$(row "$d/run.log" 1)
 echo "      IGLOO parcels' H2O handed to the gas, saturated at 320 K: $h"
 expect "igloo-sat: the run ends" ended "$d/run.log"
 expect "igloo-sat: no parcel evaporates into a saturated gas (H2O untouched)" [ "$h" = untouched ]
+d=$(variant igloo-stay "$run/igloo-sat")
+sed -i '/^time-end = 0.02$/d' "$d/input.ini"
+runin "$d"; rc=$?
+expect "igloo-stay: a parcel that never leaves the closed box stops the run with the reason" eval \
+  "[ $rc != 0 ] && grep -q 'records in one sweep: it does not leave the domain' '$d/run.log'"
 
 # --- Beckstead without oxidiser ---------------------------------------------------------------------------------
 for c in ice igloo; do
   d=$(variant $c-noox "$cases/$c-al")
-  # IGLOO's parcels 1 K below the gas: a carrying parcel at exactly the gas temperature that does not burn fails
-  # IGLOO's integrator (with or without this coupler)
-  [ $c = igloo ] && sed -i 's/^temp0 = 2791.0$/temp0 = 2790.0/' "$d/input.ini"
   fr gas "$d" 2791 N2=1
   runin "$d"; h2=$(row "$d/run.log" 1); h2o=$(row "$d/run.log" 2)
   echo "      $c-noox: H2 $h2, H2O $h2o"
   expect "$c-noox: the run ends" ended "$d/run.log"
+  expect "$c-noox: no solver failure" eval "! grep -q 'Run_ODESolver err=' '$d/run.log'"
   expect "$c-noox: without oxidiser the aluminium does not burn (H2 and H2O untouched)" \
     [ "$h2" = untouched -a "$h2o" = untouched ]
 done
