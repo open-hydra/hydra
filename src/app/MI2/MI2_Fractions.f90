@@ -212,7 +212,9 @@ contains
       text = ''
       do s = 1, size(w)
         if (.not. w(s) > 0._R8) cycle
-        write(num,'(G0.4)') w(s)
+        !> a fixed width: G0 and F0 leave the leading zero to the compiler (ifx writes .6000)
+        if (w(s) >= 1.e-3_R8 .and. w(s) < 1.e6_R8) then; write(num,'(F12.4)') w(s)
+        else;                                              write(num,'(ES11.4)') w(s); endif
         if (len(text) > 0) text = text//' + '
         text = text//trim(adjustl(num))//' X('//trim(adjustl(species_names(s)))//')'
       enddo
