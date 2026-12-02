@@ -11,6 +11,10 @@
 # phase, 27 % more loading (R3, R4 axis 1.20, R5 axis mean -0.116 against -0.027, R6 loading 0.5455); NoDrag in IGLOO's
 # phase of the three-solver case (R3, R4 axis 1.83, R5, R6 SUM rho_p 1.37); the ICE case cut at half length (R2 axis
 # range 1.2e-6). Ranz-Marshall in ICE stays green. Twice as long: green.
+# The RED list above was measured against the MEASURED block of 35b36fb. Its IGLOO, both and cross rows were re-taken on
+# 3dd9a24 (a 401/411 parcel starts at the gas velocity of the inlet face): the runs of a binary that injects at the
+# cell's gas velocity (hydra b62f6a7, MOSE v0.2.1, IGLOO v1.2.0) fail 12 rows of the new block (R3 axis and wall of
+# IGLOO and both, R5 axis mean, R6 SUM rho_p, the ICE - IGLOO rms); the runs of the re-taken binary pass 61.
 # The three runs take 520 to 550 s at a load of about 20 on 96 cores.
 #   usage: check_jpl.sh [scratch-root] [exe]
 set -u
