@@ -80,7 +80,7 @@ refuse ox-zero      ice-al 's/^  oxidiser H2O .*/  oxidiser H2O 0/' 'gives H2O a
 # --- evaporation, carry, release ------------------------------------------------------------------------------------
 refuse evap-h298    igloo-evap 's/^reaction A evaporation/& h298=1.0/' 'gives h298 to an evaporation'
 refuse evap-two     igloo-evap 's/^  gas H2O .*/  gas H2O 0.5\n  gas N2 0.5/' 'that does not give one gas species, its vapour'
-refuse evap-ox      igloo-evap 's/^  gas H2O .*/&\n  oxidiser N2 1.0/' 'which only a combustion reaction has'
+refuse evap-ox      igloo-evap 's/^  gas H2O .*/&\n  oxidiser N2 1.0/' 'which only a combustion or a carry reaction has'
 refuse evap-made    igloo-evap 's/^  gas H2O .*/&\n  generated A 1.0 h298=0 phase=part/' 'which only a combustion or a release reaction does'
 refuse carry-empty  igloo-al-release '/^  carried /d'          'a carry reaction of AL(L) without its carried line'
 refuse carry-self   igloo-al-release 's/^  carried AL2O3(L)/  carried AL(L)/' 'has AL(L) carry itself'

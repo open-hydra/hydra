@@ -28,6 +28,7 @@ program hydra_MI2_program
                                      Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter
   use hydraMI2_Mod_Import,     only: Find_Phases, Take_Phase, Report_Phases
   use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, mdotHanded, nHanded, &
+                                     Check_Shortage, &
                                      Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches, Gas_Field_For_IGLOO, &
                                      MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE, Check_IGLOO_Sources, Check_ICE_Sources, &
                                      Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean,                   &
@@ -230,6 +231,7 @@ contains
       call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
       if ( rebuilt ) call Report_Coarse_Sources( MOSE_simulation, level, IGLOO, ICE_simulation, IGLOO_src, ICE_src )
       call MOSE%solve( MOSE_simulation, MOSE_external_routine )
+      call Check_Shortage()
       if ( lastIter ) then
         if ( level == 1 ) then
           MOSE_simulation%domain(1)%itermax = itermaxKept
@@ -413,6 +415,7 @@ contains
     MOSE_obj_sim_param%HYDRA_time_accurate = .true.
     call MOSE%solve( MOSE_simulation, MOSE_external_routine )
     MOSE_obj_sim_param%HYDRA_time_accurate = .false.
+    call Check_Shortage()
     MOSE_simulation%domain(1)%itermax = itermaxMOSE
     MOSE_ended = lastMOSE
     call Close_Removals( MOSE_simulation%domain(1), 1, removals )

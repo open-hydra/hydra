@@ -10,6 +10,7 @@ reaction water evaporation
   gas H2O 1.0000000000e+00
 
 # C(gr) + O2 => CO2
-reaction C(gr) combustion h298=8.3099420337e-04
+reaction C(gr) combustion h298=8.3099567574e-04
   gas O2 -2.6640579469e+00
   gas CO2 3.6640579469e+00
+  oxidiser O2 1

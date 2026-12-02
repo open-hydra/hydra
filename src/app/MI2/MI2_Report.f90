@@ -443,7 +443,7 @@ contains
 
   subroutine Report_End ( MOSE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
-    use hydraMI2_Mod_Coupling, only: nMassLimited
+    use hydraMI2_Mod_Coupling, only: nMassLimited, worstShortage
     use hydraMI2_Law_Channels, only: nLawLimited
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
@@ -456,9 +456,10 @@ contains
 
     if ( nMassLimited > 0 ) then
       write(*,*)
-      write(*,'(A,I0,A)') ' [MI2] WARNING: the consumed-species floor guard clamped ', nMassLimited, &
-        ' (cell,species) extractions: a gas species ran out where a reaction consumed it, so the reaction was '// &
-        'MASS-LIMITED, not the stoichiometry asked for'
+      write(*,'(A,I0,A,ES10.3,A)') ' [MI2] WARNING: the reaction guard scaled ', nMassLimited, &
+        ' (cell, stage) reactions down: a gas species a reaction consumes ran short, by at most ', worstShortage, &
+        ' of what it needed. The gas received no product of what it did not hold, and the condensed solver '// &
+        'lost that mass all the same'
     endif
 
     write(*,*)

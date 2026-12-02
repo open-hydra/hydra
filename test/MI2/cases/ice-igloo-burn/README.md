@@ -22,7 +22,7 @@ Each solver against its own closed form, with `V` the box volume, `T_ref` = 298.
 of each material (`h298` from its reaction):
 
 ```
-ICE     mdot = rho pi K-burn X-eff/(2 n) d^(3-n)      M_E = n_p mdot V
+ICE     mdot = rho pi K-burn X/(2 n) d^(3-n)          M_E = n_p mdot V
         Qc   = n_p Nu pi d k_g (T_g - T_p) V          Q_E = M_E (c T_p + dh - beta q) - Qc
 IGLOO   M_L  = SUM mdot (1 - r)                       Q_L = SUM mdot [h_c(T0) + u^2/2 - r h_c(T_end) + (1 - r) dh]
         r = (d_end/d0)^3, the end records of the sweep whose sources the report carries

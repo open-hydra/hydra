@@ -3,3 +3,5 @@ description: the material A becomes He, a species of the gas that only this phas
 reference: none (a test case; the rate is the solver's)
 reactions:
 - equation: A => He
+  # every species weighs 1: X = 1 whatever the composition, the burning of a pure oxidiser
+  oxidisers: {N2: 1.0, Ar: 1.0, He: 1.0}

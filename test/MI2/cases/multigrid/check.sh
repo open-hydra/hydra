@@ -147,7 +147,8 @@ sed -i -e 's/^time-scheme          = RK3$/time-scheme          = euler/' \
        -e 's/^space-reconstruction = MUSCL$/space-reconstruction = first-order/' -e '/^flux-limiter         = vanleer$/d' \
        -e 's/^time-accurate        = false$/time-accurate        = true/' -e 's/^cfl                  = 0.2$/cfl                  = 0.4/' \
        "$d/input.ini"
-sed -i 's/ K-burn=1.39e-06 / K-burn=1.39e-04 /' "$d/INPUT/part-phase.txt"
+sed -i 's/ K-burn=6.95e-07 / K-burn=6.95e-05 /' "$d/INPUT/part-phase.txt"
+grep -q ' K-burn=6.95e-05 ' "$d/INPUT/part-phase.txt" || ko "coarse-removal: could not raise K-burn in $d"
 runin "$d"; rc=$?; L=$d/run.log
 rm_=$(grep -a '\[MI2-report\] ice-removed-rate' "$L" | tail -1 | awk '{print $3}')
 expect "coarse-removal: ICE alone, then MOSE alone on the coarse level: 10 gas iterations, the removals' rate in force ${rm_:-none} kg/s" \

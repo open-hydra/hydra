@@ -1,0 +1,13 @@
+# ATLAS GPB: what the mass of a condensed material becomes, per kg of it, for hydra-MI2.
+# Generated: edit the INI and run ATLAS GPB again.
+# particle-mechanism: al-h2o (./al-h2o.yaml)
+format 1
+gas phase=gas
+species H2 H2O N2
+
+# 2 AL(L) + 3 H2O => AL2O3(L) + 3 H2
+reaction AL(L) carry h298=3.2133040798e+05
+  gas H2O -1.0015181343e+00
+  gas H2 1.1207663385e-01
+  oxidiser H2O 0.6
+  carried AL2O3(L) 1.8894415005e+00 h298=-1.6058800507e+07

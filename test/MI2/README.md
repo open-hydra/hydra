@@ -22,6 +22,7 @@ lie outside `test/`. Each case's PASS/FAIL lines are left in `<scratch>/<case>.c
 | `igloo-burn` | IGLOO drops burn into the gas (a `combustion` reaction) | mass, momentum, heat of reaction, energy against closed forms |
 | `igloo-al` | IGLOO aluminium burns, carries its oxide, generates alumina in ICE | mass, species, momentum, energy across the three solvers; number; hand-off |
 | `igloo-al-release` | as `igloo-al`, the carried oxide released into ICE at burnout (a `release` reaction) | the same |
+| `igloo-al-keep` | IGLOO aluminium keeps all its oxide (`share = 1`), no ICE: an oxide parcel at burnout | the carry reaction alone, with its oxidiser; the residues; species, momentum, energy |
 | `ice-evap` | ICE drops evaporate into the gas, MOSE and ICE together in physical time | mass, momentum, energy: the gas's gain against the drops' loss |
 | `ice-exchange` | ICE drag and heat to the gas, no mass | the frozen source against closed forms |
 | `ice-burn` | ICE drops burn into the gas | mass, heat of reaction, energy against closed forms |
@@ -45,7 +46,8 @@ The cases below test what is not a path of mass: the solvers against each other,
 | `shared-step` | MOSE and ICE together in physical time | first order in time; the books of both solvers with drag, heat, burning, burn-out and generated mass; a heavy load of drops; restart, start, stop; the refusals |
 | `coupling-file` | `INPUT/<phase>coupling.txt`: one line wrong, missing or repeated at a time | the message, before any step |
 | `ini-reread` | `[HYDRA-IO] ini-diter`: input.ini re-read during the run | OUTPUT byte-identical to the run without |
-| `floor-guard` | the consumed-species guard on rates | no clamp of a legitimate sink; one warning on an empty species |
+| `floor-guard` | the reaction guard on rates | no scaling of a legitimate sink; a reaction short of its species stops the run, or is scaled to nothing under `shortage-limit = 1` |
+| `gas-fraction` | the vapour and the oxidiser each material reads of the local gas, in ICE and IGLOO | no evaporation into a saturated gas, less into a half-saturated one; no burning without oxidiser; the setup's refusals |
 | `multigrid` | MOSE's start on its coarse grids and its V cycle, with IGLOO, ICE and the law channels | what each hands the gas on the coarse level against the finest grid; the refusals |
 | `chimera` | an overset mesh | one warning with MOSE's chimera-cell count |
 | `ice-bc` | ICE boundary types 301 and 403; the population count | byte identity with 300; the prescribed inflow |

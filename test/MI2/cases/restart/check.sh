@@ -159,7 +159,7 @@ TA='s/^time-accurate        = false$/time-accurate        = true/; s/^cfl       
 leg jpl     "$JPL" 2 $M $K 4 $M $K
 SDM=300 SDK=150 leg odd "$JPL" 2 $M $K 4 $M $K
 leg removal "$cases/ice-burnout-steady"    "1 1 1 1" "$M 0 $M 0" "0 $K 0 $K" \
-            "1 1 1 1 1 1 1 1" "$M 0 $M 0 $M 0 $M 0" "0 $K 0 $K 0 $K 0 $K" "$TA; $FO" 's/ K-burn=1.39e-06 / K-burn=1.39e-04 /'
+            "1 1 1 1 1 1 1 1" "$M 0 $M 0 $M 0 $M 0" "0 $K 0 $K 0 $K 0 $K" "$TA; $FO" 's/ K-burn=6.95e-07 / K-burn=6.95e-05 /'
 
 # --- kill: a run killed with kill -9 in the MOSE block of step 3 or later restarts as the run in one go ---
 d=$(mk "$JPL" kill-one-go 6 $M $K $M $K); bash "$M2/run_case.sh" "$d" "$d/run" 1 "$run/kill-one-go.log" "$exe" > /dev/null 2>&1
@@ -193,7 +193,7 @@ if killed_run "$d/run" "$run/midstep-part1.log" aux_mid "$o/gas-field.tec" MOSE_
 else ko "midstep-part1: the run ended before MOSE's output of iteration 250 (nothing killed)"; fi
 
 # --- kind: a steady run restarted with ICE time-accurate ---
-d=$(mk "$cases/ice-burnout-steady" kind-part1 "1 1" "$M 0" "0 $K" $M $K "$FO" 's/ K-burn=1.39e-06 / K-burn=1.39e-04 /')
+d=$(mk "$cases/ice-burnout-steady" kind-part1 "1 1" "$M 0" "0 $K" $M $K "$FO" 's/ K-burn=6.95e-07 / K-burn=6.95e-05 /')
 bash "$M2/run_case.sh" "$d" "$d/run" 1 "$run/kind-part1.log" "$exe" > /dev/null 2>&1; clean kind-part1 "$run/kind-part1.log" $?
 rm -rf "$run/kind"; cp -rp "$d/run" "$run/kind-src"; sed -i "$TA" "$run/kind-src/input.ini"
 restart "$run/kind-src" "$run/kind" "1 1" "$M 0" "0 $K"; rc=$?; rm -rf "$run/kind-src"
@@ -243,7 +243,7 @@ rm -rf "$run/lta-src"; cp -rp "$run/removal-part1/run" "$run/lta-src"; sed -i '1
 restart "$run/lta-src" "$run/layout-ta" "1 1 1 1" "$M 0 $M 0" "0 $K 0 $K"; rc=$?; rm -rf "$run/lta-src"
 refused layout-ta "$run/layout-ta.log" $rc "${HOS}OUTPUT/part-coupling.tec does not match the ICE set-up of this run: its variables"
 VT='/^sol-format/ s/=.*/= vtk ascii/'
-d=$(mk "$cases/ice-burnout-steady" vtk-part1 "1 1" "$M 0" "0 $K" $M $K "$TA; $FO; $VT" 's/ K-burn=1.39e-06 / K-burn=1.39e-04 /')
+d=$(mk "$cases/ice-burnout-steady" vtk-part1 "1 1" "$M 0" "0 $K" $M $K "$TA; $FO; $VT" 's/ K-burn=6.95e-07 / K-burn=6.95e-05 /')
 bash "$M2/run_case.sh" "$d" "$d/run" 1 "$run/vtk-part1.log" "$exe" > /dev/null 2>&1; clean vtk-part1 "$run/vtk-part1.log" $?
 restart "$run/vtk-part1/run" "$run/vtk-ta" "1 1" "$M 0" "0 $K" OUTPUT/part-coupling.tec; rc=$?
 refused vtk-ta "$run/vtk-ta.log" $rc "copy OUTPUT/gas-field.vtm to INPUT/gas-ic.vtm and OUTPUT/vtk/gas-fieldBlock*.vts to INPUT/vtk/; set ic-format = vtk ascii in [MOSE-IO]"

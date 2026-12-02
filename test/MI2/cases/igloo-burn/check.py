@@ -25,7 +25,7 @@ and Fx = SUM mdot u_inj to within r (the residue ends at the gas's speed).
 The word "law" as fourth argument checks the law itself on a run whose time-end falls inside the burn and whose
 drops enter almost at rest: the diameter of each parcel at the end of the first sweep (the gas still at its initial
 state), against
-  Beckstead   d^n = d0^n - K-burn X-eff t
+  Beckstead   d^n = d0^n - K-burn X t, X = 1 (N2 alone)
   direct      d^2 = d0^2 - K t,  K = 4 Nu k_g ln(1 + B) / (rho c_pg),  B = (c_pg (T_g - T_p) + q) / L_v,  Nu = 2
               (Ranz-Marshall at the injection speed is above 2 by 0.6 Re^1/2 Pr^1/3: the tolerance), T_p held.
 D6 (a gas of one species G, which the record gives) is the warming of the rigid box by the first law, with the
@@ -126,7 +126,7 @@ def law(run, ini, material, model, d0, rho):
     for i, d in enumerate(d0):
         Te, te, de = end[i + 1]
         if model == 'Beckstead':
-            n, KX = float(g.get('n-burn', 1.8)), float(g['K-burn']) * float(g.get('X-eff', 1.0))
+            n, KX = float(g.get('n-burn', 1.8)), float(g['K-burn'])   # X = 1: a gas of one species
             d_an = (d ** n - KX * te) ** (1.0 / n)
             k_meas, tol = (d ** n - de ** n) / te, TOL_LAW
         else:
@@ -147,7 +147,7 @@ def law(run, ini, material, model, d0, rho):
         worst, kmean = max(worst, e), kmean + k_meas / len(d0)
         (ok if e <= tol and d_an < 0.95 * d else ko)(
             'L  parcel %d at t %.9e s: d %.6e m vs the law %.9e m, rel.err %.2e (tol %.1e)' % (i + 1, te, de, d_an, e, tol))
-    print('      twin: law constant %.9e (Beckstead: K-burn X-eff [m^n/s]; direct: K [m2/s]) from the diameters at time-end' % kmean)
+    print('      twin: law constant %.9e (Beckstead: K-burn X [m^n/s]; direct: K [m2/s]) from the diameters at time-end' % kmean)
     print('== check.py: %d passed, %d failed' % (npass, nfail))
     sys.exit(0 if nfail == 0 else 1)
 

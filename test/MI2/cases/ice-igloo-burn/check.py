@@ -13,7 +13,7 @@ Each phase burns into its own species of the gas (its reaction of INPUT/<phase>-
 Lagrangian one into the species of a-ar.yaml, the Eulerian one into that of a-he.yaml, so each species gains what
 its phase burns and the carrier gains nothing. Closed forms, from input.ini and the INPUT files (V the box volume,
 T_ref = 298.15 K, dh = h298 - h_c(T_ref) of each material, h298 from its reaction):
-  ICE     mdot = rho pi K-burn X-eff/(2 n) d^(3-n)      M_E = n_p mdot V
+  ICE     mdot = rho pi K-burn X/(2 n) d^(3-n)          M_E = n_p mdot V, X = 1 (every species an oxidiser of weight 1)
           Qc   = n_p Nu pi d k_g (T_g - T_p) V          Q_E = M_E (c T_p + dh - beta q) - Qc
   IGLOO   M_L = SUM mdot (1 - r)                        Q_L = SUM mdot [h_c(T0) + u^2/2 - r h_c(T_end) + (1 - r) dh]
           r = (d_end/d0)^3, the end records of the sweep whose sources the report carries
@@ -141,7 +141,7 @@ def main():
     n_p = ib.uniform(pic['np_11'], 'cloud n_p')
     rest = all(float(np.abs(pic[k]).max()) == 0.0 for k in ('up_11', 'vp_11', 'wp_11'))
     rhoE, cE = float(gE['rho']), float(gE['cp'])
-    Kb, nb, Xe = float(gE['K-burn']), float(gE.get('n-burn', 1.8)), float(gE.get('X-eff', 1.0))
+    Kb, nb, Xe = float(gE['K-burn']), float(gE.get('n-burn', 1.8)), 1.0   # X = 1: weights 1 on every species
     beta, qE, dresE, Tign = float(gE.get('beta-part', 0.0)), float(gE['q-comb']), float(gE['d-stop']), float(gE.get('T-ign', 2350.0))
     d = (6.0 * rho_p / (math.pi * rhoE * n_p)) ** (1.0 / 3.0)
     (ok if rest and Tp >= Tign and d > dresE else ko)('P  ICE\'s cloud is at rest, above T-ign (%g K >= %g K) and larger than its residue' % (Tp, Tign))

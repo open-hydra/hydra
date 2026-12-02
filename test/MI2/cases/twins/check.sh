@@ -11,7 +11,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TOL_E=1e-9        # energy per kg, ICE against IGLOO: the residue's end state is read with seven figures
-TOL_BECK=2e-6     # K-burn X-eff, ICE against IGLOO: seven printed figures of the parcel's diameter
+TOL_BECK=2e-6     # K-burn, ICE against IGLOO: seven printed figures of the parcel's diameter
 TOL_DIRECT=3e-4   # K of direct: Ranz-Marshall at 1e-6 m/s is 2.3e-4 above Nu 2 at injection
 
 source "$here/beckstead.sh"

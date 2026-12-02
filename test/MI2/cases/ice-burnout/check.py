@@ -132,7 +132,7 @@ def main():
     rho_mat, c_mat = float(gpb['rho']), float(gpb['cp'])
     d_b = float(gpb.get('d-burnout', 0.0))
     m_b = math.pi / 6.0 * rho_mat * d_b ** 3 if d_b > 0.0 else 1e-20
-    KX, nb = float(gpb['K-burn']) * float(gpb.get('X-eff', 1.0)), float(gpb.get('n-burn', 1.8))
+    KX, nb = float(gpb['K-burn']), float(gpb.get('n-burn', 1.8))   # X = 1: a gas of one species
     dt_max = float(num['dt-max']) if 'dt-max' in num else None
     (ib.ok if cfg['ICE-Physics'].get('combustion') == 'Beckstead' and 'd-stop' not in gpb else ib.ko)(
         'P  the material burns on the d^n law and leaves no residue (no d-stop); removal at a drop mass of %.6e kg' % m_b)

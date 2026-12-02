@@ -21,7 +21,7 @@ capacity ICE forms, Nu = 2 the Stokes heat law):
   Q      = W + M (c T_p + |u_p|^2/2 + dh)                        energy to the gas [W]
 The heat of reaction Q_r = h298 - SUM nu h_s(T_ref) is inside dh: the gas receives the species of the record.
 For combustion = Beckstead (the drop keeps beta q-comb per kg burnt and exchanges heat as an inert one):
-  mdot   = rho pi K-burn X-eff / (2 n) d^(3-n)                   burn rate of one drop [kg/s]
+  mdot   = rho pi K-burn X / (2 n) d^(3-n), X = 1 (N2 alone)    burn rate of one drop [kg/s]
   Qc     = n_p Nu pi d k_g (T_g - T_p) V                         convective heat the gas gives the drops [W]
   Q      = W + M (c T_p + |u_p|^2/2 + dh - beta q) - Qc          energy to the gas [W]
 and over cycle 2, of duration t: the gas gains M t of mass, F t of momentum and Q t of energy.
@@ -90,7 +90,7 @@ def main():
     if model == 'direct':
         Lv, Tb = float(cfg['ICE-Phase']['latent-heat']), float(gpb['T-burn'])
     else:
-        Kb, nb, Xe = float(gpb['K-burn']), float(gpb['n-burn']), float(gpb['X-eff'])
+        Kb, nb, Xe = float(gpb['K-burn']), float(gpb['n-burn']), 1.0   # X = 1: a gas of one species
         Tb, beta = float(gpb['T-ign']), float(gpb['beta-part'])
     ncyc = len(cfg['HYDRA-Parameters']['MOSE-iter'].split())
 
@@ -172,7 +172,7 @@ def main():
     if M != 0.0:
         m1 = M / (n_p * Vbox)       # the measured rate of one drop, and the constant of its law
         law = 4.0 * m1 / (math.pi * rho_mat * d) if model == 'direct' else 2.0 * nb * m1 / (rho_mat * math.pi * d ** (3.0 - nb))
-        ib.info('twin: law constant %.9e (Beckstead: K-burn X-eff [m^n/s]; direct: K [m2/s]) from the rate of one drop %.12e kg/s'
+        ib.info('twin: law constant %.9e (Beckstead: K-burn X [m^n/s]; direct: K [m2/s]) from the rate of one drop %.12e kg/s'
                 % (law, m1))
         ib.info('twin: energy per kg burnt (Q - W + Qc)/M + beta q %.9f J/kg' % ((Q - W_an + Qc) / M + beta * q))
     ib.judge('B2 energy', dE, Q_an * t, TOL_E, 'gas energy gain vs the closed form')

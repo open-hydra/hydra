@@ -7,11 +7,11 @@ heat of reaction inside it, against closed forms that follow from `input.ini` an
 ## The case
 
 `a periodic variant of test/MI2/cases/igloo-evap` with two changes: the gas has one species (N2), and the material burns with IGLOO's `Beckstead`
-law (`K-burn = 1.39e-6`, `n-burn = 1.8`, `X-eff = 0.5`, `T-ign = 290`, `beta-part = 0.3`, `q-comb = 1.0e6`) into that
+law (`K-burn = 6.95e-7`, `n-burn = 1.8`, `T-ign = 290`, `beta-part = 0.3`, `q-comb = 1.0e6`) into that
 species: `particle-mechanism = a-n2` (`a-n2.yaml` of this folder: `A => N2`) and `h0 = 1.0e6`, the material's
 enthalpy at 298.15 K on the gas's scale. Four streams of 20 µm drops, 1e-6 kg/s each, enter a box of quiescent N2 at
 350 K at 1 m/s and 300 K (the state of `test/MI2/cases/ice-burn`'s cloud). They ignite at once and burn out in about 5 ms
-(`d0^n / (K-burn X-eff)`), well inside the box and inside `time-end = 0.05`. `part-coupling.txt` holds the
+(`d0^n / K-burn`: the gas is N2 alone, X = 1), well inside the box and inside `time-end = 0.05`. `part-coupling.txt` holds the
 reaction `A => N2`, with `h298=1.0e6` and `gas N2 1.0`: the heat of reaction is `h0` less the enthalpy of
 N2 at 298.15 K.
 

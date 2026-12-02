@@ -16,6 +16,7 @@ module hydraMI2_Chemistry
   public :: record_t, material_chem_t, solver_chem_t
   public :: chemIGLOO, chemICE, IS_IGLOO, IS_ICE, T_datum_ref
   public :: Load_Chemistry, Set_Datum_Offsets, Set_Product_Datum, Report_Chemistry, Gas_Of, Formation_Enthalpy
+  public :: Warn_Heats
 
   integer,          parameter :: IS_IGLOO = 1, IS_ICE = 2
   character(len=5), parameter :: SOLVER(2) = ['IGLOO', 'ICE  ']
@@ -165,7 +166,7 @@ contains
       if (carries(m) .and. .not. t%mat(m)%carry%on) call Missing(m, 'carry')
       if (released(m) .and. .not. t%mat(m)%release%on) call Missing(m, 'release')
     enddo
-    t%active = any(evaporates .or. burns)
+    t%active = any(evaporates .or. burns .or. carries)
 
   contains
 
@@ -333,11 +334,13 @@ contains
       if (r%nu(is) == 0._R8) call Bad('gives 0 kg of '//trim(w(2)))
     end subroutine Read_Term
 
-    !> oxidiser <species> <weight>: what a gas species weighs in the rate of a combustion.
+    !> oxidiser <species> <weight>: what a gas species weighs in the burning rate (combustion, or carry: a material
+    !  that keeps all it forms burns through its carry record alone).
     subroutine Read_Oxidiser ()
       integer :: is
       call Words(3, 'oxidiser <species> <weight>')
-      if (trim(PROCESSES(proc)) /= 'combustion') call Bad('is an oxidiser, which only a combustion reaction has')
+      if (all(trim(PROCESSES(proc)) /= ['combustion', 'carry     '])) &
+        call Bad('is an oxidiser, which only a combustion or a carry reaction has')
       is = Species_Index(w(2))
       if (r%oxidiser(is) > 0._R8) call Bad('is a second oxidiser line of '//trim(w(2))//' in the reaction')
       r%oxidiser(is) = Number(w(3))
@@ -485,6 +488,70 @@ contains
     enddo
 
   end subroutine Set_Datum_Offsets
+
+
+  !> Two warnings on the heats the datum offsets cannot fix, per material m of solver which, at Thot(m), where it
+  !  converts (its boiling temperature; Beckstead: its T-ign), with href(m) and hhot(m) its solver's enthalpy at
+  !  T_datum_ref and at Thot on the solver's own datum:
+  !    an evaporating material whose latent heat is a constant (Lvconst): at Thot it differs from the one the heat
+  !      capacities of the liquid and of the vapour give by (hhot - href) - SUM_s nu_s (h_s(Thot) - h_s(T_datum_ref))
+  !    a Beckstead material (beck) whose q-comb differs by more than 5 % from the heat of its reaction at Thot:
+  !      h298 + hhot - href - SUM_s nu_s h_s(Thot) - nuProduct hPhot, with hPhot(m) the formation-inclusive enthalpy of
+  !      its condensed product at Thot (its process record's, else its carry record's)
+  !  The energy the gas and the condensed phases hold together stays exact; its share between them does not.
+  subroutine Warn_Heats ( which, Lvconst, beck, qcomb, Thot, href, hhot, hPhot )
+    use FLINT_Lib_Thermodynamic, only: H0i
+    integer,  intent(in) :: which
+    logical,  intent(in) :: Lvconst(:), beck(:)
+    real(R8), intent(in) :: qcomb(:), Thot(:), href(:), hhot(:), hPhot(:)
+    type(solver_chem_t), pointer :: t
+    real(R8) :: off, q
+    integer  :: m, s
+
+    t => Table(which)
+    if (.not. allocated(t%mat)) return
+    do m = 1, size(t%mat)
+      associate (c => t%mat(m))
+      if (c%process%on .and. c%process%evaporates .and. Lvconst(m)) then
+        off = hhot(m) - href(m)
+        do s = 1, size(c%process%nu)
+          off = off - c%process%nu(s)*(H0i(s, Thot(m)) - H0i(s, T_datum_ref))
+        enddo
+        write(*,'(A,F8.2,A,ES11.3,A,F6.2,A)') ' [WARNING] MI2: '//trim(SOLVER(which))//' material '//trim(c%name)// &
+          ': the latent heat is a constant: at ', Thot(m), ' K it differs by ', off, ' J/kg (', &
+          100._R8*abs(off)/max(abs(hhot(m) - href(m)), abs(off), tiny(1._R8)), ' %) from the one the heat '// &
+          'capacities of the liquid and of the vapour give. The energy the gas and the drops hold together is exact, '// &
+          'its share between them is not: give the latent heat as the Lv column of the property table'
+      endif
+      if (beck(m) .and. qcomb(m) > 0._R8) then
+        if (c%process%on) then
+          q = Reaction_Heat(c%process)
+        elseif (c%carry%on) then
+          q = Reaction_Heat(c%carry)
+        else
+          cycle
+        endif
+        if (abs(qcomb(m) - q) > 0.05_R8*abs(q)) &
+          write(*,'(A,ES12.5,A,ES12.5,A,F8.2,A)') ' [WARNING] MI2: '//trim(SOLVER(which))//' material '// &
+            trim(c%name)//': q-comb = ', qcomb(m), ' differs from it by more than 5 %: the heat of its reaction is ', &
+            q, ' J/kg at ', Thot(m), ' K (T-ign). Beckstead keeps beta-part of q-comb on the drop: the energy the '// &
+            'gas and the drops hold together is exact, its share between them follows q-comb'
+      endif
+      end associate
+    enddo
+
+  contains
+
+    real(R8) function Reaction_Heat ( rec )
+      type(record_t), intent(in) :: rec
+      integer :: k
+      Reaction_Heat = rec%h298 + hhot(m) - href(m) - rec%nuProduct*hPhot(m)
+      do k = 1, size(rec%nu)
+        Reaction_Heat = Reaction_Heat - rec%nu(k)*H0i(k, Thot(m))
+      enddo
+    end function Reaction_Heat
+
+  end subroutine Warn_Heats
 
 
   !> The datum offset dh of the generated mass of material m's process record (release: of its release record), in

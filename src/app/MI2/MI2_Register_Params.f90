@@ -42,6 +42,11 @@ contains
                  'Apply the enthalpy-datum offsets to the mass a condensed solver hands the gas '// &
                  '(false: diagnostic use only)', 'logical', .false. )
 
+    call reg%add(section,'shortage-limit', hydra_MI2_obj%shortage_limit, '0.01', &
+                 'The largest share of a gas species a reaction consumes that a cell may lack before the run stops. '// &
+                 'Short of it, the reaction is scaled down: the gas receives no product of what it did not hold. '// &
+                 '0 stops at the first shortage, 1 never stops', '>= 0', .false. )
+
   end subroutine Register_MI2_Params
 
 end module hydraMI2_Read_Params

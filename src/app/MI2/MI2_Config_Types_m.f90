@@ -18,6 +18,7 @@ module hydraMI2_Config_Types_m
     ! [MI2-Coupling]
     logical :: report           = .false.   ! print, per coupling step, what the coupler hands the gas
     logical :: datum_correction = .true.    ! apply the enthalpy-datum offsets (false: diagnostic only)
+    real(R8) :: shortage_limit  = 0.01_R8   ! the largest share of a consumed species a cell may lack before the run stops
     ! DERIVED (set by Scan_Ini_MI2 from what input.ini carries)
     logical :: run_ICE   = .false.   ! true when ICE-iter   is present in input.ini
     logical :: run_IGLOO = .false.   ! true when IGLOO-iter is present in input.ini

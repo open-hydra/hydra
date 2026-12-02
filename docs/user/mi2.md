@@ -444,6 +444,7 @@ one) and, for a time-accurate ICE, the time of the hand-off.
 |-----------|---------|---------|
 | `report` | `false` | Print the `[MI2-report]` lines at every coupling step (see [Coupling report](#coupling-report)) |
 | `datum-correction` | `true` | Apply the enthalpy-datum offsets (see [Energy datum](#energy-datum)). `false` computes and prints them without applying them: diagnostic use only |
+| `shortage-limit` | `0.01` | The largest share of a gas species a reaction consumes that a cell may lack before the run stops (see [Consumed species](#condensed-solvers-to-the-gas)). 0 stops at the first shortage, 1 never stops |
 | `products-<material>` | — | No longer read: a non-empty value stops the run. A material's gas species come from `INPUT/<name>-coupling.txt` |
 
 ```ini
@@ -471,6 +472,9 @@ At each coupling step in which it runs, each condensed solver receives the gas s
   update, no condensed source): the mass flow is then that of the initial field.
 - **ICE**: density, velocity, temperature, gas constant, ratio of specific heats, viscosity and conductivity.
 
+Each material also reads the gas around its drops ([The local gas](#the-local-gas)): ICE receives the value of every
+cell before each step, IGLOO reads it from the species densities it receives.
+
 When IGLOO runs, the gas boundary records of `INPUT/<gas>-bc.txt` must be grouped by block, then by face 1 to 6.
 
 ### Condensed solvers to the gas
@@ -491,9 +495,12 @@ When IGLOO runs in the last cycle that runs it, IGLOO computes both its source f
 output carries both; the gas receives the mode of that cycle's `IGLOO-iter`.
 
 **Consumed species.** A species a reaction consumes cannot leave a cell faster than the rate that empties the cell
-over the stage's step (for ICE, that rate is shared between its families that consume the species). Each clamp is
-counted; the count is printed at the end of the run, since a clamped reaction no longer keeps its proportions: the
-products it gives are not clamped.
+over the stage's step (shared between the families, or the IGLOO materials, that consume a species). Where it would,
+the whole reaction of that material is scaled down to what the cell can supply: the gas receives no product of a
+species it did not hold. The condensed solver has lost the mass all the same, so the run stops when a cell lacks more
+than `shortage-limit` of what a reaction needs: the step burns more than the gas holds. A shortage below 1e-12 of the
+cell's gas, at the level of MOSE's species floor, is scaled without being counted. Below the limit, the count and the
+largest shortage are printed at the end of the run.
 
 **Non-finite sources.** After each solve, a non-finite value in what IGLOO or ICE hands the gas stops the run,
 naming the solver, block, cell and slot.
@@ -521,7 +528,7 @@ reaction AL(L) combustion h298=3.2133040798e+05
 ```
 
 Each line is described in [ATLAS GPB](https://open-hydra.github.io/ATLAS/user-guide/gpb/output/#prefixcouplingtxt).
-The `oxidiser` lines are read and checked, and do not yet change the burning rate, which is the solver's.
+The `oxidiser` lines set the burning rate of a Beckstead material ([The local gas](#the-local-gas)).
 
 The input of the solver chooses the model, and `hydra-MI2` takes the reaction that goes with it:
 
@@ -529,7 +536,7 @@ The input of the solver chooses the model, and `hydra-MI2` takes the reaction th
 |---|---|
 | burns | `combustion` |
 | evaporates, and does not burn | `evaporation` |
-| burns and carries another material (IGLOO) | `combustion` and `carry` |
+| burns and carries another material (IGLOO) | `combustion` and `carry`; `carry` alone when it keeps all it forms |
 | is carried and handed to the gas at burn-out (IGLOO, `residue = off`) | `release` |
 
 The run stops when:
@@ -549,12 +556,38 @@ run prints the reactions it uses:
 
 A material that ICE and IGLOO both run and burn with two models gets a warning.
 
+### The local gas
+
+A material reads the gas of the cell around its drops:
+
+| Model | Reads | From the coupling file |
+|---|---|---|
+| evaporation | the mass fraction of its vapour: no drop evaporates into a gas saturated at its surface | the gas line of its `evaporation` |
+| `combustion = Beckstead` | $X = \sum_s w_s X_s$, the effective oxidiser mole fraction: the drops burn at `K-burn` $X$, and not at all without oxidiser | the `oxidiser` lines of its reaction |
+| `combustion = direct` | nothing | its reaction makes one gas species and consumes none |
+
+A gas of one species holds no composition: evaporation sees it dry, and Beckstead burns at $X = 1$, as a solver alone
+does. The setup prints what each material reads:
+
+```text
+ [MI2] IGLOO material AL(L) burns on Beckstead at K-burn X, X = 0.6000 X(H2O) of the local gas
+```
+
+The run stops on a Beckstead material whose reaction names no oxidiser in a gas of several species (give the
+reaction `oxidisers: {<species>: <weight>}` and run ATLAS GPB again), and on `direct` with a reaction that consumes a
+gas species or makes a condensed product.
+
 ### Carried material (IGLOO)
 
 An IGLOO drop can carry part of what its burning forms (`carry` in `[IGLOO-Physics]`). The material then needs its
 `combustion` reaction and its `carry` one, which says what the gas gives and receives for the carried part. With
 `residue = off` the carried material needs its `release` reaction too. The run stops when IGLOO's `yield` and the
 `carried` line differ by more than 1e-7.
+
+A drop that keeps all it forms (`share = 1`, `carry = constant`) needs its `carry` reaction alone, which then holds the
+oxidisers: the way to burn a metal in IGLOO without ICE. The oxide stays on the drop and, with `residue = on`, is a
+parcel of its own at burnout; there is no smoke. The case then declares two materials in the IGLOO phase, the metal
+and its oxide (`test/MI2/cases/igloo-al-keep`).
 
 ### Burn-out in ICE
 
@@ -662,7 +695,7 @@ interior cells):
 | `igloo-gen-delivered` | time-accurate run: the generated mass added to ICE after the block |
 | `igloo-inlet-mdot` | the gas inflow handed to IGLOO [kg/s] and the number of face records |
 | `restricted block <b> <quantity>` | start on the coarse grids, at each rebuild of the coarse level's sources: the finest grid's total, the coarse level's, the sum of magnitudes |
-| `residual level <m> <routine> row <q>` | the same: what IGLOO's (`igloo-source`, `igloo-euler`) or ICE's (`ice`) per-stage routine subtracts from row q of the residual on copies of the finest grid and of level m, with the floor guard off, and the sum of magnitudes on the finest grid |
+| `residual level <m> <routine> row <q>` | the same: what IGLOO's (`igloo-source`, `igloo-euler`) or ICE's (`ice`) per-stage routine subtracts from row q of the residual on copies of the finest grid and of level m, with the reaction guard off, and the sum of magnitudes on the finest grid |
 | `ice-time` | steady run: ICE's time at the start and end of its block |
 
 ---
@@ -712,8 +745,8 @@ Warnings and notes do not stop the run:
 
 | Message (start) | Meaning |
 |-----------------|---------|
-| `[WARNING] the latent heat is a constant` | a constant `Lv` against the property tables |
-| `[WARNING] q-comb = ... differs from it by more than 5 %` | Beckstead's retained heat taken from another heat |
+| `[WARNING] MI2: <solver> material <name>: the latent heat is a constant` | a constant `Lv` against the property tables |
+| `[WARNING] MI2: <solver> material <name>: q-comb = ... differs from it by more than 5 %` | Beckstead's retained heat taken from another heat |
 | `[WARNING] datum-correction = false` | offsets printed, not applied |
 | `[WARNING] MI2: material ... burns as ... in ICE and as ... in IGLOO` | the two solvers run the same material with two models |
 | `[WARNING] MI2: in <n> cells ... ... born with no parcel's state` | generated mass born at rest, 298.15 K |
@@ -730,7 +763,10 @@ Warnings and notes do not stop the run:
 | `[WARNING] MI2: [MI2-Channels] <name>: IGLOO took in more <species> than the gas could give` | once per channel: IGLOO absorbs before the gas gives, and the gas ran short |
 | `[WARNING] MI2: [MI2-Channels] <name>: ICE holds no drops where IGLOO's last sweep moved a mass` | once per channel, in a cycle with `IGLOO-iter = 0`: that mass is left out |
 | `[MI2] WARNING: [MI2-Channels]: <n> (species,cell,iteration) limits` | end of run: the gas could not give all that the laws asked for |
-| `[MI2] WARNING: the consumed-species floor guard clamped <n> (cell,species) extractions` | end of run: a mass-limited reaction |
+| `[MI2] WARNING: the reaction guard scaled <n> (cell, stage) reactions down` | end of run: a reaction short of a species it consumes, below `shortage-limit` |
+| `[ERROR] MI2: a cell lacked <s> of a gas species a reaction consumes` | a shortage above `shortage-limit`: shorten the step |
+| `[ERROR] MI2: <solver> material <name> burns on Beckstead in a gas of several species and its reaction names no oxidiser` | setup: give the reaction its oxidisers |
+| `[ERROR] MI2: <solver> material <name> burns with combustion = direct ... consume none` | setup: a `direct` reaction that consumes a gas species |
 | `[WARNING] <n> coupling step(s) used the EULERIAN branch` | end of run: those steps are not in the balances |
 
 ---
