@@ -7,16 +7,18 @@
 # gas iteration (N-coupling 1, MOSE-iter 0, IGLOO-iter 1: the sweep sees the residual hydra-MI2 evaluates on the field
 # it starts from, as in the first cycle of a production chain), 1 thread, three runs:
 #  grain   : the records a grain 502 of mode 2 (mdot_ref = 150 kg/(s m2), n = 0.35, p_ref = 1.0342e6 Pa, T_af = 555.56 K),
-#            MOSE's 404 srm_inflow: u_face = (g R T3/p, 0, 0), g = mdot_ref (p/p_ref)^n, T3 of cp T3 + u^2/2 = cp T_af,
+#            MOSE's 404 srm_inflow: u_face = (g R T3/p) n, g = mdot_ref (p/p_ref)^n, T3 of cp T3 + u^2/2 = cp T_af,
 #            p the pressure of the inlet cell in the initial field (newrun = true);
 #  restart : the grain deck run first for 50 MOSE iterations without IGLOO (its field written), then restarted from that
 #            field (newrun = false) with MOSE-iter 0 and one sweep: the same face state on the restart field;
 #  angle   : the records a 404 (T = 555.56 K static, g = 150 kg/(s m2), alpha = 0.2 rad, beta = 0, rel_fac 1): the face
-#            velocity carries a tangential part, u_face = g R T/p (1, tan(alpha), 0); the parcels (direction normal)
-#            start along it.
-# Each parcel's first row equals kV u_face to the F12.6 print (judge.py, which computes the face state apart from both
-# solvers). Every run: GAME OVER, no [ERROR], exit 0, parcels injected. RED: a coupler or an IGLOO that takes the gas
-# velocity of the injection cell (u = 28.99 m/s along the gas there, against 24.7 m/s along x on the face).
+#            velocity carries a tangential part, u_face = g R T/p D/(n.D), D = (1, tan(alpha), 0); the parcels
+#            (direction normal) start along it.
+# n is the unit normal of each inlet face from the mesh nodes (the wedge's inlet nodes lie off x = 0 by up to 6e-11 m: n
+# leaves the x axis by up to ~5e-8 rad, 1e-6 m/s of u_face). Each parcel's first row equals kV u_face to the F12.6 print
+# (judge.py, which computes the face state apart from both solvers). Every run: GAME OVER, no [ERROR], exit 0, parcels
+# injected. RED: a coupler or an IGLOO that takes the gas velocity of the injection cell (u = 28.99 m/s along the gas
+# there, against 24.7 m/s along x on the face).
 export LC_ALL=C
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); M2=$(cd "$here/../.." && pwd)

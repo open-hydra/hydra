@@ -4,14 +4,18 @@ the face state of MOSE's inflow flux, computed here apart from both solvers.
   usage: judge.py <run-dir> <field> grain <mdot_ref> <n> <p_ref> <T_af>   gas inlet: a grain 502 of mode 2 (a 404 with
                                                                            the burn law's flux at the cell pressure)
          judge.py <run-dir> <field> 404 <T> <g> <alpha>                    gas inlet 404, static T, flux g, angle alpha
+                                                                           (beta = 0)
 <field> is the gas field the sweep saw (the initial condition, or the field of a restart: MOSE iterates 0 times
 before the sweep, so the residual hydra-MI2 evaluates before it, Evaluate_Finest_Grid, is on that field).
 <run-dir> holds INPUT/{part-bc.txt,gas-phase.txt,gas-thermo.dat} and OUTPUT/part-trajectories-A.dat.
-Face state (face 1, inward normal +x; the gas a calorically perfect mixture, cp of gas-thermo.dat, R = Runiv/W of
-gas-phase.txt), per inlet cell j with the pressure p_j of the field's first column:
+Face state (face 1; the gas a calorically perfect mixture, cp of gas-thermo.dat, R = Runiv/W of gas-phase.txt), per
+inlet cell j with the pressure p_j of the field's first column and n_j the unit normal of its face, into the domain
+(the cross product of the face's diagonals, from the field's nodes: the mesh is a 0.5 degree wedge whose inlet nodes
+lie off x = 0 by up to 6e-11 m, so n_j leaves the x axis by up to ~5e-8 rad, 1e-6 m/s of u_face):
   grain: g = mdot_ref (p_j/p_ref)^n; T3 of cp T3 + u^2/2 = cp T_af, u = g R T3/p_j (the root of the quadratic; MOSE's
-         Newton stops at 1e-12 T_af); u_face = (g R T3/p_j, 0, 0)
-  404  : rho3 = p_j/(R T), u_n = g/rho3, u_face = u_n (1, tan(alpha), 0) (rel_fac 1; alpha in the x-y plane)
+         Newton stops at 1e-12 T_af); u_face = (g R T3/p_j) n_j
+  404  : rho3 = p_j/(R T), u_n = g/rho3; u_face = u_n D/(n_j . D), D = (1, tan(alpha), tan(beta)): MOSE's face velocity
+         u_n (n + E1 t + E2 b) with v/u = tan(alpha), w/u = tan(beta) and its normal component u_n (rel_fac 1)
 Each parcel starts (first row of its zone, injection at the face, every inlet cell holding kV = field 2 of its
 part-bc.txt record, direction normal) at kV u_face: every component within the F12.6 print (5e-7 m/s) plus 1e-9 of
 |u_face|. The parcel's inlet cell is the face-1 cell of the mesh whose y range holds its first row's Y."""
@@ -62,6 +66,10 @@ def main():
     f = read_cc(field)
     p = f['p'][0, :, 0]                                  # the first column, i = 1 (K = 1)
     yn = f['y'][0, :, 0]                                 # its face nodes, j = 1..J
+    P = np.stack([f['x'][:, :, 0], f['y'][:, :, 0], f['z'][:, :, 0]], axis=-1)   # the face-1 nodes, [k, j, xyz]
+    nrm = np.cross(P[1, 1:] - P[0, :-1], P[0, 1:] - P[1, :-1])
+    nrm = nrm / np.linalg.norm(nrm, axis=1)[:, None]
+    nrm = nrm * np.sign(nrm[:, 0])[:, None]                # into the domain: + x
     rows = first_rows(os.path.join(run, 'OUTPUT', 'part-trajectories-A.dat'))
     verdict(len(rows) > 0, f'{len(rows)} parcels in part-trajectories-A.dat')
     worst, nbad, ex = 0.0, 0, None
@@ -73,11 +81,12 @@ def main():
             g = mref * (p[j] / pref) ** n
             a2 = (g * R / p[j]) ** 2
             t3 = (-cp + math.sqrt(cp * cp + 2.0 * a2 * cp * taf)) / a2
-            uf = (g * R * t3 / p[j], 0.0, 0.0)
+            uf = tuple(g * R * t3 / p[j] * nrm[j])
         else:
             t, g, alpha = par
             un = g * R * t / p[j]
-            uf = (un, un * math.tan(alpha), 0.0)
+            d = np.array([1.0, math.tan(alpha), 0.0])
+            uf = tuple(un * d / np.dot(nrm[j], d))
         want = tuple(kv * c for c in uf)
         tol = 5.0e-7 + 1.0e-9 * math.sqrt(sum(c * c for c in uf))
         err = max(abs(a - b) for a, b in zip((u, v, w), want))
