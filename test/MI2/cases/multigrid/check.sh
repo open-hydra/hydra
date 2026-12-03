@@ -92,7 +92,7 @@ n=$(iters "$L"); n2=$(coarse_lines "$L"); n1=$(grep -c 'MOSE Grid Level 1' "$L")
 expect "coarse: the 800 gas iterations of the schedule, on the coarse level ($n2 lines), then on the finest ($n1)" \
   eval "[ '$n' = 800 ] && [ $n2 -gt 0 ] && [ $n1 -gt 0 ]"
 # the first coupling step of cycle 2 is stepped on the coarse level only (MOSE switches levels after its report)
-s1=$(awk '/HYDRA-MI2: CYCLE 2 /{c=1} c && /MOSE Grid Level 1/{print "fine"; exit}
+s1=$(awk '/--- Cycle 2 of /{c=1} c && /MOSE Grid Level 1/{print "fine"; exit}
           c && /writing prolongated solution/{print "switch"; exit} c && /\[MI2-report\] cycle 2 step 1 /{print "report"; exit}' "$L")
 e=$(awk '/\[MI2-report\] cycle 2 step 1 /{s=1} s && /\[MI2-report\] gas-energy/{print $3, $4; exit}' "$L")
 expect "coarse: the gas handed to IGLOO moves over a coupling step stepped on the coarse level only (energy ${e:-none})" \

@@ -16,18 +16,18 @@ phase() {
   awk -v s="[$2]" -v p="$3" '/^\[/ {in_s = ($0 == s)} in_s && /^phase *=/ {if (p != "") print "phase = " p; next} {print}' \
     "$1/input.ini" > "$1/ini" && mv "$1/ini" "$1/input.ini"
 }
-# leg <dir> <0|nz> <fragment> <label>
+# leg <dir> <0|nz> <pattern> <label>: the exit code, and the pattern (grep -E) in the log
 leg() {
   runin "$1"; local rc=$?
   if { [ "$2" = 0 ] && [ $rc -eq 0 ]; } || { [ "$2" = nz ] && [ $rc -ne 0 ]; }; then
-    grep -qF -- "$3" "$1/run.log" && { ok "$4 (exit $rc)"; return; }
+    grep -qE -- "$3" "$1/run.log" && { ok "$4 (exit $rc)"; return; }
   fi
   ko "$4: exit $rc, wanted $2 and \"$3\" (see $1/run.log)"
 }
 I=IGLOO-Parameters
 
 # --- the phase a solver names ---------------------------------------------------------------------------------------
-d=$(mk named);          leg "$d" 0  "INPUT/part-phase.txt  (condensed-dispersed)  --> IGLOO" "the phase IGLOO names"
+d=$(mk named);          leg "$d" 0  "INPUT/part-phase\\.txt +condensed-dispersed, IGLOO$" "the phase IGLOO names"
 d=$(mk no-key);         phase "$d" $I ''
                         leg "$d" nz "cannot open INPUT/phase.txt" "IGLOO names no phase and INPUT has no phase.txt"
 d=$(mk wrong-key);      phase "$d" $I nosuch
@@ -35,12 +35,12 @@ d=$(mk wrong-key);      phase "$d" $I nosuch
 d=$(mk gas-key);        phase "$d" $I gas
                         leg "$d" nz "INPUT/gas-phase.txt line 2" "IGLOO names the gas"
 d=$(variant two-solvers "$cases/ice-igloo-burn")
-                        leg "$d" 0  "INPUT/partE-phase.txt  (condensed-dispersed)  --> ICE" "ICE and IGLOO, each its own phase"
-expect "ICE and IGLOO, each its own phase: IGLOO's" grep -qF "INPUT/partL-phase.txt  (condensed-dispersed)  --> IGLOO" "$d/run.log"
+                        leg "$d" 0  "INPUT/partE-phase\\.txt +condensed-dispersed, ICE$" "ICE and IGLOO, each its own phase"
+expect "ICE and IGLOO, each its own phase: IGLOO's" grep -qE "INPUT/partL-phase\\.txt +condensed-dispersed, IGLOO$" "$d/run.log"
 d=$(variant one-phase "$cases/ice-igloo-burn"); phase "$d" $I partE; sed -i '/^combustion *=/d' "$d/input.ini"
                         leg "$d" nz "ICE and IGLOO both run INPUT/partE-phase.txt" "two solvers name one phase"
 d=$(mk unused);         sed -i 's/^IGLOO-iter *=.*//' "$d/input.ini"
-                        leg "$d" 0  "UNUSED (no solver runs it)" "a phase no solver runs: MOSE alone"
+                        leg "$d" 0  "unused: no solver runs it" "a phase no solver runs: MOSE alone"
 
 # --- the names of the phases ----------------------------------------------------------------------------------------
 d=$(mk dash-name);      for f in "$d"/INPUT/part-*; do mv "$f" "${f/part-/part-E-}"; done
@@ -54,9 +54,9 @@ d=$(mk long-name);      for f in "$d"/INPUT/gas-*; do mv "$f" "${f/gas-/averyver
 
 # --- line 1 of a phase file -----------------------------------------------------------------------------------------
 d=$(mk liquid);         sed -i '1s/.*/liquid-dispersed/' "$d/INPUT/part-phase.txt"
-                        leg "$d" 0  "(liquid-dispersed)  --> IGLOO" "liquid-dispersed to IGLOO"
+                        leg "$d" 0  "liquid-dispersed, IGLOO$" "liquid-dispersed to IGLOO"
 d=$(mk solid);          sed -i '1s/.*/solid-dispersed/' "$d/INPUT/part-phase.txt"
-                        leg "$d" 0  "(solid-dispersed)  --> IGLOO" "solid-dispersed to IGLOO"
+                        leg "$d" 0  "solid-dispersed, IGLOO$" "solid-dispersed to IGLOO"
 d=$(mk solid-bulk);     sed -i '1s/.*/solid-bulk/' "$d/INPUT/part-phase.txt"
                         leg "$d" nz "is a SOLID BULK phase" "solid-bulk refused"
 d=$(mk two-gases);      sed -i '1s/.*/ideal-gas phase/' "$d/INPUT/part-phase.txt"

@@ -13,6 +13,7 @@ program hydra_program
   use hydraMF_Lib_Coupling_Segments, only: Setup_Coupling_Segments
   use hydraMF_Mod_dt,                only: Fix_Global_dt
   use hydraMF_Mod_BC_Coupled_Fluxes, only: BC_Coupled_Fluxes
+  use hydraMF_Mod_Stages,            only: Stages_Shared, Check_Shared_Stages, Advance_Stages
   use FUSS_Advanced_Types_m, only: FUSS_simulation_type
   use FUSS_Config_Types_m,   only: FUSS_obj_sim_param => obj_sim_param
   use FUSS_Procedures_m,     only: FUSS_type
@@ -34,6 +35,9 @@ program hydra_program
   use MOSE_Mod_GhostExchange, only: MOSE_cleanup_ghost => cleanup_ghost_schedule
 #endif
   use IR_precision
+  use hydra_Build_Stamp,     only: hydra_built
+  use hydra_Mod_Print,       only: Print_Header, Execution_Text, Print_Section, Print_Group, Print_Item, Print_More, &
+                                   Print_Close, Print_Marker, Print_Game_Over
   implicit none
   type(MOSE_type)            :: MOSE
   type(MOSE_simulation_type), target :: MOSE_simulation   ! TARGET: the probes of MOSE point at the state of their cells
@@ -62,23 +66,14 @@ program hydra_program
   !$omp end parallel
   FUSS_obj_sim_param%nthreads = nthreads
   MOSE_obj_sim_param%nthreads = nthreads
-  if (mpi_is_root) then
-    write(*,'(A)')    ' Parallel execution'
-    write(*,'(A)')    ' OpenMP:'
-    write(*,'(A,I4)') ' -  Number of threads --> ', nthreads
-  endif
 #else
-  if (mpi_is_root) write(*,'(A)')    ' Serial execution'
+  nthreads = 1
   FUSS_obj_sim_param%nthreads = 1
   MOSE_obj_sim_param%nthreads = 1
 #endif
 
-#ifdef USE_MPI
-  if (mpi_is_root) then
-    write(*,'(A)')      ' MPI:'
-    write(*,'(A,I4)')   ' -  Number of ranks   --> ', mpi_size_
-  end if
-#endif
+  if (mpi_is_root) call Print_Header( 'MF', 'conjugate heat transfer: MOSE (gas) + FUSS (solid)', hydra_built, &
+                                      Execution_Text(nthreads, mpi_size_) )
 
   ! Populate hydra_objs
   call Read_Inifile ()
@@ -101,6 +96,7 @@ program hydra_program
   call Assign_Phases()
   call FUSS%setup( FUSS_simulation )
   call MOSE%setup( MOSE_simulation )
+  call Check_Shared_Stages()
 
   ! Coupling Initializations
   if (hydra_obj_io%coupling_wall) then
@@ -134,6 +130,8 @@ program hydra_program
   n_couple = 0
   n_wall = 0
   mgl = hydra_obj_multigrid%MGL
+
+  if (mpi_is_root) call Report_Coupling()
 
   ! Set-up is over: start the coupling clock
   timer_fluid_name = 'MOSE'
@@ -192,6 +190,19 @@ program hydra_program
       endif
     endif
 
+    if ( Stages_Shared() ) then
+      ! Time-accurate with RK2/RK3: the two advance together stage by stage (hydraMF_Mod_Stages). Each solver
+      ! re-reads its own input: the schemes are checked at every step
+      call Check_Shared_Stages()
+      if ( FUSS_obj_sim_param%TODO <= 2 .and. MOSE_obj_sim_param%TODO <= 2 ) then
+        call Advance_Stages ( FUSS_simulation, MOSE_simulation, hydra_obj_io%coupling_wall )
+        if ( FUSS_obj_sim_param%TODO <= 2 ) call FUSS%postprocess( FUSS_simulation )
+        if ( MOSE_obj_sim_param%TODO <= 2 ) call MOSE%postprocess( MOSE_simulation )
+      endif
+      FUSS_iter = 0
+      MOSE_iter = 0
+    endif
+
     ! Solve FUSS
     do i_FUSS = 1, FUSS_iter
       if ( FUSS_obj_sim_param%TODO <= 2 ) then
@@ -226,7 +237,8 @@ program hydra_program
     
     ! Intermediate Postprocess
     if (hydra_obj_multigrid%MGL > 1 .and. n_couple == sum(hydra_obj_multigrid%iter_threshold(mgl:))) then
-      if (mpi_is_root) print*, 'COUPLING-STEP POSTPROCESS - MG'
+      if (mpi_is_root) &
+        call Print_Marker( 'Grid level done at coupling step '//trim(str(.true.,n_couple))//': output' )
       if (hydra_obj_io%coupling_wall) then
         n_wall = n_wall+1
         if (mgl == 1) then
@@ -241,7 +253,7 @@ program hydra_program
       mgl = mgl - 1
 
     elseif ( mod(n_couple, hydra_obj_io%coupling_diter) == 0d0 .or. hydra_time >= pp_time + hydra_obj_io%coupling_dtime ) then
-      if (mpi_is_root) print*, 'COUPLING-STEP POSTPROCESS'
+      if (mpi_is_root) call Print_Marker( Output_Text() )
       FUSS_obj_sim_param%HYDRA_postprocess = .true.
       MOSE_obj_sim_param%HYDRA_postprocess = .true.
       ex_FUSS_TODO = FUSS_obj_sim_param%TODO
@@ -303,7 +315,7 @@ program hydra_program
   ! Timing summary (collective - every rank contributes its accumulators)
   call timer_summary()
 
-  if (mpi_is_root) print*, 'FINAL POSTPROCESS'
+  if (mpi_is_root) call Print_Marker( 'End of run: final output' )
   call FUSS%postprocess( FUSS_simulation )
   call MOSE%postprocess( MOSE_simulation )
   if (hydra_obj_io%coupling_wall) then
@@ -321,8 +333,81 @@ program hydra_program
   ! Finalize MPI environment
   call FUSS_mpi_finalize()
 
+  if (mpi_is_root) call Print_Game_Over()
 
 contains
+
+  !> What the run couples, once both solvers are set up.
+  subroutine Report_Coupling ()
+    use FUSS_Config_Types_m, only: FUSS_time_scheme => obj_time_scheme
+    use MOSE_Config_Types_m, only: MOSE_time_scheme => obj_time_scheme
+    character(len=64) :: a
+
+    call Print_Section( 'Coupling' )
+    call Print_Group( 'Schedule', first=.true. )
+    call Print_Item( 'Coupling steps', Ints(hydra_obj_sim_param%N_Coupling) )
+    call Print_Item( 'Iterations per step', 'FUSS '//Ints(hydra_obj_sim_param%FUSS_iter)//', MOSE '// &
+                     Ints(hydra_obj_sim_param%MOSE_iter) )
+    if ( hydra_obj_multigrid%MGL > 1 ) call Print_Item( 'Grid levels', Ints([hydra_obj_multigrid%MGL]) )
+    if ( hydra_obj_sim_param%time_accurate ) then
+      if ( FUSS_time_scheme%n_RK > 1 .and. FUSS_time_scheme%n_RK == MOSE_time_scheme%n_RK ) then
+        call Print_Item( 'Time', 'one step shared, stage by stage (RK'//Ints([FUSS_time_scheme%n_RK])//')' )
+      else
+        call Print_Item( 'Time', 'one step shared, first order' )
+      endif
+      if ( hydra_obj_sim_param%time_threshold < 1.e29_R8 ) then
+        write(a,'(ES10.3)') hydra_obj_sim_param%time_threshold
+        call Print_Item( 'End time', trim(adjustl(a))//' s' )
+      endif
+    else
+      call Print_Item( 'Time', 'steady: pseudo-time' )
+    endif
+    call Print_Group( 'Output' )
+    if ( hydra_obj_io%coupling_wall ) then
+      call Print_Item( 'Coupled walls', 'hydra-wall'//trim(extension)//merge(' (overwritten)', '              ', &
+                       hydra_obj_io%coupling_overwrite) )
+    else
+      call Print_Item( 'Coupled walls', 'not written' )
+    endif
+    call Print_Item( 'Every', Ints([hydra_obj_io%coupling_diter])//' coupling steps' )
+    if ( hydra_obj_io%coupling_dtime < 1.e29_R8 ) then
+      write(a,'(ES10.3)') hydra_obj_io%coupling_dtime
+      call Print_More( 'and every '//trim(adjustl(a))//' s' )
+    endif
+    call Print_Close()
+
+  end subroutine Report_Coupling
+
+
+  !> The marker of an output during the run.
+  function Output_Text () result( text )
+    character(len=:), allocatable :: text
+    character(len=32) :: a
+
+    text = 'Output at coupling step '//Ints([n_couple])
+    if ( hydra_obj_sim_param%time_accurate ) then
+      write(a,'(ES12.5)') hydra_time
+      text = text//', t = '//trim(adjustl(a))//' s'
+    endif
+
+  end function Output_Text
+
+
+  !> Integers as text, separated by spaces.
+  function Ints ( v ) result( text )
+    integer, intent(in) :: v(:)
+    character(len=:), allocatable :: text
+    character(len=16) :: a
+    integer :: i
+
+    text = ''
+    do i = 1, size(v)
+      write(a,'(I0)') v(i)
+      if (i > 1) text = text//' '
+      text = text//trim(a)
+    enddo
+
+  end function Ints
 
   subroutine Dummy_Function
 

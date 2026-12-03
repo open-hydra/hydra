@@ -8,6 +8,7 @@ module hydraMI2_Read_Ini
   private
   public :: Read_Inifile_MI2, Read_Inifile_MI2_Runtime
   public :: Check_MOSE_Grid_Levels, Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter
+  public :: Report_Schedule
 
 contains
 
@@ -42,8 +43,6 @@ contains
     call Load_Ini(fini)
 
     call Normalize_MI2_Params()
-
-    call Report_Schedule()
 
     ! Multigrid is not supported: IGLOO has no levels
     if (hydra_obj_multigrid%MGL > 1) then
@@ -207,29 +206,72 @@ contains
   end subroutine Normalize_MI2_Params
 
 
-  !> Echo the coupling schedule exactly as MI2 resolved it, after clamping and defaulting.
+  !> The coupling schedule as MI2 resolved it, after clamping and defaulting: one item per cycle, the iterations of
+  !  each solver that runs in it per coupling step and its time mode (a group of the Coupling section, hydra_MI2).
   subroutine Report_Schedule()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Shared_Step,    only: Shares_Step, Step_Stages
+    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
+    use hydra_Mod_Print,         only: Print_Group, Print_Item, Print_More
     implicit none
-    character(len=*), parameter :: INTS = '(A,*(I0," "))'
+    character(len=256) :: what
+    character(len=16)  :: a, b
+    character(len=2)   :: sep
+    character(len=*), parameter :: MODE(3) = [character(len=24) :: '', ' (source)', ' (Eulerian)']
+    integer :: c, n
 
-    write(*,*)
-    write(*,'(A)') ' HYDRA-MI2 coupling schedule'
-    write(*,'(A,I0)')  ' -  cycles (from MOSE-iter)   --> ', size(hydra_obj_sim_param%MOSE_iter)
-    write(*,'(A,L1)')  ' -  run ICE                   --> ', hydra_MI2_obj%run_ICE
-    write(*,'(A,L1)')  ' -  run IGLOO                 --> ', hydra_MI2_obj%run_IGLOO
-    write(*,'(A,L1)')  ' -  relaxation                --> ', hydra_MI2_obj%relaxation
-    write(*,INTS)      ' -  MOSE-iter                 --> ', hydra_obj_sim_param%MOSE_iter
-    write(*,INTS)      ' -  N-coupling                --> ', hydra_obj_sim_param%N_Coupling
-    if (hydra_MI2_obj%run_ICE) then
-      write(*,INTS)    ' -  ICE-iter                  --> ', hydra_MI2_obj%ICE_iter
-    endif
+    n = size(hydra_obj_sim_param%MOSE_iter)
+    call Print_Group('Schedule', first=.true.)
+    write(a,'(I0)') n
+    call Print_Item('Cycles', trim(a))
+    do c = 1, n
+      write(a,'(I0)') c
+      write(b,'(I0)') hydra_obj_sim_param%N_Coupling(c)
+      what = trim(b)//' coupling step'//trim(merge('s:', ': ', hydra_obj_sim_param%N_Coupling(c) /= 1))
+      sep = ''
+      if (hydra_obj_sim_param%MOSE_iter(c) > 0) then
+        write(b,'(I0)') hydra_obj_sim_param%MOSE_iter(c)
+        what = trim(what)//trim(sep)//' MOSE '//trim(b)
+        sep = ', '
+      endif
+      if (hydra_MI2_obj%run_IGLOO) then
+        if (hydra_MI2_obj%IGLOO_iter(c) > 0) then
+          what = trim(what)//trim(sep)//' IGLOO'//trim(MODE(min(hydra_MI2_obj%IGLOO_iter(c), 2) + 1))
+          sep = ', '
+        endif
+      endif
+      if (hydra_MI2_obj%run_ICE) then
+        if (hydra_MI2_obj%ICE_iter(c) > 0) then
+          write(b,'(I0)') hydra_MI2_obj%ICE_iter(c)
+          what = trim(what)//trim(sep)//' ICE '//trim(b)
+        endif
+      endif
+      call Print_Item('Cycle '//trim(a), trim(what))
+      if (Shares_Step(c)) then
+        if (Step_Stages() > 1) then
+          write(b,'(I0)') Step_Stages()
+          call Print_More('MOSE and ICE share each time step, stage by stage (RK'//trim(b)//')')
+        else
+          call Print_More('MOSE and ICE share each time step, first order')
+        endif
+      elseif (hydra_obj_sim_param%MOSE_iter(c) == 0) then
+        continue
+      elseif (MOSE_time_scheme%time_accurate) then
+        call Print_More('MOSE in physical time')
+      else
+        call Print_More('steady: pseudo-time')
+      endif
+    enddo
     if (hydra_MI2_obj%run_IGLOO) then
-      write(*,INTS)    ' -  IGLOO-iter (0/1/2)        --> ', hydra_MI2_obj%IGLOO_iter
-      write(*,'(A,*(F6.3," "))') ' -  relaxation-coeff          --> ', hydra_MI2_obj%relCoeff
+      if (hydra_MI2_obj%relaxation) then
+        write(a,'(F6.3)') hydra_MI2_obj%relCoeff(1)
+        call Print_Item('Relaxation of IGLOO''s sources', trim(adjustl(a))//merge(' ...', '    ', &
+                        size(hydra_MI2_obj%relCoeff) > 1))
+      else
+        call Print_Item('Relaxation of IGLOO''s sources', 'off')
+      endif
     endif
-    write(*,*)
 
   end subroutine Report_Schedule
 

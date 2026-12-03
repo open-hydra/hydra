@@ -262,8 +262,25 @@ Each coupling step is **one time step that both solvers take**:
 So over each step the gas receives exactly what the drops lost, and nothing is left over at the end of the run. The
 one exception is a reaction that runs out of a gas species ([consumed species](#condensed-solvers-to-the-gas)).
 
-**Accuracy.** The coupling is first order in time, also with RK2 or RK3 in the solvers: halving the step halves its
-error. Set a smaller step with `dt-max` in `[ICE-Numerics]`, or with a smaller `cfl`.
+**Accuracy.** With `time-scheme = euler` the coupling is first order in time: halving the step halves its error.
+
+With the **same RK2 or RK3** in `[MOSE-Numerics]` and `[ICE-Numerics]`, the two take the step **stage by stage**, and
+the coupled step has the scheme's order: halving the step divides the error by 4 (RK2) or 8 (RK3). At each stage:
+
+1. ICE receives the gas of the stage.
+2. ICE takes its stage, with the exchange of that stage.
+3. MOSE takes its stage, with the same exchange.
+
+Both solvers combine their stages with the same weights, so the gas still receives exactly what the drops lose. Drops
+that burn out leave at the end of ICE's last stage, and the gas receives them in its own last stage.
+
+Different schemes in the two solvers (say RK3 in MOSE and euler in ICE) are allowed: each takes its own stages within
+the step, and the coupling is first order. The log says so once.
+
+Stage by stage needs MOSE without Strang splitting of its chemistry, without multirate stepping and with no multigrid
+cycle, and no `[MI2-Channels]`. A run with one of them stops with a message.
+
+Set a smaller step with `dt-max` in `[ICE-Numerics]`, or with a smaller `cfl`.
 
 **The time step.** It is limited by:
 
@@ -639,29 +656,17 @@ Beckstead `q-comb` that differs by more than 5 % from the heat of the reaction f
 
 ## Run output
 
-### Build stamp
-
-The first lines of every run name the sources the executable was built from, one per repository (hydra, MOSE, ICE,
-IGLOO, ORION, OSLO, FLINT, FiNeR):
-
-```text
-# [MI2] built from hydra 86dabae
-# [MI2] built from ICE fbecd78
-```
-
-Each line holds the short commit, preceded by the release tag when the repository sits on one,
-followed by `-dirty` when tracked files were modified, or `unknown` without git. The stamp is refreshed at every build.
-
 ### Setup
 
-Before the first cycle the run prints the coupling schedule as resolved (`HYDRA-MI2 coupling schedule`: cycles,
-which solvers run, each list after clamping), the [phase table](#the-phase-table), the reactions and datum
-offsets of each solver, the generated masses, and the blocks and materials each solver built (`HYDRA-MI2 solvers`).
-Each cycle starts with `HYDRA-MI2: CYCLE <c> / <n>`.
+The run prints the [common layout](using.md#run-output). Its Coupling section holds the schedule as resolved, one item
+per cycle (its coupling steps, the iterations of each solver that runs in it, and its time mode), the
+[phase table](#the-phase-table), and the solvers' grids. Before it, each solver's set-up and the coupler's notes:
+the reactions and datum offsets of each solver, and the generated masses. Each cycle starts with a marker line,
+`--- Cycle <c> of <n>: ...`.
 
 ### End-of-run balances
 
-After `HYDRA-MI2: FINAL POSTPROCESS`, the run prints the mass sections when a converting material handed mass to
+After the marker `--- End of run: final output`, the run prints the mass sections when a converting material handed mass to
 the gas, and the energy sections when IGLOO's source coupling or a converting ICE material handed it energy:
 
 - `[MI2] mass injected into the gas over the run [kg]`, per species;

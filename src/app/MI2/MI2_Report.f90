@@ -13,7 +13,7 @@ module hydraMI2_Report
   implicit none
   private
 
-  public :: Report_Start, Report_Frozen_Sources, Report_Values, Report_Inlet
+  public :: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet
   public :: Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources
 
   !> The books: the mass of each gas species [kg] (allocated by the first block or delivery that carries a mass
@@ -40,7 +40,7 @@ contains
   ! Setup
   ! ---------------------------------------------------------------------------------------------
 
-  !> After every solver's setup: what got built, a warning on an overset mesh (gas faces of kind 102, whose overlap
+  !> After every solver's setup: a warning on an overset mesh (gas faces of kind 102, whose overlap
   !  every sum over the domain counts once per block that covers it), and the gas inventory the balances start from.
   subroutine Report_Start ( MOSE_simulation, ICE_simulation, IGLOO )
     use MOSE_Advanced_Types_m,   only: MOSE_simulation_type
@@ -63,14 +63,6 @@ contains
     call Gas_Total_Energy    ( gas, enGas0 )
     call Gas_Mean_Temperature( gas, Tgas0, mgas, cvbar )
 
-    write(*,*)
-    write(*,'(A)') ' HYDRA-MI2 solvers'
-    write(*,'(A,I0)') ' -  MOSE  blocks              --> ', gas%nb
-    if (hydra_MI2_obj%run_ICE)   write(*,'(A,I0)') ' -  ICE   blocks              --> ', ICE_simulation%domain(1)%nb
-    if (hydra_MI2_obj%run_IGLOO) write(*,'(A,I0)') ' -  IGLOO geometry blocks     --> ', size(IGLOO%geoblock)
-    if (hydra_MI2_obj%run_IGLOO) write(*,'(A,I0)') ' -  IGLOO materials           --> ', size(IGLOO%material)
-    write(*,*)
-
     if ( .not. allocated(gas%bc) ) return
     allocate(has(gas%nb)); has = .false.
     n = 0
@@ -86,6 +78,45 @@ contains
     end associate
 
   end subroutine Report_Start
+
+
+  !> The grids of the solvers that run (a group of the Coupling section, hydra_MI2).
+  subroutine Report_Grids ( MOSE_simulation, ICE_simulation, IGLOO )
+    use MOSE_Advanced_Types_m,   only: MOSE_simulation_type
+    use ICE_Advanced_Types_m,    only: ICE_simulation_type
+    use IGLOO_module,            only: obj_IGLOO
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydra_Mod_Print,         only: Print_Group, Print_Item
+    implicit none
+    type(MOSE_simulation_type), intent(in) :: MOSE_simulation
+    type(ICE_simulation_type),  intent(in) :: ICE_simulation
+    type(obj_IGLOO),            intent(in) :: IGLOO
+
+    call Print_Group('Solvers')
+    call Print_Item('MOSE', Blocks(MOSE_simulation%domain(1)%nb))
+    if (hydra_MI2_obj%run_ICE) call Print_Item('ICE', Blocks(ICE_simulation%domain(1)%nb))
+    if (hydra_MI2_obj%run_IGLOO) call Print_Item('IGLOO', Blocks(size(IGLOO%geoblock))//', '// &
+                                                 Count_Of(size(IGLOO%material), 'material'))
+
+  contains
+
+    function Blocks ( n ) result( t )
+      integer, intent(in) :: n
+      character(len=:), allocatable :: t
+      t = Count_Of(n, 'block')
+    end function Blocks
+
+    function Count_Of ( n, what ) result( t )
+      integer,          intent(in) :: n
+      character(len=*), intent(in) :: what
+      character(len=:), allocatable :: t
+      character(len=16) :: a
+      write(a,'(I0)') n
+      t = trim(a)//' '//what//merge('s', ' ', n /= 1)
+      t = trim(t)
+    end function Count_Of
+
+  end subroutine Report_Grids
 
 
   ! ---------------------------------------------------------------------------------------------

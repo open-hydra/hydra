@@ -3,9 +3,10 @@
 **Cases:** `test/MI2/cases/shared-step`, `ice-burnout-steady`, `restart`
 
 A time-accurate `hydra-MI2` run advances MOSE and ICE together: one time step for both, ICE first, then MOSE over the
-same step with ICE's exchange of that step. A steady run hands every transfer as a rate. These cases check that the
-time-accurate scheme is first order and conservative, that a steady answer does not depend on the steps taken to reach
-it, and that a restart goes on exactly as the run in one go.
+same step with ICE's exchange of that step. With the same RK2 or RK3 in both, the step is taken stage by stage. A
+steady run hands every transfer as a rate. These cases check that the time-accurate scheme has its order and is
+conservative, that a steady answer does not depend on the steps taken to reach it, and that a restart goes on exactly
+as the run in one go.
 
 ---
 
@@ -23,6 +24,25 @@ $\exp(-(1+\phi)\,t/\tau)$ with $\phi$ the mass loading, against which the error 
 
 The error halves with the step: first order, as designed. Gas and drop momentum together are conserved to
 $10^{-14}$ in every run.
+
+## Second and third order, stage by stage
+
+The same box with RK2 or RK3 in both solvers, so that they take each step stage by stage. The exact decay is no longer
+a usable reference (it holds to about $3\times10^{-8}$, below what these schemes reach), so the error is measured by
+the differences of successive runs, which shrink by $2^p$:
+
+| Scheme | Quantity | Difference $\Delta t \to \Delta t/2$ | $\Delta t/2 \to \Delta t/4$ | Ratio | Order |
+|---|---|---|---|---|---|
+| RK2 | Slip, drag only | $5.98\times10^{-7}$ | $1.49\times10^{-7}$ | 4.007 | 2 |
+| RK2 | Slip, drag and heat | $5.96\times10^{-7}$ | $1.49\times10^{-7}$ | 4.007 | 2 |
+| RK2 | Drop temperature | $3.24\times10^{-6}$ | $8.10\times10^{-7}$ | 4.004 | 2 |
+| RK3 | Slip, drag only | $7.26\times10^{-10}$ | $9.06\times10^{-11}$ | 8.01 | 3 |
+| RK3 | Slip, drag and heat | $7.34\times10^{-10}$ | $9.46\times10^{-11}$ | 7.76 | 3 |
+| RK3 | Drop temperature | $2.15\times10^{-9}$ | $2.92\times10^{-10}$ | 7.36 | 3 |
+
+Momentum is conserved to $10^{-15}$. The books hold as with euler: the cloud in half the box to $2.1\times10^{-10}$
+(energy); the cloud that burns out, its remnant handed to the gas in the last stage, to $1.6\times10^{-9}$ (RK2) and
+$9.1\times10^{-10}$ (RK3); the aluminium to $7.0\times10^{-11}$ (energy) and $2.1\times10^{-14}$ (alumina born).
 
 ## Heavy loads
 
@@ -57,7 +77,7 @@ handed amounts instead of rates would make the converged field depend on ICE's l
 
 `restart` stops runs partway (also with `kill -9`) and restarts them. The restarted MOSE + ICE runs end with every
 value of every field equal to the run in one go, and the residual histories match row by row. `shared-step` does the
-same for the time-accurate scheme: the restarted fields have the same bytes. A restart that cannot be continued
+same for the time-accurate scheme, with euler and with RK3 stage by stage: the restarted fields have the same bytes. A restart that cannot be continued
 exactly stops and says how to proceed.
 
 ---

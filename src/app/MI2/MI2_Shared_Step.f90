@@ -8,7 +8,18 @@
 !    4. MOSE steps over the same dt, with what ICE's step gave it
 !
 !  So the gas receives exactly what the drops lost over the step: nothing lags, nothing is left at the end of the run.
-!  The coupling is first order in time.
+!  With time-scheme = euler in both, the coupling is first order in time.
+!
+!  With RK2 or RK3 in both, the step is one of a partitioned Runge-Kutta scheme of that order (hydra_MI2,
+!  Advance_Stages). Each stage
+!
+!    1. ICE receives the gas of the stage's state
+!    2. ICE takes its stage: its exchange is evaluated at the stage's state of both
+!    3. MOSE takes its stage with that exchange
+!
+!  and both combine their stages with the same Shu-Osher weights, so the gas receives what the drops lose at every
+!  stage. The drops that burn out leave after ICE's last stage; the gas receives them in its last stage, at the rate
+!  that stage's weight in the update turns into the whole amount (Last_Stage_Weight).
 !
 !  This module holds the rules of such a cycle and the step; the sequence is in hydra_MI2 (Advance_Together).
 module hydraMI2_Shared_Step
@@ -18,6 +29,7 @@ module hydraMI2_Shared_Step
   private
 
   public :: Shares_Step, Check_Shared_Cycles, Align_Clocks, Set_Shared_Step, Run_Time_Reached
+  public :: Step_Stages, Last_Stage_Weight
 
   !> The two clocks agree, and the end of the run is reached, to this part of the time.
   real(R8), parameter :: TOL_TIME = 1.e-12_R8
@@ -43,16 +55,59 @@ contains
   end function Shares_Step
 
 
+  !> The stages a shared step takes together: those of the time-scheme MOSE and ICE share, 1 when theirs differ (each
+  !  then takes its own stages in its step, and the coupling is first order).
+  integer function Step_Stages ()
+    use MOSE_Config_Types_m, only: MOSE_time_scheme => obj_time_scheme
+    implicit none
+
+    Step_Stages = 1
+    if ( MOSE_time_scheme%n_RK == ICE_Stages() ) Step_Stages = MOSE_time_scheme%n_RK
+
+  end function Step_Stages
+
+
+  !> The weight the update of a step of n stages gives the residual of its last stage (Shu-Osher form: euler 1,
+  !  RK2 1/2, RK3 2/3).
+  pure real(R8) function Last_Stage_Weight ( n )
+    implicit none
+    integer, intent(in) :: n
+
+    select case (n)
+    case (2);     Last_Stage_Weight = 0.5_R8
+    case (3);     Last_Stage_Weight = 2._R8/3._R8
+    case default; Last_Stage_Weight = 1._R8
+    end select
+
+  end function Last_Stage_Weight
+
+
+  !> The stages of ICE's time-scheme.
+  integer function ICE_Stages ()
+    use ICE_Config_Types_m, only: ICE_time_scheme => obj_time_scheme
+    implicit none
+
+    select case (trim(ICE_time_scheme%solver_type))
+    case ('RK2');  ICE_Stages = 2
+    case ('RK3');  ICE_Stages = 3
+    case default;  ICE_Stages = 1
+    end select
+
+  end function ICE_Stages
+
+
   !> After the solvers' setup and each re-read of the schedule: what a cycle that advances MOSE and ICE together in
   !  physical time needs.
   subroutine Check_Shared_Cycles ()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
-    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
+    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme, obj_chemistry, obj_multirate, &
+                                       MOSE_multigrid => obj_multigrid
     use ICE_Config_Types_m,      only: ICE_time_scheme  => obj_time_scheme
     implicit none
     character(len=12) :: cyc
     integer :: c
+    logical, save :: noted = .false.
 
     if ( .not. hydra_MI2_obj%run_ICE ) return
     do c = 1, size(hydra_obj_sim_param%MOSE_iter)
@@ -76,6 +131,25 @@ contains
           'too: the three are not coupled in physical time. Remove IGLOO-iter, or advance MOSE and ICE in separate '// &
           'cycles'
         error stop 1
+      endif
+      if ( MOSE_time_scheme%n_RK /= ICE_Stages() .and. .not. noted ) then
+        write(*,'(A)') ' [MI2] cycle '//trim(cyc)//' advances MOSE and ICE together in physical time with different '// &
+          'time-schemes: each takes its own stages in the step, and the coupling is first order. The same RK2 or RK3 '// &
+          'in [MOSE-Numerics] and [ICE-Numerics] couples them stage by stage, at the scheme''s order'
+        noted = .true.
+      endif
+      if ( Step_Stages() > 1 ) then
+        if ( obj_chemistry%N_strang /= 1 ) then
+          write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together stage by stage, and MOSE''s '// &
+            'Strang splitting of the chemistry would split each stage. Use time-scheme = euler, or chemistry '// &
+            'without Strang splitting'
+          error stop 1
+        endif
+        if ( obj_multirate%enabled .or. trim(MOSE_multigrid%cycle) /= 'none' ) then
+          write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together stage by stage: MOSE''s '// &
+            'multirate stepping and multigrid cycles are not supported. Switch them off'
+          error stop 1
+        endif
       endif
     enddo
 

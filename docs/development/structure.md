@@ -89,15 +89,17 @@ At a high level, `src/app/MF/hydra_MF.f90` does the following:
 `src/app/MI2/hydra_MI2.f90` couples a gas with dispersed condensed phases
 (see [Multiphase Coupling](../user/mi2.md)):
 
-1. Print the build stamp (`MI2_Build_Stamp.cmake` writes it at every build).
+1. Print the header: the build stamp (`common/Build_Stamp.cmake` writes it at every build) and the execution
+   (`common/base/Mod_Print.f90`, the print layout of every hydra executable).
 2. Read the `HYDRA-*` sections and MI2's own keys (`MI2_Read_Ini.f90`,
-   `MI2_Register_Params.f90`) and print the coupling schedule.
+   `MI2_Register_Params.f90`).
 3. Find the phase files of `INPUT/`, check their names and give the gas to
    MOSE (`MI2_Mod_Import.f90`).
 4. Set up MOSE, then ICE and IGLOO when enabled: each says which phase it
    runs. Read each condensed phase's `coupling.txt` and set the
    enthalpy-datum offsets (`MI2_Chemistry.f90`); set up the families that
-   generated mass is born in.
+   generated mass is born in. Then print the Coupling section: the schedule,
+   the phases, the solvers' grids.
 5. Run the cycles: per coupling step a MOSE block (the condensed sources
    applied at every Runge-Kutta stage through MOSE's external routine), an
    IGLOO solve, an ICE block.

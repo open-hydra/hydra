@@ -3,7 +3,8 @@
 
   cloud  <run> <phi> <d>          ice-exchange's cloud with phi times the mass of the gas, in drops of diameter d [m]
   half   <run>                    ice-exchange's cloud in the half x < L/2 of the box, the rest empty
-  order  drag|both <run> x3       three runs, the step halved twice
+  order  drag|both[-RK2|-RK3] <run> x3   three runs, the step halved twice: first order, or that of the RK scheme
+                                  both solvers share stage by stage
   load   <run>                    the gas's momentum never passes its equilibrium, and ends at it
   heat   <run>                    the temperatures meet, and the gas passes the equilibrium by less than 1 %
   books  <run> <tolP> <tolE> <zone>   the momentum along x and the energy of gas and drops, one inert family
@@ -73,6 +74,7 @@ if mode in ('cloud', 'half'):
 
 if mode == 'order':
     what, runs = args[0], args[1:]
+    what, p = (what.split('-')[0], int(what[-1])) if '-RK' in what else (what, 1)
     err, slip, dT = [], [], []
     for r in runs:
         s, st = state(r), m.report(m.read_log(r + '/run.log'))
@@ -81,11 +83,19 @@ if mode == 'order':
         m.judge('momentum', P1, P0, 1e-13, 'gas and drops at the end vs at the start')
         slip.append(s['up'] - s['ug'])
         dT.append(s['Tp'])
-        if what == 'drag':
+        if what == 'drag' and p == 1:
             line = [l for l in m.read_log(r + '/run.log').split('\n') if '[MI2-report] ice-to-gas ' in l][-1]
             tau = float(line.split()[-1])
             err.append(slip[-1] / (s['up0'] * math.exp(-(1.0 + s['rp'] / s['rg']) * 3.2e-4 / tau)) - 1.0)
-    if what == 'drag':
+    if p > 1:
+        # the slip's exact decay holds to ~3e-8 (the drag law and tau as printed), below what RK2 and RK3 reach: the
+        # differences of successive runs, which shrink by 2^p
+        lo, hi = {2: (3.8, 4.2), 3: (7.0, 9.0)}[p]
+        for name, x in (('slip', slip), ('drop temperature', dT))[:1 if what == 'drag' else 2]:
+            q = (x[0] - x[1]) / (x[1] - x[2])
+            m.claim(lo < q < hi, 'RK%d stage by stage, the %s: differences of %.3e, and %.3e at half the step '
+                    '(ratio %.4f, order %d: %g)' % (p, name, x[0] - x[1], x[1] - x[2], q, p, 2 ** p))
+    elif what == 'drag':
         for a, b in ((0, 1), (1, 2)):
             q = err[a] / err[b]
             m.claim(1.95 < q < 2.05, 'the slip against exp(-(1 + phi) t/tau): error %.3e, and %.3e at half the step '

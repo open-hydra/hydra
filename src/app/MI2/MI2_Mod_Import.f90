@@ -131,21 +131,20 @@ contains
   end subroutine Take_Phase
 
 
-  !> After every solver's setup: which solver runs each phase.
+  !> After every solver's setup: which solver runs each phase (a group of the Coupling section, hydra_MI2).
   subroutine Report_Phases()
+    use hydra_Mod_Print, only: Print_Group, Print_Item
     implicit none
     integer :: i
 
-    write(*,*)
-    write(*,'(A)') ' HYDRA-MI2 phases'
+    call Print_Group('Phases')
     do i = 1, size(ph)
       if (len_trim(ph(i)%solver) == 0) then
-        write(*,'(A)') ' -  '//trim(ph(i)%file)//'  ('//trim(ph(i)%word)//')  --> UNUSED (no solver runs it)'
+        call Print_Item(trim(ph(i)%file), trim(ph(i)%word)//', unused: no solver runs it')
       else
-        write(*,'(A)') ' -  '//trim(ph(i)%file)//'  ('//trim(ph(i)%word)//')  --> '//trim(ph(i)%solver)
+        call Print_Item(trim(ph(i)%file), trim(ph(i)%word)//', '//trim(ph(i)%solver))
       endif
     enddo
-    write(*,*)
 
   end subroutine Report_Phases
 

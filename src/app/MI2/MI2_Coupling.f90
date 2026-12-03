@@ -34,7 +34,7 @@ module hydraMI2_Mod_Coupling
   public :: Check_IGLOO_Sources, Check_ICE_Sources, Check_Shortage
   public :: IGLOO_Handed, ICE_Handed, Removals_Handed
   public :: Removed_Store_Setup, Removals_Timed
-  public :: Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean
+  public :: Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean, Take_ICE_Removals, Add_ICE_Means
   public :: IGLOO_Gen_Accumulate, IGLOO_Gen_Deliver
   public :: Before_MOSE_Iteration, Fill_Finest_Grid, Evaluate_Gas_Once, Restricted_Totals
 
@@ -1505,7 +1505,7 @@ contains
   !  them). Rates: where ICE stepped since the last block, the store over the time it was made in becomes the rate
   !  in force; rm holds the rates' totals. Amounts, once ICE has produced sources (ready): each iteration hands
   !  1/nIter of the store.
-  subroutine Open_Removals ( MOSE_domain, ready, nIter, rm )
+  subroutine Open_Removals ( MOSE_domain, ready, nIter, rm, weight )
     use MOSE_Advanced_Types_m,  only: MOSE_domain_type
     use ICE_Global_m,           only: ngroups, mat_of
     use hydraMI2_Channels,      only: Store_To_Rate, Open_Share
@@ -1515,12 +1515,13 @@ contains
     logical,                intent(in)  :: ready
     integer,                intent(in)  :: nIter
     type(removals_t),       intent(out) :: rm
+    real(R8), optional,     intent(in)  :: weight     ! the update's weight of the stage that takes them (Open_Share)
     integer :: g
 
     if (.not. handRates) then
       if (ready) then
         do g = 1, ngroups
-          call Open_Share( removed(g), nIter )
+          call Open_Share( removed(g), nIter, weight )
         enddo
       endif
       return
@@ -1538,7 +1539,7 @@ contains
 
   !> After a MOSE block that made nRun of the iterations Open_Removals shared the stores over (amounts): what they
   !  handed (rm%h), taken out of the stores; the shares closed.
-  subroutine Close_Removals ( MOSE_domain, nRun, rm )
+  subroutine Close_Removals ( MOSE_domain, nRun, rm, weight )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use ICE_Global_m,          only: ngroups, mat_of
     use hydraMI2_Channels,     only: Close_Share, Keep
@@ -1546,13 +1547,14 @@ contains
     type(MOSE_domain_type), intent(in)    :: MOSE_domain
     integer,                intent(in)    :: nRun
     type(removals_t),       intent(inout) :: rm
+    real(R8), optional,     intent(in)    :: weight   ! as given to Open_Removals
     integer  :: g
     real(R8) :: frac
 
     ! every family's share was opened alike
     frac = 0._R8
     do g = 1, ngroups
-      frac = Close_Share( removed(g), nRun )
+      frac = Close_Share( removed(g), nRun, weight )
     enddo
     if (.not. frac > 0._R8) return
     rm%shared = .true.
@@ -1573,15 +1575,27 @@ contains
   !  time-accurate ICE: each family's dt*source, dt*heat, dt*gen_rate and dt added to the block's mean channel.
   subroutine After_ICE_Step ( ICE_domain )
     use ICE_Advanced_Types_m,   only: ICE_domain_type
+    implicit none
+    type(ICE_domain_type), intent(inout) :: ICE_domain
+
+    call Take_ICE_Removals( ICE_domain )
+    call Add_ICE_Means( ICE_domain )
+
+  end subroutine After_ICE_Step
+
+
+  !> ICE's removals of its step into their stores (removed). A step taken stage by stage with the gas takes them
+  !  after ICE's last stage, before the gas's (hydra_MI2, Advance_Stages).
+  subroutine Take_ICE_Removals ( ICE_domain )
+    use ICE_Advanced_Types_m,   only: ICE_domain_type
     use ICE_Global_m,           only: ngroups, mat_of
-    use ICE_Config_Types_m,     only: ICE_time_scheme => obj_time_scheme
     use ICE_Mod_Exchange,       only: exchange_t, take_removed
-    use hydraMI2_Channels,      only: Open_Store, Clock
+    use hydraMI2_Channels,      only: Clock
     use hydraMI2_Chemistry,     only: chemICE
     implicit none
     type(ICE_domain_type), intent(inout) :: ICE_domain
     type(exchange_t) :: x
-    integer :: b, g, i, j, k, ns, dims(3, ICE_domain%nb)
+    integer :: b, g, i, j, k
 
     do b = 1, ICE_domain%nb
       do g = 1, ngroups
@@ -1595,6 +1609,20 @@ contains
           call Clock( removed(g), b, ICE_domain%blk(b)%cond_phase(g)%dt )
       enddo
     enddo
+
+  end subroutine Take_ICE_Removals
+
+
+  !> A time-accurate ICE: the rates of its step (source, heat, gen_rate: the step's, once ICE has handed them) added
+  !  to its block's means (ICE_Block_Mean).
+  subroutine Add_ICE_Means ( ICE_domain )
+    use ICE_Advanced_Types_m,   only: ICE_domain_type
+    use ICE_Global_m,           only: ngroups
+    use ICE_Config_Types_m,     only: ICE_time_scheme => obj_time_scheme
+    use hydraMI2_Channels,      only: Open_Store, Clock
+    implicit none
+    type(ICE_domain_type), intent(inout) :: ICE_domain
+    integer :: b, g, i, j, k, ns, dims(3, ICE_domain%nb)
 
     if (.not. ICE_time_scheme%time_accurate) return
     if (.not. allocated(iceMean)) then
@@ -1626,7 +1654,7 @@ contains
     enddo
     meanSteps = meanSteps + 1
 
-  end subroutine After_ICE_Step
+  end subroutine Add_ICE_Means
 
 
   !> After a time-accurate ICE block: where it made more than one step, each family's source, heat and gen_rate become

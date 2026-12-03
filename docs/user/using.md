@@ -63,11 +63,48 @@ my_case/
 The exact content of `INPUT/` depends on the solver(s) in use. In `hydra-MI2` every phase has its own file set,
 `INPUT/<name>-*`, named after its `[GPB-Phase*] name` (see [Case directory](mi2.md#case-directory)).
 
-## Runtime diagnostics
+## Run output
 
-A successful run should show:
+The three executables print their own lines in one layout, that of the solvers' set-up: sections between rules, one
+item per line, the value from column 35. A run prints, in order:
 
-- input loading status
-- solver setup summary
-- residual/time progression
-- periodic output generation according to configured frequencies
+1. **The header**: the application, what it couples, the sources it was built from, and how it executes.
+2. Each solver's set-up, in the solver's own words.
+3. **Coupling**: the schedule (coupling steps, iterations of each solver per step, the time mode), and what each
+   application adds: the coupled-wall output (`hydra-MF`, `hydra-AF`), the phases and the solvers' grids (`hydra-MI2`).
+4. The iterations, with a marker line at each cycle and each output.
+5. The end: the timings, and `GAME OVER`.
+
+```text
+ =========================================================================================
+ hydra-MF  |  conjugate heat transfer: MOSE (gas) + FUSS (solid)
+ =========================================================================================
+   Built from                     hydra 4f2c1a9
+                                  MOSE v0.2.1 6f5c684
+                                  FUSS v1.0.0 4f5673c
+                                  ...
+   Execution                      OpenMP, 8 threads
+ =========================================================================================
+ ...
+ =========================================================================================
+ Coupling
+ =========================================================================================
+ Schedule
+   Coupling steps                 100000
+   Iterations per step            FUSS 1, MOSE 1
+   Time                           one step shared, stage by stage (RK3)
+   End time                       1.000E-04 s
+
+ Output
+   Coupled walls                  hydra-wall.tec (overwritten)
+   Every                          20000 coupling steps
+ =========================================================================================
+
+ --- Output at coupling step 20000, t = 4.12000E-05 s -----------------------------------
+```
+
+`Built from` gives each repository's short commit, after its release tag when it sits on one, with `-dirty` when
+tracked files were modified, or `unknown` without git. It is written again at every build.
+
+Notes of the coupler start with the application's tag (`[MF]`, `[AF]`, `[MI2]`); warnings with `[WARNING]`,
+errors with `[ERROR]`.

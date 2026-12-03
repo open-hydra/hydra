@@ -14,6 +14,8 @@
 #   stop    : the end time, and either solver's own condition, end both, each output written once
 #   ramp    : cfl-rise-threshold in both solvers: the first step is a part of the full one, not 0
 #   refuse  : one clock only, several iterations per step, IGLOO
+#   stages  : the same RK2 or RK3 in both: the step taken stage by stage is of that order (slip, drop temperature), and
+#             the books of half, burnout and al, and the restart, hold as with euler
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -139,6 +141,49 @@ done
 d=$(together ramp ice-exchange 20)
 for s in MOSE ICE; do key "$d" $s-Numerics cfl-rise-threshold 10; done
 go "$d"; judge ramp ramp "$d" 10
+
+# --- stages ---------------------------------------------------------------------------------------------------------
+# both() <dir> <scheme>: the scheme in both solvers
+both() { key "$1" MOSE-Numerics time-scheme "$2"; key "$1" ICE-Numerics time-scheme "$2"; }
+for scheme in RK2 RK3; do
+  for what in drag both; do
+    for n in 1 2 4; do
+      d=$(together stages-$scheme-$what-$n ice-exchange); both "$d" $scheme
+      key "$d" HYDRA-Parameters time-threshold 3.2e-4
+      key "$d" ICE-Numerics dt-max "$(python3 -c "print(3.2e-6/$n)")"
+      [ $what = drag ] && key "$d" ICE-Physics heat-transfer NoHeat
+      go "$d"
+    done
+    expect "stages, $scheme, $what: stage by stage" eval "! grep -q 'different time-schemes' '$d/run.log'"
+    judge "stages, order, $scheme, $what" order $what-$scheme \
+      "$run/stages-$scheme-$what-1" "$run/stages-$scheme-$what-2" "$run/stages-$scheme-$what-4"
+  done
+done
+d=$(together stages-half ice-exchange 300); both "$d" RK3
+python3 -B "$here/shared.py" half "$d" || ko "stages-half: the cloud could not be set"
+go "$d"
+judge "stages, half" books "$d" 1e-12 1e-8 A
+for scheme in RK2 RK3; do
+  d=$(together stages-burnout-$scheme ice-burnout); both "$d" $scheme
+  key "$d" HYDRA-Parameters time-threshold 6.0e-3
+  key "$d" ICE-Numerics dt-max 1.0e-5
+  go "$d"
+  judge "stages, burnout, $scheme" burnout "$d"
+done
+d=$(together stages-al ice-al 200); both "$d" RK3
+go "$d"
+judge "stages, al" al "$d"
+one=$(together stages-one-go ice-burnout 60); two=$(together stages-restart ice-burnout 30)
+for d in "$one" "$two"; do
+  both "$d" RK3
+  key "$d" HYDRA-Parameters time-threshold 1.0
+  for s in MOSE ICE; do key "$d" $s-IO sol-diter 30; key "$d" $s-IO sol-overwrite true; done
+done
+go "$one"; go "$two"
+key "$two" MOSE-Parameters newrun false; key "$two" ICE-Parameters newrun false
+(cd "$two" && ulimit -s unlimited && KMP_STACKSIZE=100M "$exe" > run2.log 2>&1)
+expect "stages, restart: the restarted run ends" ended "$two/run2.log"
+judge "stages, restart" same "$one" "$two" gas-field.tec part-field.tec part-coupling.tec
 
 # --- refuse ---------------------------------------------------------------------------------------------------------
 d=$(together one-clock-MOSE ice-exchange 5); key "$d" ICE-Numerics time-accurate false

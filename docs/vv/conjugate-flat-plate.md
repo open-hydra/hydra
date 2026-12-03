@@ -304,6 +304,23 @@ That residual offset is expected: ARES inverts a $400\times400$ tabulated EOS wh
 
 ---
 
+### Order in time of the coupled step
+
+The same plate, `ks_kf_40`, run time-accurately (`hydra-MF`) from its initial field to $t = 10^{-4}$ s, with the
+same scheme in MOSE and FUSS. The step is that of CFL 0.4 and VNN 0.2, then its half, quarter and eighth. The
+differences of the interface temperature between successive runs shrink by $2^p$ for a scheme of order $p$:
+
+| Scheme | Differences (max over the wall) [K] | Ratios | Order |
+|---|---|---|---|
+| euler | $1.02\times10^{-3}$, $5.10\times10^{-4}$, $2.55\times10^{-4}$ | 2.00, 2.00 | 1 |
+| RK2 | $1.53\times10^{-6}$, $3.82\times10^{-7}$, $9.55\times10^{-8}$ | 4.01, 4.00 | 2 |
+| RK3 | $4.21\times10^{-9}$, $5.93\times10^{-10}$, $7.19\times10^{-11}$ | 7.11, 8.24 | 3 |
+
+With RK2 and RK3 the two solvers take each step stage by stage, the coupled walls set from both solvers' stage state
+before each stage. MOSE's reconstruction is first order in these runs: the minmod limiter of the steady cases is not
+smooth, and with it the RK3 ratio falls to about 3.3 once the differences reach $10^{-9}$ K, as for any Runge-Kutta
+scheme with that limiter.
+
 ## What this verifies
 
 - The **fluid–solid interface exchange** transports the correct temperature and flux: the conjugate response follows an independent analytical solution across three decades of conductivity ratio.
@@ -329,7 +346,8 @@ These are the observed margins rounded up, not tolerances derived from a formal 
 ## Limitations
 
 - The correlation is **singular at the leading edge** ($Bi_f \to \infty$ as $x \to 0$), so the first few cells are excluded from the error metrics. This is a property of the reference, not of the solution.
-- The comparison is **steady-state only**. Transient conjugate coupling (`time-accurate = true`) is not covered.
+- The comparison with the correlation is **steady-state only**. The time-accurate runs check the order of the coupled
+  step, not a transient against a reference.
 - The case is **laminar by construction** ($Re_L < 5\times10^5$). Turbulent conjugate heat transfer is exercised in the solver-level suites.
 - The real-fluid table is deliberately **flattened to constant properties**, so this case does not test conjugate heat transfer with strong real-fluid property variation. For that regime see the [ARES HTD case](https://open-hydra.github.io/ARES/vv/htd/), which is uncoupled but uses the full table.
 - The runs are **serial-equivalent**: the wall output is assembled on rank 0, and the case is small enough that the MPI decomposition of the interface is not stressed. Parallel coupling behaviour is covered in [Parallel Execution](../user/parallel.md).
@@ -340,4 +358,5 @@ Every figure and number on this page is derived from the frozen wall solutions i
 
 ```bash
 python3 test/make-vv-figures.py     # regenerates docs/vv/images/*.svg and prints the tables
+test/MF/flatplate-Tw/time-order/time-order.sh <hydra_MF> <run-dir>   # the order in time, about 15 min at 8 threads
 ```
