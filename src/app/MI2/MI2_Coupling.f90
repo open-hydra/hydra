@@ -571,8 +571,9 @@ contains
 
 
   !> Push the MOSE gas state (interior only: IGLOO rebuilds its own ghost ring in solve) into IGLOO's gasblock and
-  !  re-impose the gas inflow mass flow mdotGas [kg/s] on the inlet faces, every sweep; mdotHanded and nHanded say
-  !  how much and on how many face records. Opens its own parallel regions.
+  !  re-impose the gas inflow mass flow mdotGas [kg/s] and the gas velocity of the face uGasFace [m/s] on the inlet
+  !  faces, every sweep; mdotHanded and nHanded say how much and on how many face records. Opens its own parallel
+  !  regions.
   subroutine MOSExIGLOO ( MOSE_domain, IGLOO )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: nsc, gc, MOSE_phase_prefix
@@ -580,7 +581,7 @@ contains
     implicit none
     type(MOSE_domain_type), intent(in)    :: MOSE_domain
     type(obj_IGLOO),        intent(inout) :: IGLOO
-    integer  :: b, i, j, k, f, m, n, lower, upper, nSum, noFlow
+    integer  :: b, i, j, k, f, m, n, lower, upper, nSum, noFlow, noFace
     real(R8) :: rhoi(nsc), vel(3), rho, R, gam, T, mu, kappa
     real(R8) :: mSum, mdot
 
@@ -627,8 +628,8 @@ contains
             b, ' face ', f, ': the gas boundary records must be grouped by block, then by face (1 to 6), in that order'
           error stop 1
         enddo
-        mSum = 0._R8; nSum = 0; noFlow = 0
-        !$OMP PARALLEL DO DEFAULT(SHARED) PRIVATE(i,m,n,mdot) REDUCTION(+:mSum,nSum) REDUCTION(max:noFlow)
+        mSum = 0._R8; nSum = 0; noFlow = 0; noFace = 0
+        !$OMP PARALLEL DO DEFAULT(SHARED) PRIVATE(i,m,n,mdot) REDUCTION(+:mSum,nSum) REDUCTION(max:noFlow,noFace)
         do i = lower, upper
           call IGLOO%geoblock(b)%ijk2fmn ( MOSE_domain%bc(i)%i, MOSE_domain%bc(i)%j, &
                                            MOSE_domain%bc(i)%k, f, m, n )
@@ -650,6 +651,15 @@ contains
             cycle
           end select
           IGLOO%geoblock(b)%face(f)%cell(m,n)%mdotGas = mdot
+          ! the gas velocity of the face, the reference of a 401/411 particle inlet (IGLOO initializePart): that of the
+          ! face state MOSE's inflow flux last took (bc%u_face; 0 while MOSE holds the face closed, a slip wall). A
+          ! 405-407 or 420 record has no such state (a Riemann or characteristic face): a 401/411 there is refused below
+          select case (MOSE_domain%bc(i)%type)
+          case (401:404)
+            IGLOO%geoblock(b)%face(f)%cell(m,n)%uGasFace = MOSE_domain%bc(i)%u_face
+          case default
+            if (any(IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == [401, 411])) noFace = max(noFace, i)
+          end select
           mSum = mSum + mdot
           nSum = nSum + 1
         enddo
@@ -658,6 +668,12 @@ contains
           write(*,'(A,I0,A,I0,A,I0,A)') E_//'block ', b, ' face ', f, ': particles injected in proportion to '// &
             'the gas mass flow (particle BC 401 or 411) on a gas boundary of kind ', MOSE_domain%bc(noFlow)%type, &
             ', whose record holds no mass flow'
+          error stop 1
+        endif
+        if (noFace > 0) then
+          write(*,'(A,I0,A,I0,A,I0,A)') E_//'block ', b, ' face ', f, ': particles injected at the gas velocity of '// &
+            'the face (particle BC 401 or 411) on a gas boundary of kind ', MOSE_domain%bc(noFace)%type, &
+            ', which has no face state of its own (only the inlets 401-404 have one)'
           error stop 1
         endif
         mdotHanded = mdotHanded + mSum

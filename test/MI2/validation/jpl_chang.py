@@ -75,26 +75,33 @@ K_PRESCRIBED = 0.30 / 0.70  # R6: the cases' loading krho 0.30 (0.15 per phase w
 K_TOL = 1e-12     # R6: relative; the 401 records print k with 17 digits
 # MEASURED: the values of the reference runs, printed by --measure; re-taken there when a pin moves a JPL row
 # MEASURED-BEGIN
-# one-thread runs of the three cases (with the probes) on hydra main 35b36fb, ifx 2023.1.0, 2026-11-13; their
-# fields equal byte for byte those of c4df4a0 (the paper gas): bounds from these values by the rules above
+# one-thread runs of the three cases (with the probes). ICE: hydra main 35b36fb, ifx 2023.1.0, 2026-11-13 (its fields
+# equal byte for byte those of c4df4a0, the paper gas; JPL-Eulerian is byte-identical on hydra 3dd9a24 too).
+# IGLOO, both, cross: re-taken 2026-12-02 on hydra 3dd9a24 + MOSE 6076cb2 + IGLOO 6f16713 (ifx 2023.1.0, pcprop1,
+# binary md5 2bda243c), the reference velocity of a 401/411 particle inlet now the gas velocity of the face state of
+# MOSE's inflow flux (bc%u_face, handed by MOSExIGLOO) instead of the gas velocity of the injection cell. Against the
+# previous values (35b36fb): IGLOO axis exit M - MPL -0.0539 -> -0.0004, axis rms 0.0418 -> 0.0189, axis mean
+# -0.0403 -> -0.0132, drop half-height 0.0134 -> 0.0316, depth 0.0093 -> 0.0242, inlet column 0.9860..1.0279 ->
+# 0.9876..1.0460; both axis mean -0.0272 -> -0.0135; ICE - IGLOO gas Mach rms axis 0.0337 -> 0.0039, wall 0.0072 ->
+# 0.0037 (the Lagrangian case now agrees with the Eulerian one). Bounds from these values by the rules above.
 MEASURED = {
     'IGLOO': {  # JPL-Lagrangian-20micron
-        'axis_out_rms': 0.0418134,  # R3: rms of run - MPL, axis cells outside the reference drop
-        'axis_exit': -0.053923,  # R3: axis exit M - MPL at the last reference station
-        'wall_rms': 0.0191081,  # R3: rms of run - MPL, wall
-        'wall_exit': -0.0188546,  # R3: wall exit M - MPL
-        'drop_half': 0.0133912,  # R3: half-height X of the drop - MPL (interpolated; a minimum is on a cell)
-        'drop_depth': 0.00926615,  # R3: depth of the drop (max - min) - MPL
-        'axis_out_mean': -0.0403269,  # R5: mean of run - MPL, axis outside the drop
-        'axis_out_std': 0.0110498,  # R5: its std
-        'wall_mean': -0.0167405,  # R5: mean of run - MPL, wall
-        'wall_std': 0.00921278,  # R5: its std
-        'r2_axis': 4.51484e-09,  # R2, reference only (R2_AXIS bounds it): axis probe M range, last block
-        'r2_wall': 6.6024e-10,  # R2 (printed only): range of the wall exit probe M over the last block
-        'r6_igloo_lo': 0.986009,  # R6: lowest ratio of IGLOO's 38 inner inlet cells
-        'r6_igloo_hi': 1.02792,  # R6: highest ratio of IGLOO's 38 inner inlet cells
-        'r6_igloo_axis': 1.05206,  # R6: IGLOO's inlet cell on the axis
-        'r6_igloo_wall': 1.05551,  # R6: IGLOO's inlet cell on the wall
+        'axis_out_rms': 0.0188617,  # R3: rms of run - MPL, axis cells outside the reference drop
+        'axis_exit': -0.000369434,  # R3: axis exit M - MPL at the last reference station
+        'wall_rms': 0.0159008,  # R3: rms of run - MPL, wall
+        'wall_exit': -0.0131472,  # R3: wall exit M - MPL
+        'drop_half': 0.0315694,  # R3: half-height X of the drop - MPL (interpolated; a minimum is on a cell)
+        'drop_depth': 0.0241843,  # R3: depth of the drop (max - min) - MPL
+        'axis_out_mean': -0.0131792,  # R5: mean of run - MPL, axis outside the drop
+        'axis_out_std': 0.0134935,  # R5: its std
+        'wall_mean': -0.0132433,  # R5: mean of run - MPL, wall
+        'wall_std': 0.00880051,  # R5: its std
+        'r2_axis': 1.12408e-09,  # R2, reference only (R2_AXIS bounds it): axis probe M range, last block
+        'r2_wall': 3.449e-10,  # R2 (printed only): range of the wall exit probe M over the last block
+        'r6_igloo_lo': 0.987607,  # R6: lowest ratio of IGLOO's 38 inner inlet cells
+        'r6_igloo_hi': 1.04597,  # R6: highest ratio of IGLOO's 38 inner inlet cells
+        'r6_igloo_axis': 1.05111,  # R6: IGLOO's inlet cell on the axis
+        'r6_igloo_wall': 1.07551,  # R6: IGLOO's inlet cell on the wall
     },
     'ICE': {  # JPL-Eulerian-20micron
         'axis_out_rms': 0.0176352,  # R3: rms of run - MPL, axis cells outside the reference drop
@@ -112,28 +119,28 @@ MEASURED = {
         'r6_ice': 0.000761028,  # R6: max |ratio - 1| of ICE's inlet cells (part, 1.0000..1.0008)
     },
     'both': {  # JPL-3solver-20micron
-        'axis_out_rms': 0.0287272,  # R3: rms of run - MPL, axis cells outside the reference drop
-        'axis_exit': -0.0310335,  # R3: axis exit M - MPL at the last reference station
-        'wall_rms': 0.0162315,  # R3: rms of run - MPL, wall
-        'wall_exit': -0.0152066,  # R3: wall exit M - MPL
-        'drop_half': 0.0216245,  # R3: half-height X of the drop - MPL (interpolated; a minimum is on a cell)
-        'drop_depth': 0.014665,  # R3: depth of the drop (max - min) - MPL
-        'axis_out_mean': -0.0271995,  # R5: mean of run - MPL, axis outside the drop
-        'axis_out_std': 0.00924327,  # R5: its std
-        'wall_mean': -0.0134274,  # R5: mean of run - MPL, wall
-        'wall_std': 0.00911957,  # R5: its std
-        'r2_axis': 1.23669e-09,  # R2, reference only (R2_AXIS bounds it): axis probe M range, last block
-        'r2_wall': 3.3231e-10,  # R2 (printed only): range of the wall exit probe M over the last block
-        'r6_ice': 0.000743324,  # R6: max |ratio - 1| of ICE's inlet cells (partE, 1.0000..1.0007)
-        'r6_igloo_lo': 0.985568,  # R6: lowest ratio of IGLOO's 38 inner inlet cells
-        'r6_igloo_hi': 1.02977,  # R6: highest ratio of IGLOO's 38 inner inlet cells
-        'r6_igloo_axis': 1.05206,  # R6: IGLOO's inlet cell on the axis
-        'r6_igloo_wall': 1.05761,  # R6: IGLOO's inlet cell on the wall
-        'r6_rho': 1.04699,  # R6: SUM rho_p of IGLOO's projection over ICE's field
+        'axis_out_rms': 0.018197,  # R3: rms of run - MPL, axis cells outside the reference drop
+        'axis_exit': -0.0040669,  # R3: axis exit M - MPL at the last reference station
+        'wall_rms': 0.0145597,  # R3: rms of run - MPL, wall
+        'wall_exit': -0.0121677,  # R3: wall exit M - MPL
+        'drop_half': 0.0307893,  # R3: half-height X of the drop - MPL (interpolated; a minimum is on a cell)
+        'drop_depth': 0.0248506,  # R3: depth of the drop (max - min) - MPL
+        'axis_out_mean': -0.0135189,  # R5: mean of run - MPL, axis outside the drop
+        'axis_out_std': 0.0121806,  # R5: its std
+        'wall_mean': -0.0115195,  # R5: mean of run - MPL, wall
+        'wall_std': 0.00890426,  # R5: its std
+        'r2_axis': 9.4715e-10,  # R2, reference only (R2_AXIS bounds it): axis probe M range, last block
+        'r2_wall': 3.4166e-10,  # R2 (printed only): range of the wall exit probe M over the last block
+        'r6_ice': 0.000748681,  # R6: max |ratio - 1| of ICE's inlet cells (partE, 1.0000..1.0007)
+        'r6_igloo_lo': 0.987567,  # R6: lowest ratio of IGLOO's 38 inner inlet cells
+        'r6_igloo_hi': 1.04771,  # R6: highest ratio of IGLOO's 38 inner inlet cells
+        'r6_igloo_axis': 1.05112,  # R6: IGLOO's inlet cell on the axis
+        'r6_igloo_wall': 1.07751,  # R6: IGLOO's inlet cell on the wall
+        'r6_rho': 0.995378,  # R6: SUM rho_p of IGLOO's projection over ICE's field
     },
     'cross': {  # ICE alone against IGLOO alone, gas Mach on X > 0.2
-        'ice_igloo_axis': 0.0337456,  # R6: rms of the difference, axis
-        'ice_igloo_wall': 0.00719239,  # R6: rms of the difference, wall
+        'ice_igloo_axis': 0.00388567,  # R6: rms of the difference, axis
+        'ice_igloo_wall': 0.00367461,  # R6: rms of the difference, wall
     },
 }
 # MEASURED-END
