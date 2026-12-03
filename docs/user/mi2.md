@@ -773,5 +773,5 @@ Warnings and notes do not stop the run:
 
 ## Test cases
 
-The cases of `test/` that run `hydra-MI2` and the gate scripts of `test/mi2-checks/` are listed in
-[Testing](../development/testing.md#hydra-mi2).
+The cases of `test/MI2/` are listed in [Testing](../development/testing.md#hydra-mi2); what they verify, with the
+measured results, is in [Verification & Validation](../vv/index.md).

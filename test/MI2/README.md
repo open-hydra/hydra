@@ -69,3 +69,7 @@ directory.
 | `JPL-3solver-hot-2micron`, `JPL-3solver-hot-20micron` | alumina freezing in the hot nozzle, ICE against IGLOO | `JPL-3solver-hot-2micron/check.sh` |
 | `evap-box` | an independent integration of the drop equations (`REFERENCE.md`) | `evap-box/check.sh` |
 | `vortex-cloud` | ICE and IGLOO standalone against the exact solution | `vortex-cloud/compare.py` |
+
+The results are reported in the docs (Verification & Validation). `make-vv-figures.py` redraws their figures from
+`validation/jpl-mach-profiles.dat` (the three JPL runs' Mach profiles, frozen with `--freeze` from `check_jpl.sh`'s
+runs) and vortex-cloud's reference figure.

@@ -117,6 +117,12 @@ nav:
   - Verification & Validation:
     - vv/index.md
     - Conjugate Flat Plate: vv/conjugate-flat-plate.md
+    - Gas–Particle Exchange: vv/mi2-exchange.md
+    - Eulerian and Lagrangian Agreement: vv/mi2-eulerian-lagrangian.md
+    - Drop Evaporation: vv/mi2-evaporation.md
+    - Aluminium Combustion: vv/mi2-aluminium.md
+    - Time Accuracy, Steady Runs and Restarts: vv/mi2-time.md
+    - JPL Nozzle: vv/mi2-jpl-nozzle.md
 
   - Developer Guide:
     - development/index.md
