@@ -10,6 +10,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 from tec_cc import read_cc  # noqa: E402
+from mi2check import books  # noqa: E402
 
 # tolerances and non-vacuity bounds
 MASS_RELERR = 1e-12     # species-1 row of the mass balance (igloo-evap closes to 2.2e-16)
@@ -73,22 +74,22 @@ sa = re.search(r'Viscous model\s+Turbulent, SA\b', txt) is not None
 check(ns and sa, 'MOSE runs Navier-Stokes with the SA closure (Navier-Stokes=%s, Turbulent SA=%s)' % (ns, sa))
 
 # R1: closed-domain mass balance, species 1
-m = re.search(r'closed-domain mass balance.*?\n.*?\n\s+1\s+(\S+)\s+(\S+)\s+(\S+)', txt, re.S)
-if m is None:
+bk = books(txt)
+row = bk.get('mass', {}).get(1)
+if row is None:
     ko('closed-domain mass balance row of species 1 not found in the log')
 else:
-    inj, gained, rel = (float(v) for v in m.groups())
+    _, inj, gained, rel = row
     check(rel <= MASS_RELERR, 'mass balance species 1: injected %.6e kg, gained %.6e kg, rel.err %.3e <= %.0e'
           % (inj, gained, rel, MASS_RELERR))
     check(inj >= MASS_MIN, 'mass injected %.6e kg >= %.0e kg (non-vacuity)' % (inj, MASS_MIN))
 
 # R2: energy bookkeeping
-h = re.search(r'handed to gas\s+\(sourceEn \+ datum\) \[J\] :\s+(\S+)', txt)
-e = re.search(r'rel\.err \(bookkeeping only, datum-blind\) :\s+(\S+)', txt)
-if h is None or e is None:
+en = bk.get('energy', {})
+if 'handed' not in en or 'rel' not in en:
     ko('energy bookkeeping lines not found in the log')
 else:
-    handed, rel = float(h.group(1)), float(e.group(1))
+    handed, rel = en['handed'], en['rel']
     check(rel <= EN_RELERR, 'energy bookkeeping: handed %.8e J, rel.err %.3e <= %.0e' % (handed, rel, EN_RELERR))
     check(abs(handed) >= EN_MIN, 'energy handed to the gas |%.4e| J >= %.0e J (non-vacuity)' % (handed, EN_MIN))
 

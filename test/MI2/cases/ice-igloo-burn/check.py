@@ -125,12 +125,11 @@ def main():
     (ok if len(nuL) == len(nuE) == 1 and len({sp, sL, sE}) == 3 and sL in order and sE in order else ko)(
         'P  each phase burns into its own species of the gas: %s into %s, %s into %s, the carrier %s' % (pL, sL, pE, sE, sp))
     txt = open(log, errors='replace').read()
-    g = re.search(r'mass-weighted gas T:\s+(\S+)\s+->\s+(\S+)', txt)
-    h = re.search(r'mass-weighted frozen cv \[J/kg/K\] :\s+(\S+)\s+gas mass \[kg\] :\s+(\S+)', txt)
-    if not g or not h:
+    bk = mc.books(txt)
+    if 'T' not in bk or 'cv' not in bk:
         ko('the log carries no gas temperature diagnostic')
         print('== check.py: %d passed, %d failed' % (npass, nfail)); sys.exit(1)
-    Tg0, Tg1 = float(g.group(1)), float(g.group(2))
+    Tg0, Tg1 = bk['T']
     R = p0 / (rho0 * Tg0)
     k0 = at(ttab[sp], Tg0, 2)
 
@@ -217,17 +216,16 @@ def main():
     # ---- T4: the coupler's books and the mass of the two phases together
     t_src = sum(s['t1'] - s['t0'] for s in src)
     t_lag = sum(s['t1'] - s['t0'] for s in lag)
-    rows = {int(a): (float(b), float(c), float(d_)) for a, b, c, d_ in re.findall(
-        r'^\s+(\d+)\s+(-?\d\.\d+E[+-]\d+)\s+(-?\d\.\d+E[+-]\d+)\s+(\d\.\d+E[+-]\d+)\s*$', txt, re.M)}
-    idle = [int(a) for a in re.findall(r'^\s+(\d+)\s+\(untouched', txt, re.M)]
-    e = re.search(r'rel\.err \(bookkeeping only, datum-blind\) :\s+(\S+)', txt)
+    rows = {i: r[1:] for i, r in bk.get('mass', {}).items() if r is not None}
+    idle = sorted(i for i, r in bk.get('mass', {}).items() if r is None)
+    e = bk.get('energy', {}).get('rel')
     iL, iE, iC = (order.index(s) + 1 if s in order else 0 for s in (sL, sE, sp))
-    if iL not in rows or iE not in rows or not e:
+    if iL not in rows or iE not in rows or e is None:
         ko('T4 the log carries no closed-domain mass balance of %s and %s, or no energy bookkeeping' % (sL, sE))
     else:
         werr = max(rows[iL][2], rows[iE][2])
         (ok if werr <= TOL_BOOK_M else ko)('T4 closed-domain mass balance of %s and %s: worst rel.err %.3e (tol %.0e)' % (sL, sE, werr, TOL_BOOK_M))
-        (ok if float(e.group(1)) <= TOL_BOOK_E else ko)('T4 closed-domain energy bookkeeping: rel.err %.3e (tol %.0e)' % (float(e.group(1)), TOL_BOOK_E))
+        (ok if e <= TOL_BOOK_E else ko)('T4 closed-domain energy bookkeeping: rel.err %.3e (tol %.0e)' % (e, TOL_BOOK_E))
         judge('T5 species of the Lagrangian phase', rows[iL][1], M_L * t_lag, TOL_SPEC, 'mass %s gained vs M_L t' % sL)
         judge('T5 species of the Eulerian phase', rows[iE][1], M_E * t_src, TOL_SPEC, 'mass %s gained vs M_E t' % sE)
         (ok if idle == [iC] else ko)('T5 the carrier %s is untouched (rows untouched: %s)' % (sp, idle))

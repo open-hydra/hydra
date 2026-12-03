@@ -70,11 +70,6 @@ def thermo_at(path, T):
     return a[1] + (b[1] - a[1]) * (T - lo), a[2] + (b[2] - a[2]) * (T - lo)
 
 
-def log_number(txt, pattern):
-    m = re.search(pattern, txt)
-    return float(m.group(1)) if m else None
-
-
 def main():
     run = os.path.abspath(sys.argv[1])
     log = sys.argv[2] if len(sys.argv) > 2 else os.path.join(run, 'run.log')
@@ -177,8 +172,9 @@ def main():
         ib.info('twin: energy per kg burnt (Q - W + Qc)/M + beta q %.9f J/kg' % ((Q - W_an + Qc) / M + beta * q))
     ib.judge('B2 energy', dE, Q_an * t, TOL_E, 'gas energy gain vs the closed form')
 
-    em = log_number(txt, r'closed-domain mass balance.*?\n.*?\n\s+1\s+\S+\s+\S+\s+(\S+)')
-    ee = log_number(txt, r'rel\.err \(bookkeeping only, datum-blind\) :\s+(\S+)')
+    bk = mc.books(txt)
+    em = bk['mass'][1][3] if bk.get('mass', {}).get(1) else None
+    ee = bk.get('energy', {}).get('rel')
     if em is None or ee is None:
         ib.ko('B3 the log carries no closed-domain mass balance or energy bookkeeping of the run')
     else:

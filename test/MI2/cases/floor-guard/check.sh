@@ -19,9 +19,9 @@ burns() {
   grep -q "^  gas CO2 $2\$" "$1/INPUT/part-coupling.txt" && grep -q "^  gas N2 $3\$" "$1/INPUT/part-coupling.txt" ||
     ko "could not write the reaction of the graphite in $1"
 }
-worst() {  # the largest rel.err of the closed-domain mass balance's species rows
-  awk '/closed-domain mass balance/{p=1; next} p && NF == 4 && $1 ~ /^[0-9]+$/ {if ($4 + 0 > m) m = $4 + 0}
-       p && /ENERGY/ {p=0} END {printf "%.3e", m}' "$1"
+worst() {  # the largest rel. error of the species rows of the run's mass balance (index name handed gained rel.err)
+  awk '/^ Mass \[kg\]/{p=1; next} p && NF == 5 && $1 ~ /^[0-9]+$/ {if ($5 + 0 > m) m = $5 + 0}
+       p && NF == 0 {p=0} END {printf "%.3e", m}' "$1"
 }
 
 d=$(variant consume "$cases/igloo-two-materials"); burns "$d" 2.1000000000e+01 -2.0000000000e+01
@@ -45,6 +45,6 @@ echo "      accept: exit $rc, $n reaction-guard lines"
 expect "accept: the run ends" ended "$d/run.log"
 expect "accept: the warning is printed once" [ "$n" = 1 ]
 expect "accept: no N2 made from CO2 the gas did not hold (species 3: gained below 1e-9 of what the burning asked)" \
-  awk '/closed-domain mass balance/{p=1; next} p && $1 == 3 {r = $3 + 0; a = $2 + 0; exit !(a > 0 && (r < 0 ? -r : r) < 1e-9*a)}' \
+  awk '/^ Mass \[kg\]/{p=1; next} p && $1 == 3 {r = $4 + 0; a = $3 + 0; exit !(a > 0 && (r < 0 ? -r : r) < 1e-9*a)}' \
   "$d/run.log"
 finish

@@ -14,7 +14,6 @@ OUTPUT/part-field.tec of ICE, the totals of MOSE's state in the report), not fro
   E5  the case discriminates: the drops lose more than 1 % of their mass, half of their slip, and the gas cools
       by more than 10 K"""
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
@@ -45,8 +44,8 @@ m.claim('N2' not in b['gas_M'], 'E2 N2: untouched')
 m.judge('E3 momentum', b['gas_P'], d0['P'][0] - d1['P'][0], 1e-10, 'the gas gained vs the drops lost')
 m.judge('E4 energy', b['gas_E'], d0['E'] - d1['E'], 1e-8, 'the gas gained vs the drops lost')
 
-g = re.search(r'mass-weighted gas T:\s+(\S+)\s+->\s+(\S+)', txt)
-cool = float(g.group(1)) - float(g.group(2))
+T0, T1 = m.books(txt)['T']
+cool = T0 - T1
 slip = d1['P'][0] / d1['M']
 m.claim(lost > 0.01 * d0['M'] and slip < 0.75 * float(ini['ice-evap']['up']) and cool > 10.0,
         'E5 the drops lost %.2f %% of their mass and slowed to %.3f m/s, the gas cooled by %.1f K'

@@ -666,19 +666,34 @@ the reactions and datum offsets of each solver, and the generated masses. Each c
 
 ### End-of-run balances
 
-After the marker `--- End of run: final output`, the run prints the mass sections when a converting material handed mass to
-the gas, and the energy sections when IGLOO's source coupling or a converting ICE material handed it energy:
+After the marker `--- End of run: final output`, the section **Balances of the run** compares what the coupler handed the
+gas against what the gas gained. It holds the mass group when a converting material handed mass to the gas, and the
+energy and temperature groups when IGLOO's source coupling or a converting ICE material handed it energy:
 
-- `[MI2] mass injected into the gas over the run [kg]`, per species;
-- `[MI2] closed-domain mass balance (valid only if NO boundary flux)`: per species, injected against the gain of the
-  gas, with the relative error;
-- `[MI2] closed-domain ENERGY bookkeeping (valid only if NO boundary flux)`: the energy handed to the gas, of which the
-  datum correction, against the gain of the gas;
-- `[MI2] enthalpy-datum diagnostic`: the change of the mass-weighted gas temperature and the change the datum
-  correction accounts for.
+```text
+ Mass [kg]
+   species              handed           gained           rel. error
+   1 H2                3.44036507E-09   3.44036507E-09     7.574E-15
+   2 H2O              -3.07431433E-08  -3.07431433E-08     2.611E-13
+   3 N2                 untouched
+   total              -2.73027782E-08
 
-These balances close only for a closed domain; with `[HYDRA-Parameters] time-accurate = false` they are pseudo-time
-integrals. Coupling steps in IGLOO's Eulerian mode are excluded, with a warning. A run ends with `GAME OVER`.
+ Energy [J]
+   Handed                         7.91163468E-01
+   of which the datum correction  9.58121452E-01
+   Gas gained                     7.91163468E-01
+   Rel. error                     2.601E-11
+
+ Gas temperature, mass-weighted [K]
+   Start, end                     2791.000000 -> 2840.957290
+   Change                         4.996E+01
+```
+
+A species whose change is round-off on the gas's inventory is `untouched`. With an enthalpy-datum correction, the
+temperature group also gives the frozen $c_v$, the gas mass, the energy without the correction and the temperature
+change it would give. The balances close only for a domain without flow through its boundaries; with
+`[HYDRA-Parameters] time-accurate = false` they are pseudo-time integrals (the section says so). Coupling steps in
+IGLOO's Eulerian mode are left out, with a warning. A run ends with `GAME OVER`.
 
 ### Coupling report
 

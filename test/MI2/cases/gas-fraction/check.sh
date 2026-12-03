@@ -27,7 +27,7 @@ fr() { python3 -B "$here/fraction.py" "$@"; }
 
 # row <log> <species index>: 'untouched' or the mass the books say the gas was handed of that species
 row() {
-  awk -v s="$2" '/closed-domain mass balance/{p=1; next} p && $1 == s {print ($2 == "(untouched;" ? "untouched" : $2); exit}' "$1"
+  awk -v s="$2" '/^ Mass \[kg\]/{p=1; next} p && $1 == s {print $3; exit}' "$1"
 }
 short() { sed -i 's/^time-threshold = 5.0e-4$/time-threshold = 1.0e-4/' "$1/input.ini"; }
 

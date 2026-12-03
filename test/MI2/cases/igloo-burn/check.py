@@ -241,22 +241,21 @@ def main():
         'max(Q, Q_r M) (t1 - t0) (tol %.0e)' % (nblocks, wabs, worst['E'], TOL_EN))
 
     txt = open(log, errors='replace').read()
-    m = re.search(r'closed-domain mass balance.*?\n.*?\n\s+1\s+\S+\s+\S+\s+(\S+)', txt)
-    e = re.search(r'rel\.err \(bookkeeping only, datum-blind\) :\s+(\S+)', txt)
-    if not m or not e:
+    bk = eb.books(txt)
+    r1, e1 = bk.get('mass', {}).get(1), bk.get('energy', {}).get('rel')
+    if r1 is None or e1 is None:
         ko('D3 the log carries no closed-domain mass balance or energy bookkeeping')
     else:
-        (ok if float(m.group(1)) <= TOL_BOOK_M else ko)('D3 closed-domain mass balance of species 1: rel.err %.3e (tol %.0e)'
-                                                        % (float(m.group(1)), TOL_BOOK_M))
-        (ok if float(e.group(1)) <= TOL_BOOK_E else ko)('D3 closed-domain energy bookkeeping: rel.err %.3e (tol %.0e)'
-                                                        % (float(e.group(1)), TOL_BOOK_E))
+        (ok if r1[3] <= TOL_BOOK_M else ko)('D3 closed-domain mass balance of species 1: rel.err %.3e (tol %.0e)'
+                                            % (r1[3], TOL_BOOK_M))
+        (ok if e1 <= TOL_BOOK_E else ko)('D3 closed-domain energy bookkeeping: rel.err %.3e (tol %.0e)' % (e1, TOL_BOOK_E))
     (ok if abs(M_an * Qr) >= 0.1 * abs(Q_dry) else ko)(
         'D4 non-vacuity: the heat of reaction is %.3f of the energy the gas receives without it' % (abs(M_an * Qr) / abs(Q_dry)))
     if True:
         # the species of the record: every row of the closed-domain mass balance, and the ratio of the masses handed
-        rows = re.findall(r'^\s+(\d+)\s+(-?\d\.\d+E[+-]\d+)\s+(-?\d\.\d+E[+-]\d+)\s+(\d\.\d+E[+-]\d+)\s*$', txt, re.M)
-        inj = {int(r[0]): float(r[1]) for r in rows}
-        werr = max([float(r[3]) for r in rows] or [1.0])
+        rows = {i: r for i, r in bk.get('mass', {}).items() if r is not None}
+        inj = {i: r[1] for i, r in rows.items()}
+        werr = max([r[3] for r in rows.values()] or [1.0])
         (ok if len(rows) == len(nu) and werr <= TOL_BOOK_M else ko)(
             'D4 the %d species of the record close in the mass balance: worst rel.err %.3e (tol %.0e)' % (len(rows), werr, TOL_BOOK_M))
         order = sorted(nu, key=lambda s: -nu[s])
@@ -265,26 +264,23 @@ def main():
             judge('D4 species', a / b, nu[order[0]] / nu[order[-1]], 1e-6, 'mass produced / mass consumed (seven printed figures each) vs the row (%s / %s)'
                   % (order[0], order[-1]))
         # the heat of reaction warms the gas: the log's mass-weighted temperatures, frozen c_v and gas mass
-        g = re.search(r'mass-weighted gas T:\s+(\S+)\s+->\s+(\S+)', txt)
-        h = re.search(r'mass-weighted frozen cv \[J/kg/K\] :\s+(\S+)\s+gas mass \[kg\] :\s+(\S+)', txt)
         t_src = sum(s_['t1'] - s_['t0'] for s_ in steps)
         if len(species) == 1:
             pass        # a gas of one species: D6, the first law, in place of this estimate with a frozen c_v
-        elif not g or not h:
+        elif 'T' not in bk or 'cv' not in bk:
             ko('D5 the log carries no gas temperature diagnostic')
         else:
-            warm = float(h.group(2)) * float(h.group(1)) * (float(g.group(2)) - float(g.group(1)))
+            warm = bk['mgas'] * bk['cv'] * (bk['T'][1] - bk['T'][0])
             judge('D5 heat of reaction', warm, Qr * M_an * t_src, TOL_WARM,
-                  'm_gas c_v dT vs Q_r M t (Q_r %.6e J/kg, dT %.3f K)' % (Qr, float(g.group(2)) - float(g.group(1))))
+                  'm_gas c_v dT vs Q_r M t (Q_r %.6e J/kg, dT %.3f K)' % (Qr, bk['T'][1] - bk['T'][0]))
 
     if len(species) == 1:
-        g = re.search(r'mass-weighted gas T:\s+(\S+)\s+->\s+(\S+)', txt)
-        h = re.search(r'mass-weighted frozen cv \[J/kg/K\] :\s+(\S+)\s+gas mass \[kg\] :\s+(\S+)', txt)
-        if not g or not h:
+        bk = eb.books(txt)
+        if 'T' not in bk or 'cv' not in bk:
             ko('D6 the log carries no gas temperature diagnostic')
         else:
             # the gas mass and the frozen c_v of the log are those of the final state
-            Tg0, Tg1, cv, m1 = float(g.group(1)), float(g.group(2)), float(h.group(1)), float(h.group(2))
+            (Tg0, Tg1), cv, m1 = bk['T'], bk['cv'], bk['mgas']
             sp = species[0]
             Rg = at(gtab[sp], Tg1, 1) - cv
             t_src = sum(s_['t1'] - s_['t0'] for s_ in steps)

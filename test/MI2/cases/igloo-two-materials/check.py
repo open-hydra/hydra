@@ -98,16 +98,7 @@ def gas_species(inp):
 
 def balance(txt, species):
     """{species: (injected, gained, rel.err)} of the closed-domain mass balance; an untouched species: None."""
-    m = re.search(r'closed-domain mass balance.*?\n.*?\n((?:\s+\d+\s+.*\n)+)', txt)
-    out = {}
-    if m:
-        for l in m.group(1).split('\n'):
-            f = l.split()
-            if len(f) == 4 and f[0].isdigit():
-                out[species[int(f[0]) - 1]] = (float(f[1]), float(f[2]), float(f[3]))
-            elif len(f) > 1 and f[0].isdigit() and 'untouched' in l:
-                out[species[int(f[0]) - 1]] = None
-    return out
+    return {species[i - 1]: (r[1:] if r else None) for i, r in eb.books(txt).get('mass', {}).items()}
 
 
 def outloc(path):
@@ -145,7 +136,7 @@ def main():
     sets = [set(rec[m][1]) if m in rec else set() for m in names]
     disjoint = len(names) == 2 and not (sets[0] & sets[1])
     good = (len(mats) == 2 and all(g >= 1 for _, g in mats) and all(m in rec for m in names) and disjoint
-            and re.search(r'IGLOO materials\s+-->\s+2\b', txt) is not None)
+            and re.search(r'^   IGLOO\s+\d+ blocks?, 2 materials$', txt, re.M) is not None)
     (ok if good else ko)('M1 two injected materials, each with one reaction, their species apart: %s' % '; '.join(
         '%s (%d group(s), %s: %s)' % (m, g, rec[m][0] if m in rec else 'NO REACTION',
                                       ' '.join('%s %+.6f' % kv for kv in sorted(rec[m][1].items())) if m in rec else '-')
@@ -207,8 +198,7 @@ def main():
                                          % (sp, bal[sp][1], src, expect[sp], e, TOL_SPECIES))
         (ok if bal[sp][2] <= TOL_AUDIT else ko)('M5 %s: the coupler\'s audit, injected %.6e vs gained %.6e, rel.err '
                                                 '%.3e (tol %.0e)' % (sp, bal[sp][0], bal[sp][1], bal[sp][2], TOL_AUDIT))
-    m6 = re.search(r'rel\.err \(bookkeeping only, datum-blind\) :\s+(\S+)', txt)
-    e6 = float(m6.group(1)) if m6 else float('inf')
+    e6 = eb.books(txt).get('energy', {}).get('rel', float('inf'))
     (ok if e6 <= TOL_E else ko)('M6 energy handed (sourceEn and both materials\' datum terms) against the gas\'s '
                                 'total energy gained: rel.err %.3e (tol %.0e)' % (e6, TOL_E))
     a, b = (L[m] for m in names)

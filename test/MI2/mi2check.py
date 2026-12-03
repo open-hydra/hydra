@@ -106,22 +106,53 @@ def species(inp):
     return [l.split()[0] for l in open(inp + 'gas-phase.txt').read().split('\n')[1:] if l.strip()]
 
 
-def balance(txt, names):
-    """{species: kg the gas gained} of the closed-domain mass balance."""
-    m = re.search(r'closed-domain mass balance.*?\n.*?\n((?:\s+\d+\s+.*\n)+)', txt)
+def books(txt):
+    """The run's balances, as the log's section 'Balances of the run' prints them (hydra_MI2, Report_End):
+      mass    {index: (name, handed, gained, rel.err)} [kg], None for an untouched species; total: handed in all
+      energy  {'handed', 'datum', 'gained', 'rel'} [J]
+      T       (start, end) mass-weighted gas temperature [K]; cv [J/(kg K)], mgas [kg] when the datum is printed
+    Absent parts are absent keys; a log without the section gives {}."""
     out = {}
-    for l in (m.group(1).split('\n') if m else []):
-        f = l.split()
-        if len(f) == 4 and f[0].isdigit():
-            out[names[int(f[0]) - 1]] = float(f[2])
+    if 'Balances of the run' not in txt:
+        return out
+    sec = txt.split('Balances of the run', 1)[1].split('\n =====', 2)
+    sec = sec[1] if len(sec) > 1 else sec[0]
+    group = None
+    for line in sec.split('\n'):
+        f = line.split()
+        if not f:
+            continue
+        if not line.startswith('   '):
+            group = line.strip()
+            continue
+        if group == 'Mass [kg]' and f[0].isdigit():
+            out.setdefault('mass', {})[int(f[0])] = None if f[2] == 'untouched' else \
+                (f[1], float(f[2]), float(f[3]), float(f[4]))
+        elif group == 'Mass [kg]' and f[0] == 'total':
+            out['total'] = float(f[1])
+        elif group == 'Energy [J]':
+            key = {'Handed': 'handed', 'of': 'datum', 'Gas': 'gained', 'Rel.': 'rel'}.get(f[0])
+            if key:
+                out.setdefault('energy', {})[key] = float(f[-1])
+        elif group and group.startswith('Gas temperature'):
+            if f[0] == 'Start,':
+                out['T'] = (float(f[2]), float(f[4]))
+            elif f[0] == 'Frozen':
+                out['cv'] = float(f[-1])
+            elif f[:2] == ['Gas', 'mass']:
+                out['mgas'] = float(f[-1])
     return out
 
 
+def balance(txt, names):
+    """{species: kg the gas gained} of the run's mass balance (books); an untouched species has no entry."""
+    return {names[i - 1]: row[2] for i, row in books(txt).get('mass', {}).items() if row is not None}
+
+
 def energy_books(txt):
-    """(handed to the gas, the gas's total energy gained) [J] of the closed-domain energy bookkeeping."""
-    a = re.search(r'handed to gas .*?:\s+(\S+)', txt)
-    b = re.search(r'gas total energy gained .*?:\s+(\S+)', txt)
-    return (float(a.group(1)), float(b.group(1))) if a and b else (None, None)
+    """(handed to the gas, the gas's total energy gained) [J] of the run's energy balance (books)."""
+    e = books(txt).get('energy', {})
+    return (e['handed'], e['gained']) if 'handed' in e and 'gained' in e else (None, None)
 
 
 def ice_dt(txt):

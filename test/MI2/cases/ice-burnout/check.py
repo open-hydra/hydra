@@ -102,12 +102,9 @@ def frozen(run, log, m0, up, E0, dt, rho_gas0, V, Mb, iters):
     ib.judge('F2 gas energy', last[-1]['E1'] - last[0]['E0'], Q * t + D[4], TOL_GAS, 'gas energy gain vs Q t + the store')
     ib.judge('F2 the whole cloud', gain, whole, TOL_GAS, 'gas mass gain vs %s' % (
         'rho_p V + M_b (t - dt), M_b the d^n law at d0' if iters == 1 else 'rho_p V + M_b t/2 - M_b dt'))
-    em = re.search(r'closed-domain mass balance.*?\n.*?\n\s+1\s+\S+\s+\S+\s+(\S+)', txt)
-    try:
-        eb = float(em.group(1)) if em else None
-    except ValueError:
-        eb = None
-    (ib.ok if eb is not None and eb <= 1e-11 else ib.ko)('F2 closed-domain mass balance of species 1: rel.err %s (tol 1e-11)' % (em.group(1) if em else 'absent'))
+    r1 = mc.books(txt).get('mass', {}).get(1)
+    eb = r1[3] if r1 else None
+    (ib.ok if eb is not None and eb <= 1e-11 else ib.ko)('F2 closed-domain mass balance of species 1: rel.err %s (tol 1e-11)' % (eb if r1 else 'absent'))
     (ib.ok if D[0] >= 0.5 * m0 and t != dt else ib.ko)('F3 non-vacuity: the store is %.3f of the cloud, the MOSE time %.3f of the ICE step'
                                                        % (D[0] / m0, t / dt))
 

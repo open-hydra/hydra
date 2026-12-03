@@ -12,7 +12,6 @@
       first: after the first blocks, less than 1/4 of it is short
 """
 import os
-import re
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import mi2check as m
@@ -69,9 +68,8 @@ m.claim(LIMITED in log('limit-ice'), 'B3 the run says that the gas limited the c
 # B4: the gas's books when the laws ask for more than there is
 for name in ('limit-born', 'limit-two'):
     txt = log(name)
-    rows = re.search(r'closed-domain mass balance.*?\n.*?\n((?:\s+\d+\s+.*\n)+)', txt).group(1).split('\n')
-    rows = [r.split() for r in rows if len(r.split()) == 4]
-    worst = max(float(r[3]) for r in rows)
+    rows = [r for r in m.books(txt).get('mass', {}).values() if r is not None]
+    worst = max([r[3] for r in rows] or [float('inf')])
     m.claim(len(rows) >= 2 and worst <= 1e-9, 'B4 %s: the gas gains what the books handed it, %d species, worst rel.err '
             '%.2e' % (name, len(rows), worst))
     m.claim(LIMITED in txt, 'B4 %s: the run says that the gas limited the channels' % name)
