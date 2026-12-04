@@ -906,7 +906,7 @@ contains
   !  guard, times the cell volume. On a coarser level than the finest grid, the same restricted to it (coarse).
   subroutine ICExMOSE ( MOSE_domain, ICE_domain )
     use MOSE_Advanced_Types_m,  only: MOSE_domain_type
-    use MOSE_Global_m,          only: nsc, nprim
+    use MOSE_Global_m,          only: nsc, nprim, np
     use MOSE_Config_Types_m,    only: obj_chemistry
     use ICE_Advanced_Types_m,   only: ICE_domain_type
     use ICE_Global_m,           only: ngroups, mat_of
@@ -917,7 +917,7 @@ contains
     type(ICE_domain_type),  intent(in)    :: ICE_domain
     type(exchange_t) :: x
     integer  :: b, g, i, j, k, imat, nshare
-    real(R8) :: r(nprim), datum
+    real(R8) :: r(nprim), datum, dgas, f
     logical  :: mapped, consumes
 
     ! the families whose material consumes a gas species share what a cell holds of it
@@ -930,24 +930,28 @@ contains
         mapped   = Converts(imat)
         consumes = Consumes_Gas(imat)
 
-        !$OMP DO COLLAPSE(3) PRIVATE(x,r,i,j,k,datum)
+        !$OMP DO COLLAPSE(3) PRIVATE(x,r,i,j,k,datum,dgas,f)
         do k = 1, MOSE_domain%blk(b)%dim(3)
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
 
           r = 0._R8
+          dgas = 0._R8
           if (MOSE_domain%mg_level /= 1) then
             r = coarse%ice(b,g)%w(:,i,j,k)
           else
             x = exchange_rate( ICE_domain%blk(b), g, i, j, k )
-            call ICE_Cell ( imat, mapped, x, r, datum )
-            if (mapped) call Removal_Rate ( g, b, i, j, k, imat, MOSE_domain%blk(b)%dtlocal(i,j,k), r, datum )
+            call ICE_Cell ( imat, mapped, x, r, datum, dgas )
+            if (mapped) call Removal_Rate ( g, b, i, j, k, imat, MOSE_domain%blk(b)%dtlocal(i,j,k), r, datum, dgas )
           endif
           if (mapped) then
-            ! a consumed species leaves at most this family's share of what the cell holds (per unit volume)
-            if (consumes) &
+            ! a consumed species leaves at most this family's share of what the cell holds (per unit volume), and the
+            ! energy offset of the species with it (dgas: none on a coarse level, whose residual holds it already)
+            if (consumes) then
               call Reaction_Guard ( r(1:nsc), MOSE_domain%blk(b)%P(1:nsc,i,j,k), 1._R8,          &
-                                    MOSE_domain%blk(b)%dtlocal(i,j,k) * obj_chemistry%strangcoeff * real(nshare, R8) )
+                                    MOSE_domain%blk(b)%dtlocal(i,j,k) * obj_chemistry%strangcoeff * real(nshare, R8), f )
+              r(np) = r(np) - (1._R8 - f)*dgas
+            endif
           endif
 
           MOSE_domain%blk(b)%R(:,i,j,k) = MOSE_domain%blk(b)%R(:,i,j,k) - r * MOSE_domain%blk(b)%vol(i,j,k)
@@ -973,11 +977,12 @@ contains
   !> What the removals of ICE family g (material imat) hand the gas in cell (b, i, j, k), added to r as Removal_Cell
   !  adds them: under rates, the rate of the store; under amounts, this MOSE iteration's share of it as a rate over its
   !  step dtIter. Thread-safe.
-  subroutine Removal_Rate ( g, b, i, j, k, imat, dtIter, r, datum )
+  subroutine Removal_Rate ( g, b, i, j, k, imat, dtIter, r, datum, dgas )
     implicit none
     integer,  intent(in)    :: g, b, i, j, k, imat
     real(R8), intent(in)    :: dtIter
     real(R8), intent(inout) :: r(:), datum
+    real(R8), intent(inout), optional :: dgas
     real(R8) :: gr(6)
 
     if (removed(g)%asRate) then
@@ -988,7 +993,7 @@ contains
     else
       return
     endif
-    call Removal_Cell ( imat, gr, r, datum )
+    call Removal_Cell ( imat, gr, r, datum, dgas )
 
   end subroutine Removal_Rate
 
@@ -1044,7 +1049,7 @@ contains
     real(R8),        intent(out)   :: datum
     real(R8),        intent(in), optional :: rhoi(:), vol, dtStage
     type(exchange_t) :: x
-    real(R8) :: q(4), F(3), sr(6), rm(size(r))
+    real(R8) :: q(4), F(3), sr(6), rm(size(r)), dg, fsh
     integer  :: m, ic, c
 
     q = gas_rate( IGLOO, b, i, j, k )
@@ -1059,13 +1064,15 @@ contains
       rm = 0._R8
       call Gas_Of( chemIGLOO%mat(m)%process, F(1), rm )
       call Gas_Of( chemIGLOO%mat(m)%carry,   F(2), rm )
-      datum = datum + chemIGLOO%mat(m)%dh*(F(1) + F(2))
+      dg = chemIGLOO%mat(m)%dh*(F(1) + F(2))          ! the offset of the gas species, scaled with them by the guard
       if (chemIGLOO%mat(m)%carry%on) then
         ic = IGLOO%material(m)%carriedID
         call Gas_Of( chemIGLOO%mat(ic)%release, F(3), rm )
         datum = datum - chemIGLOO%mat(m)%carry%dhProduct*(x%carried_in - x%carried_out)
       endif
-      if (present(dtStage)) call Reaction_Guard( rm(1:size(rhoi)), rhoi, vol, dtStage )
+      fsh = 1._R8
+      if (present(dtStage)) call Reaction_Guard( rm(1:size(rhoi)), rhoi, vol, dtStage, fsh )
+      datum = datum + fsh*dg
       r = r + rm
     enddo
 
@@ -1085,7 +1092,7 @@ contains
   !  into r (the residual's layout): the momentum and energy; for a material that converts (mapped) the mass it loses,
   !  mass + generated, through its process record with its datum offset, less the generated mass's offset (it stays
   !  condensed). datum: the offsets' part of the energy. Thread-safe.
-  subroutine ICE_Cell ( imat, mapped, x, r, datum )
+  subroutine ICE_Cell ( imat, mapped, x, r, datum, dgas )
     use MOSE_Global_m,      only: nu, nw, np
     use ICE_Mod_Exchange,   only: exchange_t
     use hydraMI2_Chemistry, only: chemICE, Gas_Of
@@ -1095,6 +1102,7 @@ contains
     type(exchange_t), intent(in)    :: x
     real(R8),         intent(inout) :: r(:)
     real(R8),         intent(out)   :: datum
+    real(R8),         intent(inout), optional :: dgas   ! adds the part of datum that goes with the gas species
     real(R8) :: F
 
     r(nu:nw) = r(nu:nw) + x%momentum
@@ -1106,18 +1114,20 @@ contains
     call Gas_Of( chemICE%mat(imat)%process, F, r )
     datum = chemICE%mat(imat)%dh*F - chemICE%mat(imat)%process%dhProduct*x%generated
     r(np) = r(np) + datum
+    if (present(dgas)) dgas = dgas + chemICE%mat(imat)%dh*F
 
   end subroutine ICE_Cell
 
 
   !> A rate g of ICE's removals of material imat, per unit volume ([gas mass, momentum (3), energy, generated mass]),
   !  added to r as ICE_Cell adds an exchange, its offsets added to datum too. Thread-safe.
-  subroutine Removal_Cell ( imat, g, r, datum )
+  subroutine Removal_Cell ( imat, g, r, datum, dgas )
     use ICE_Mod_Exchange, only: exchange_t
     implicit none
     integer,  intent(in)    :: imat
     real(R8), intent(in)    :: g(6)
     real(R8), intent(inout) :: r(:), datum
+    real(R8), intent(inout), optional :: dgas
     type(exchange_t) :: x
     real(R8) :: d
 
@@ -1125,7 +1135,7 @@ contains
     x%momentum  = g(2:4)
     x%energy    = g(5)
     x%generated = g(6)
-    call ICE_Cell ( imat, .true., x, r, d )
+    call ICE_Cell ( imat, .true., x, r, d, dgas )
     datum = datum + d
 
   end subroutine Removal_Cell
@@ -1164,14 +1174,18 @@ contains
   !  whole reaction is scaled by the share f the cell can supply: the gas receives no product of what it did not hold.
   !  Counts the cases in nMassLimited and keeps the largest shortage 1 - f in worstShortage (Check_Shortage stops the
   !  run above shortage-limit), unless the mass missing is below 1e-12 of the cell's gas: a species at MOSE's floor.
-  subroutine Reaction_Guard ( rate, rhoi, per, dtStage )
+  !  share: f, for the caller to scale the energy offset of the same species (the gas gets no heat of what it did not
+  !  hold); the condensed side of the reaction (what the drops lost, generated or carry) is the condensed solver's.
+  subroutine Reaction_Guard ( rate, rhoi, per, dtStage, share )
     implicit none
     real(R8), intent(inout) :: rate(:)
     real(R8), intent(in)    :: rhoi(:), per, dtStage
+    real(R8), intent(out), optional :: share
     real(R8), parameter :: TRACE = 1.e-12_R8   ! a missing mass below it, over the cell's gas density, is round-off
     integer  :: s
     real(R8) :: avail, f, missing
 
+    if (present(share)) share = 1._R8
     if (dtStage <= 0._R8) return
     f = 1._R8; missing = 0._R8
     do s = 1, size(rate)
@@ -1182,6 +1196,7 @@ contains
         missing = max(missing, (-rate(s) - avail) * dtStage / per)
       endif
     enddo
+    if (present(share)) share = f
     if (f < 1._R8) then
       rate = rate * f
       ! a shortage at the gas's trace level (a species at MOSE's floor) is scaled, not counted

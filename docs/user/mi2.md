@@ -514,7 +514,8 @@ output carries both; the gas receives the mode of that cycle's `IGLOO-iter`.
 **Consumed species.** A species a reaction consumes cannot leave a cell faster than the rate that empties the cell
 over the stage's step (shared between the families, or the IGLOO materials, that consume a species). Where it would,
 the whole reaction of that material is scaled down to what the cell can supply: the gas receives no product of a
-species it did not hold. The condensed solver has lost the mass all the same, so the run stops when a cell lacks more
+species it did not hold, and none of the energy offset of those species. The condensed solver has lost the mass all
+the same, so the run stops when a cell lacks more
 than `shortage-limit` of what a reaction needs: the step burns more than the gas holds. A shortage below 1e-12 of the
 cell's gas, at the level of MOSE's species floor, is scaled without being counted. Below the limit, the count and the
 largest shortage are printed at the end of the run.

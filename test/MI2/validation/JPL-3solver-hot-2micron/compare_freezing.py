@@ -629,7 +629,7 @@ def main():
     a = ap.parse_args()
     if a.log:
         txt = open(a.log, errors='replace').read()
-        stamp = [l.split('Built from', 1)[1].strip() for l in txt.splitlines() if l.strip().startswith('Built from hydra')]
+        stamp = [l.split('Built from', 1)[1].strip() for l in txt.splitlines() if l.strip().startswith('Built from')]
         print('log %s: %s; GAME OVER %d' % (a.log, stamp[0] if stamp else 'no stamp', txt.count('GAME OVER')))
     R = analyse(a.run, a.design)
     print('run %s, design %s: ICE %s (ICE_ITERATION %d), IGLOO sweep %d; T0 %g K, T_melt %g K, T_nuc %g K, f0 %.4f'
