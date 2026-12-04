@@ -10,7 +10,7 @@ Cycle 1 advances ICE alone, one forward-Euler step per coupling step; the gas do
 report prints what the source of that step hands the gas: the mass rate M_j, the force F_j, the energy rate Q_j.
 With dt_j the step (dt-max when the case gives it: every printed step must equal it; else the six printed figures),
 V the box volume, m0 = rho_p V the mass of the cloud, c its heat capacity, T_ref = 298.15 K and h298 the material's
-enthalpy on the gas's scale (the record of INPUT/part-products.txt):
+enthalpy on the gas's scale (the reaction of INPUT/part-coupling.txt):
   SUM_j M_j dt_j = m0                                      the mass of the cloud                    [kg]
   SUM_j F_j dt_j = m0 u_p                                  its momentum                             [kg m/s]
   SUM_j Q_j dt_j = m0 (c T_p + |u_p|^2/2 + h298 - c T_ref) its energy on the gas's scale            [J]
@@ -42,6 +42,8 @@ here = os.path.dirname(os.path.abspath(__file__))
 icebox = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else os.path.join(here, '..', 'ice-exchange')
 sys.path.insert(0, icebox)
 import check as ib          # test/MI2/cases/ice-exchange/check.py: read_ini, read_tec, uniform, judge, ok, ko, info
+sys.path.insert(0, os.path.join(here, '..', '..'))
+import mi2check as mc      # test/MI2/mi2check.py: reactions
 
 TOL_BOOK = 1e-11     # R1-R3 with dt-max: sums of some hundred terms printed with 17 figures (measured 1e-15 to 1e-13)
 TOL_BOOK_DT = 2e-6   # R1-R3 without dt-max: ICE prints its step with six figures (5e-7)
@@ -56,14 +58,6 @@ T_REF = 298.15
 def fnum(s):
     """A number of the report; Fortran prints a three-digit exponent without its E."""
     return float(re.sub(r'(\d)([+-]\d{3})$', r'\1E\2', s))
-
-
-def record(path, material):
-    lines = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
-    for i, f in enumerate(lines):
-        if f[0] == 'material' and f[1] == material and f[2] == 'combustion':
-            return f[4], float(f[5])
-    return 'none', 0.0
 
 
 def lines5(txt, key):
@@ -108,12 +102,9 @@ def frozen(run, log, m0, up, E0, dt, rho_gas0, V, Mb, iters):
     ib.judge('F2 gas energy', last[-1]['E1'] - last[0]['E0'], Q * t + D[4], TOL_GAS, 'gas energy gain vs Q t + the store')
     ib.judge('F2 the whole cloud', gain, whole, TOL_GAS, 'gas mass gain vs %s' % (
         'rho_p V + M_b (t - dt), M_b the d^n law at d0' if iters == 1 else 'rho_p V + M_b t/2 - M_b dt'))
-    em = re.search(r'closed-domain mass balance.*?\n.*?\n\s+1\s+\S+\s+\S+\s+(\S+)', txt)
-    try:
-        eb = float(em.group(1)) if em else None
-    except ValueError:
-        eb = None
-    (ib.ok if eb is not None and eb <= 1e-11 else ib.ko)('F2 closed-domain mass balance of species 1: rel.err %s (tol 1e-11)' % (em.group(1) if em else 'absent'))
+    r1 = mc.books(txt).get('mass', {}).get(1)
+    eb = r1[3] if r1 else None
+    (ib.ok if eb is not None and eb <= 1e-11 else ib.ko)('F2 closed-domain mass balance of species 1: rel.err %s (tol 1e-11)' % (eb if r1 else 'absent'))
     (ib.ok if D[0] >= 0.5 * m0 and t != dt else ib.ko)('F3 non-vacuity: the store is %.3f of the cloud, the MOSE time %.3f of the ICE step'
                                                        % (D[0] / m0, t / dt))
 
@@ -138,9 +129,9 @@ def main():
     rho_mat, c_mat = float(gpb['rho']), float(gpb['cp'])
     d_b = float(gpb.get('d-burnout', 0.0))
     m_b = math.pi / 6.0 * rho_mat * d_b ** 3 if d_b > 0.0 else 1e-20
-    KX, nb = float(gpb['K-burn']) * float(gpb.get('X-eff', 1.0)), float(gpb.get('n-burn', 1.8))
+    KX, nb = float(gpb['K-burn']), float(gpb.get('n-burn', 1.8))   # X = 1: a gas of one species
     dt_max = float(num['dt-max']) if 'dt-max' in num else None
-    (ib.ok if gpb.get('combustion') == 'Beckstead' and 'd-stop' not in gpb else ib.ko)(
+    (ib.ok if cfg['ICE-Physics'].get('combustion') == 'Beckstead' and 'd-stop' not in gpb else ib.ko)(
         'P  the material burns on the d^n law and leaves no residue (no d-stop); removal at a drop mass of %.6e kg' % m_b)
 
     pic = ib.read_tec(os.path.join(run, 'INPUT', 'part-ic.tec'))
@@ -150,7 +141,7 @@ def main():
     n_p = ib.uniform(pic['np_11'], 'part IC n_p')
     mesh = ib.read_tec(os.path.join(run, 'MESH', 'mesh.tec'))
     V = float(np.prod([mesh[k].max() - mesh[k].min() for k in ('x', 'y', 'z')]))
-    energy, h298 = record(os.path.join(run, 'INPUT', 'part-products.txt'), gpb.get('material', 'A'))
+    h298 = mc.reactions(os.path.join(run, 'INPUT', 'part-coupling.txt'), gpb.get('material', 'A'))['combustion']['h298']
     m0 = rho_p * V
     E0 = m0 * (c_mat * Tp + 0.5 * float(np.dot(up, up)) + h298 - c_mat * T_REF)
 

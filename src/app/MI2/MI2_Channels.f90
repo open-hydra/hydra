@@ -105,24 +105,30 @@ contains
 
 
   !> As amounts, at the start of a receiver's block of nIter iterations: each iteration takes 1/nIter of the store.
-  subroutine Open_Share ( ch, nIter )
-    type(channel_t), intent(inout) :: ch
-    integer,         intent(in)    :: nIter
+  !  weight: the share of the store is taken in a Runge-Kutta stage whose update weighs it so (the last stage of a
+  !  step, hydraMI2_Shared_Step): the rate handed is 1/weight times larger, so that the update gives the store whole.
+  subroutine Open_Share ( ch, nIter, weight )
+    type(channel_t),    intent(inout) :: ch
+    integer,            intent(in)    :: nIter
+    real(R8), optional, intent(in)    :: weight
 
     if (nIter > 0) ch%share = 1._R8 / real(nIter, R8)
+    if (nIter > 0 .and. present(weight)) ch%share = ch%share / weight
 
   end subroutine Open_Share
 
 
   !> After a receiver's block that made nRun of the iterations Open_Share shared the store over: the part of the store
   !  they took (0 when no share was open); the share closed. The caller books that part, then keeps the rest (Keep).
-  real(R8) function Close_Share ( ch, nRun ) result( frac )
-    type(channel_t), intent(inout) :: ch
-    integer,         intent(in)    :: nRun
+  real(R8) function Close_Share ( ch, nRun, weight ) result( frac )
+    type(channel_t),    intent(inout) :: ch
+    integer,            intent(in)    :: nRun
+    real(R8), optional, intent(in)    :: weight
 
     frac = 0._R8
     if (.not. ch%share > 0._R8) return
     frac     = real(nRun, R8)*ch%share
+    if (present(weight)) frac = frac*weight
     ch%share = 0._R8
 
   end function Close_Share

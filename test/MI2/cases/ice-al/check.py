@@ -22,10 +22,12 @@ run = sys.argv[1]
 inp = run + '/INPUT/'
 ini = m.read_ini(run + '/input.ini')
 txt = m.read_log(run + '/run.log')
-comb = m.records(inp + 'part-products.txt', 'AL(L)')['combustion']
-nu_s, h298_s, h298 = float(comb['tail'][1]), float(comb['tail'][2]), comb['h298']
-m.claim(comb['tail'][0] == 'AL2O3(L)' and comb['tail'][3] == 'part-', 'B0 AL(L) burns into %.10e kg of %s per kg, '
-        'born in %s' % (nu_s, comb['tail'][0], comb['tail'][3]))
+comb = m.reactions(inp + 'part-coupling.txt', 'AL(L)')['combustion']
+prod, nu_s, h298_s, home = comb['product']
+h298 = comb['h298']
+m.claim(prod == 'AL2O3(L)' and home == 'part', 'B0 AL(L) burns into %.10e kg of %s per kg, born in %s'
+        % (nu_s, prod, home))
+m.claim(comb['oxidiser'] == {'H2O': 0.6}, 'B0 its oxidisers, of those of aluminium the ones the gas has: %s' % comb['oxidiser'])
 m.claim('ICE material AL(L) generates AL2O3(L) (family 2)' in txt, 'B0 the coupler reports the product and its family')
 
 dt = m.ice_dt(txt)
@@ -41,7 +43,7 @@ g_sum = sum(comb['gas'].values())
 print('      the step: dt %.6e s, aluminium lost %.10e kg, generated %.10e kg' % (dt, lost, gen['M']))
 
 m.judge('B1 generated', gen['M'], nu_s * lost, 1e-12, 'family 2 vs nu_s x the aluminium lost')
-# the record's gas row prints eleven figures (5e-11 measured)
+# the gas lines of the reaction print eleven figures (5e-11 measured)
 m.judge('B1 mass', lost, g_sum * lost + gen['M'], 2e-10, 'lost vs SUM g x lost + generated')
 m.judge('B1 gas share', M, g_sum * lost / dt, 2e-10, 'ice-to-gas-mass vs SUM g x lost / dt')
 m.judge('B2 momentum', al0['P'][0] - al1['P'][0], F[0] * dt + gen['P'][0], 1e-9, 'lost vs F dt + generated\'s')
@@ -54,8 +56,8 @@ m.judge('B3 birth velocity', gen['P'][0] / gen['M'], up, 1e-9, 'the generated me
 m.judge('B3 birth temperature', Tm, Tp, 1e-9, 'the generated mean T vs the drops\' initial T_p')
 
 rho = m.zones(inp + 'part-properties.dat', 2)['AL2O3(L)']
-models = [l for l in open(inp + 'part-models.txt') if l.startswith('AL(L) combustion')][0]
-d_gen = float(models.split('d-gen=')[1].split()[0])
+line = [l for l in open(inp + 'part-phase.txt') if l.startswith('AL(L) ')][0]
+d_gen = float(line.split('d-gen=')[1].split()[0])
 worst = max(abs(b['rho_p2'][c] / b['n_p2'][c] / (math.pi / 6.0 * m.at(rho, b['T_p2'][c]) * d_gen ** 3) - 1.0)
             for c in gen['cells'])
 m.claim(worst <= 1e-12, 'B4 number: rho / n = pi/6 rho_s d_gen^3 in %d cells, worst rel.err %.2e'

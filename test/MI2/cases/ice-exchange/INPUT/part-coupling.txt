@@ -1,0 +1,6 @@
+# ATLAS GPB: what the mass of a condensed material becomes, per kg of it, for hydra-MI2.
+# Generated: edit the INI and run ATLAS GPB again.
+# particle-mechanism: none
+format 1
+gas phase=gas
+species N2

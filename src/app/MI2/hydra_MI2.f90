@@ -8,6 +8,8 @@
 !>   IGLOO : one sweep on the new gas state   (IGLOO-iter: 0 none, 1 source mode, 2 Eulerian mode)
 !>   ICE   : ICE-iter iterations on the new gas state
 !> A solver that does not run in a cycle leaves its last sources in force: MOSE keeps reading them.
+!> Where MOSE and ICE run together in physical time, a coupling step is one time step that both take, ICE first;
+!> with RK2 or RK3, stage by stage (hydraMI2_Shared_Step).
 !> When MOSE starts on its coarse grids, IGLOO and ICE see the finest grid filled from the level MOSE steps.
 !>
 !> This file is the schedule. The input and its refusals are in hydraMI2_Read_Ini; the exchange, and what lands
@@ -21,20 +23,28 @@ program hydra_MI2_program
 #endif
   use hydra_Config_Types_m,    only: hydra_obj_sim_param
   use hydraMI2_Config_Types_m, only: hydra_MI2_obj
-  use hydraMI2_Build_Stamp,    only: Print_Build_Stamp
+  use hydra_Build_Stamp,       only: hydra_built
+  use hydra_Mod_Print,         only: Print_Header, Execution_Text, Print_Section, Print_Close, Print_Marker, &
+                                     Print_Game_Over
   use hydraMI2_Read_Ini,       only: Read_Inifile_MI2, Read_Inifile_MI2_Runtime, Check_MOSE_Grid_Levels,    &
-                                     Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter
-  use hydraMI2_Mod_Import,     only: Assign_Phases
+                                     Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter, &
+                                     Report_Schedule
+  use hydraMI2_Mod_Import,     only: Find_Phases, Take_Phase, Report_Phases
   use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, mdotHanded, nHanded, &
+                                     Check_Shortage, &
                                      Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches, Gas_Field_For_IGLOO, &
                                      MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE, Check_IGLOO_Sources, Check_ICE_Sources, &
                                      Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean,                   &
+                                     Take_ICE_Removals, Add_ICE_Means,                                                &
                                      IGLOO_Gen_Accumulate, IGLOO_Gen_Deliver, Before_MOSE_Iteration, Fill_Finest_Grid, &
                                      Evaluate_Gas_Once
-  use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_IGLOO, LawxMOSE, lawsOn
+  use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_Iteration, Law_After_MOSE,       &
+                                     Law_After_IGLOO, LawxMOSE, lawsOn
+  use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
+                                     Last_Stage_Weight
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration
-  use hydraMI2_Report,         only: Report_Start, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
+  use hydraMI2_Report,         only: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
                                      Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources
 
   use MOSE_Advanced_Types_m, only: MOSE_simulation_type, MOSE_domain_type
@@ -60,54 +70,81 @@ program hydra_MI2_program
   integer :: n_cycle, n_couple, i_MOSE
   !> The solver made the iteration the schedule gives as its last of the run (its postprocess is the end-of-run output).
   logical :: MOSE_ended = .false., ICE_ended = .false.
+  !> MOSE and ICE, advanced together in physical time, have reached the end of the run before that of the schedule.
+  logical :: timeEnded = .false.
 
   ! ---------------------------------------------------------------------------
   ! Setup
   ! ---------------------------------------------------------------------------
-  call Print_Build_Stamp()
   call Set_Threads()
 
   call Read_Inifile_MI2()      ! input.ini -> hydra_obj_*, hydra_MI2_obj; echoes the schedule
-  call Assign_Phases()         ! every INPUT/*phase.txt -> the solver that owns it
+  call Find_Phases()           ! the phase files of INPUT, and the gas to MOSE
   call Setup_Solvers()
 
   ! ---------------------------------------------------------------------------
   ! Coupling cycles
   ! ---------------------------------------------------------------------------
   do n_cycle = 1, size(hydra_obj_sim_param%MOSE_iter)
-    write(*,*)
-    write(*,'(A,I0,A,I0)') ' HYDRA-MI2: CYCLE ', n_cycle, ' / ', size(hydra_obj_sim_param%MOSE_iter)
+    call Print_Marker( Cycle_Text(n_cycle) )
 
-    ! the coupling-step count alone ends a cycle: a solver that meets its own stop condition ends
-    ! its part of the step, not the run
+    ! the coupling-step count ends a cycle: a solver that meets its own stop condition ends its part of the step, not
+    ! the run. Where MOSE and ICE share their steps, the end time ends the run, and so does either one's own condition
     n_couple = 0
     do
+      if ( Shares_Step(n_cycle) ) then
+        timeEnded = Run_Time_Reached( MOSE_simulation%domain(1)%time, hydra_obj_sim_param%time_threshold )
+        if ( timeEnded ) exit
+      endif
       n_couple = n_couple + 1
       call Read_Inifile_MI2_Runtime( n_couple )
 
+      if ( Shares_Step(n_cycle) ) then
+        call Advance_Together()
+        if ( timeEnded .or. n_couple >= hydra_obj_sim_param%N_Coupling(n_cycle) ) exit
+        cycle
+      endif
+
       ! the imports of the condensed solvers, and the mass channels' rates, on the state the step starts from
-      call Law_Step_Start( MOSE_simulation%domain(1), ICE_simulation, IGLOO )
+      call Law_Step_Start( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_Sweeps() )
       call Advance_MOSE()
       if ( hydra_MI2_obj%run_IGLOO ) call Advance_IGLOO()
-      if ( lawsOn .and. hydra_MI2_obj%run_IGLOO ) then
-        if ( hydra_MI2_obj%IGLOO_iter(n_cycle) /= 0 ) &
-          call Law_After_IGLOO( MOSE_simulation%domain(1), ICE_simulation, IGLOO )
-      endif
+      if ( lawsOn .and. IGLOO_Sweeps() ) &
+        call Law_After_IGLOO( MOSE_simulation%domain(1), ICE_simulation, IGLOO )
       if ( hydra_MI2_obj%run_ICE )   call Advance_ICE()
 
       if ( n_couple >= hydra_obj_sim_param%N_Coupling(n_cycle) ) exit
     enddo
+    if ( timeEnded ) exit
   enddo
+  if ( timeEnded ) write(*,'(A,ES15.7,A)') ' [MI2] the run ends at ', MOSE_simulation%domain(1)%time, ' s'
 
   call Final_Postprocess()
 
-  write(*,'(A)') ' GAME OVER'
-  write(*,*)
+  call Print_Game_Over()
 
 
 contains
 
-  !> Thread count, reported and handed to the solvers.
+  !> The marker of cycle c: its number, and its steps or the end time it runs to.
+  function Cycle_Text ( c ) result( text )
+    integer, intent(in) :: c
+    character(len=:), allocatable :: text
+    character(len=32) :: a, b, n
+
+    write(a,'(I0)') c
+    write(b,'(I0)') size(hydra_obj_sim_param%MOSE_iter)
+    write(n,'(I0)') hydra_obj_sim_param%N_Coupling(c)
+    text = 'Cycle '//trim(a)//' of '//trim(b)//': up to '//trim(n)//' coupling steps'
+    if ( Shares_Step(c) ) then
+      write(n,'(ES10.3)') hydra_obj_sim_param%time_threshold
+      if ( hydra_obj_sim_param%time_threshold < 1.e29_R8 ) text = text//', to t = '//trim(adjustl(n))//' s'
+    endif
+
+  end function Cycle_Text
+
+
+  !> Thread count, handed to the solvers; the header of the run, which reports it.
   subroutine Set_Threads()
     implicit none
     integer :: nthreads
@@ -119,13 +156,11 @@ contains
     nthreads = OMP_GET_NUM_THREADS()
     !$omp end single
     !$omp end parallel
-    write(*,'(A)')    ' Parallel execution'
-    write(*,'(A)')    ' OpenMP:'
-    write(*,'(A,I4)') ' -  Number of threads --> ', nthreads
 #else
     nthreads = 1
-    write(*,'(A)')    ' Serial execution'
 #endif
+    call Print_Header( 'MI2', 'MOSE (gas) + ICE (Eulerian drops) + IGLOO (Lagrangian parcels)', hydra_built, &
+                       Execution_Text(nthreads, 1) )
     MOSE_obj_sim_param%nthreads = nthreads
     ICE_obj_sim_param%nthreads  = nthreads
 
@@ -135,18 +170,23 @@ contains
   !> Set up MOSE, then each enabled condensed solver on MOSE's gas field with its side of the coupler; then what a
   !  restart reads back, the checks that need every solver's inputs and the baseline of the books.
   subroutine Setup_Solvers()
-    use Lib_ORION_data, only: orion_data
+    use Lib_ORION_data,  only: orion_data
+    use ICE_Global_m,    only: ICE_phase_prefix, ICE_gas_by_coupler
+    use IGLOO_variables, only: IGLOO_phase_prefix
     implicit none
     type(orion_data) :: gas_for_igloo
 
     ! ICE must know it is two-way coupled before setup (it then fills cond_phase%source)
     ICE_obj_sim_param%twcoupled = hydra_MI2_obj%run_ICE
+    ! the gas phase and the species a burnt mass becomes are the coupler's
+    ICE_gas_by_coupler = hydra_MI2_obj%run_ICE
 
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
 
     if ( hydra_MI2_obj%run_ICE ) then
       call ICE%setup( ICE_simulation, MOSE_simulation%IOfield(1) )
+      call Take_Phase( 'ICE', ICE_phase_prefix )
       call Check_ICE_Grid_Levels()
     endif
 
@@ -158,12 +198,20 @@ contains
     if ( hydra_MI2_obj%run_IGLOO ) then
       call Gas_Field_For_IGLOO( MOSE_simulation%domain(1), MOSE_simulation%IOfield(1), gas_for_igloo )
       call IGLOO%setup( gas_for_igloo )
+      call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )
     endif
 
     call Check_Coupled_Inputs( IGLOO )
     call Read_Law_Channels( MOSE_simulation%domain(1), IGLOO )
     call Report_Start( MOSE_simulation, ICE_simulation, IGLOO )
+
+    ! what the run couples, once every solver is set up
+    call Print_Section( 'Coupling' )
+    call Report_Schedule()
+    call Report_Phases()
+    call Report_Grids( MOSE_simulation, ICE_simulation, IGLOO )
+    call Print_Close()
 
     ! past every set-up refusal: a new ICE run drops the hand-off an earlier run left
     call Remove_Stale_Handoff()
@@ -207,6 +255,7 @@ contains
       call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
       if ( rebuilt ) call Report_Coarse_Sources( MOSE_simulation, level, IGLOO, ICE_simulation, IGLOO_src, ICE_src )
       call MOSE%solve( MOSE_simulation, MOSE_external_routine )
+      call Check_Shortage()
       if ( lastIter ) then
         if ( level == 1 ) then
           MOSE_simulation%domain(1)%itermax = itermaxKept
@@ -217,6 +266,7 @@ contains
         MOSE_ended = .true.
       endif
       nRun = nRun + 1
+      if ( lawsOn ) call Law_After_Iteration( MOSE_simulation%domain(level) )
       if ( genIGOn .and. IGLOO_src%ready .and. .not. IGLOO_src%eulerian ) &
         call IGLOO_Gen_Accumulate( MOSE_simulation%domain(level), IGLOO )
       if ( MOSE_obj_sim_param%TODO <= 2 ) call MOSE%postprocess( MOSE_simulation )
@@ -229,6 +279,9 @@ contains
     call Fill_Finest_Grid( MOSE_simulation )
 
     if ( hydra_MI2_obj%run_ICE ) call Close_Removals( MOSE_simulation%domain(1), nRun, removals )
+
+    ! what the gas gave the mass channels over this block, to ICE and to IGLOO's births
+    if ( lawsOn ) call Law_After_MOSE( MOSE_simulation%domain(1), ICE_simulation, IGLOO )
 
     ! the mass IGLOO's materials generated over this block, which the gas did not get, to ICE
     if ( genIGOn ) call IGLOO_Gen_Deliver( MOSE_simulation%domain(1), ICE_simulation%domain(1), IGLOO, &
@@ -342,13 +395,182 @@ contains
   end subroutine Advance_ICE
 
 
+  !> A coupling step of a cycle that advances MOSE and ICE together in physical time: the time step both take, ICE's
+  !  step on the gas at its start, then MOSE's with what that step gave it. Each solver's output comes after both have
+  !  stepped. timeEnded: the run has reached its end time, or either solver its own stop condition; the step's output
+  !  is then the end-of-run one.
+  subroutine Advance_Together()
+    implicit none
+    type(removals_t) :: removals
+    type(gen_t)      :: gen
+    logical :: atEnd, lastMOSE, lastICE
+
+    call Align_Clocks( MOSE_simulation%domain(1), ICE_simulation%domain(1), n_cycle )
+    call Report_Block_Start( MOSE_simulation%domain(1) )
+
+    ! the gas at the start of the step, then the step
+    call MOSExICE( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+    call Set_Shared_Step( MOSE_simulation%domain(1), ICE_simulation%domain(1), hydra_obj_sim_param%time_threshold, atEnd )
+    lastMOSE = atEnd .or. Last_Of_Run( hydra_obj_sim_param%MOSE_iter, 1 )
+    lastICE  = atEnd .or. Last_Of_Run( hydra_MI2_obj%ICE_iter, 1 )
+
+    if ( Step_Stages() > 1 ) then
+      call Advance_Stages( lastMOSE, lastICE, removals )
+    else
+      call Advance_Euler( lastMOSE, lastICE, removals )
+    endif
+    call Report_Block_End( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, &
+                           removals, gen )
+
+    ! a solver that meets its own stop condition ends the run for both
+    timeEnded = atEnd
+    if ( MOSE_obj_sim_param%TODO > 2 .and. .not. lastMOSE ) call Stopped( 'MOSE' )
+    if ( ICE_obj_sim_param%TODO  > 2 .and. .not. lastICE )  call Stopped( 'ICE' )
+    if ( timeEnded ) return
+
+    if ( ICE_obj_sim_param%TODO  <= 2 ) call ICE%postprocess( ICE_simulation )
+    if ( MOSE_obj_sim_param%TODO <= 2 ) call MOSE%postprocess( MOSE_simulation )
+    call Check_MOSE_Level1_Iter()
+    call Note_Outputs()
+    call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
+
+  end subroutine Advance_Together
+
+
+  !> The shared step with euler: ICE's step, then MOSE's with what ICE's gave it.
+  subroutine Advance_Euler( lastMOSE, lastICE, removals )
+    implicit none
+    logical,          intent(in)    :: lastMOSE, lastICE
+    type(removals_t), intent(inout) :: removals
+    logical :: rebuilt
+    integer :: itermaxMOSE, itermaxICE
+
+    ! ICE, and what it gives the gas over the step
+    if ( ICE_ended ) call Resumed( 'ICE', ICE_ended )
+    ICE_obj_sim_param%TODO = 1
+    itermaxICE = ICE_simulation%domain(1)%itermax
+    if ( lastICE ) ICE_simulation%domain(1)%itermax = ICE_obj_sim_param%iter_from_call + 1
+    call ICE%solve( ICE_simulation, Dummy_Function )
+    ICE_simulation%domain(1)%itermax = itermaxICE
+    ICE_ended = lastICE
+    call After_ICE_Step( ICE_simulation%domain(1) )
+    call ICE_Block_Mean( ICE_simulation%domain(1) )
+    ICE_src = source_state_t( ready=.true., cycle=n_cycle, step=n_couple )
+    call Check_ICE_Sources( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+
+    ! MOSE over the same step, which it does not compute
+    if ( MOSE_ended ) call Resumed( 'MOSE', MOSE_ended )
+    call Open_Removals( MOSE_simulation%domain(1), ICE_src%ready, 1, removals )
+    MOSE_obj_sim_param%TODO = 1
+    i_MOSE = 1
+    itermaxMOSE = MOSE_simulation%domain(1)%itermax
+    if ( lastMOSE ) MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
+    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+    MOSE_obj_sim_param%HYDRA_time_accurate = .true.
+    call MOSE%solve( MOSE_simulation, MOSE_external_routine )
+    MOSE_obj_sim_param%HYDRA_time_accurate = .false.
+    call Check_Shortage()
+    MOSE_simulation%domain(1)%itermax = itermaxMOSE
+    MOSE_ended = lastMOSE
+    call Close_Removals( MOSE_simulation%domain(1), 1, removals )
+
+  end subroutine Advance_Euler
+
+
+  !> The shared step with RK2 or RK3, stage by stage (hydraMI2_Shared_Step): at each stage ICE receives the gas of
+  !  the stage's state and takes its stage, then MOSE takes its own with ICE's exchange of that stage. The drops that
+  !  burn out leave after ICE's last stage, and the gas receives them in its last.
+  subroutine Advance_Stages( lastMOSE, lastICE, removals )
+    use MOSE_Mod_Explicit,     only: MOSE_Begin => Shared_Step_Begin, MOSE_Stage => Shared_Step_Stage, &
+                                     MOSE_End => Shared_Step_End
+    use ICE_Mod_Explicit,      only: ICE_Begin => Shared_Step_Begin, ICE_Stage => Shared_Step_Stage, &
+                                     ICE_Events => Shared_Step_Events, ICE_End => Shared_Step_End
+    use ICE_Mod_GhostExchange, only: select_ghost_level
+    use ICE_Mod_Timers,        only: ICE_timer_iter_begin => timer_iter_begin, ICE_timer_iter_end => timer_iter_end
+    implicit none
+    logical,          intent(in)    :: lastMOSE, lastICE
+    type(removals_t), intent(inout) :: removals
+    logical  :: rebuilt
+    integer  :: itermaxMOSE, itermaxICE, k, n
+    real(R8) :: w
+
+    if ( lawsOn ) then
+      write(*,'(A)') ' [ERROR] MI2: MOSE and ICE advance together stage by stage (time-scheme RK2 or RK3), and '// &
+        '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together. Use '// &
+        'time-scheme = euler'
+      error stop 1
+    endif
+    n = Step_Stages()
+    w = Last_Stage_Weight( n )
+
+    if ( ICE_ended )  call Resumed( 'ICE', ICE_ended )
+    if ( MOSE_ended ) call Resumed( 'MOSE', MOSE_ended )
+    ICE_obj_sim_param%TODO  = 1
+    MOSE_obj_sim_param%TODO = 1
+    i_MOSE = 1
+    itermaxICE  = ICE_simulation%domain(1)%itermax
+    itermaxMOSE = MOSE_simulation%domain(1)%itermax
+    if ( lastICE )  ICE_simulation%domain(1)%itermax  = ICE_obj_sim_param%iter_from_call + 1
+    if ( lastMOSE ) MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
+    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+    MOSE_obj_sim_param%HYDRA_time_accurate = .true.
+
+    call ICE_timer_iter_begin()
+    call select_ghost_level( 1 )
+    call ICE_Begin( ICE_simulation%domain(1) )
+    call MOSE_Begin( MOSE_simulation%domain )
+
+    do k = 1, n
+      ! the gas of the stage's state (that of the step's start, for the first, ICE has: Advance_Together)
+      if ( k > 1 ) call MOSExICE( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+      call ICE_Stage( ICE_simulation%domain(1), k )
+      if ( k == n ) then
+        ! the burn-out and births of ICE's step; its removals reach the gas in this stage, weighed w by the update
+        call ICE_Events( ICE_simulation%domain(1) )
+        call Take_ICE_Removals( ICE_simulation%domain(1) )
+        call Open_Removals( MOSE_simulation%domain(1), .true., 1, removals, w )
+      endif
+      ICE_src = source_state_t( ready=.true., cycle=n_cycle, step=n_couple )
+      call MOSE_Stage( MOSE_simulation%domain, k, MOSE_external_routine )
+    enddo
+    call Close_Removals( MOSE_simulation%domain(1), 1, removals, w )
+
+    call ICE_End( ICE_simulation%domain(1) )
+    call ICE_timer_iter_end()
+    call MOSE_End( MOSE_simulation%domain )
+    MOSE_obj_sim_param%HYDRA_time_accurate = .false.
+    ICE_simulation%domain(1)%itermax  = itermaxICE
+    MOSE_simulation%domain(1)%itermax = itermaxMOSE
+    ICE_ended  = lastICE
+    MOSE_ended = lastMOSE
+
+    ! the step's rates, as after a step of euler
+    call Add_ICE_Means( ICE_simulation%domain(1) )
+    call ICE_Block_Mean( ICE_simulation%domain(1) )
+    call Check_ICE_Sources( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+    call Check_Shortage()
+
+  end subroutine Advance_Stages
+
+
+  !> A solver's own stop condition, met in a step MOSE and ICE take together, ends the run.
+  subroutine Stopped ( solver )
+    implicit none
+    character(len=*), intent(in) :: solver
+
+    write(*,'(A)') ' [MI2] '//solver//' has met its own stop condition ([' //solver//'-Parameters] iter-threshold '// &
+      'or time-threshold), which ends the run: MOSE and ICE advance together'
+    timeEnded = .true.
+
+  end subroutine Stopped
+
+
   !> Each solver's end-of-run output (TODO = 3): its last iteration's rows and the solution due there, written once,
   !  then its final solution; ICE's hand-off; IGLOO's fields of its last sweep; the books closed.
   subroutine Final_Postprocess()
     implicit none
 
-    write(*,*)
-    write(*,'(A)') ' HYDRA-MI2: FINAL POSTPROCESS'
+    call Print_Marker( 'End of run: final output' )
     ! a run that ends on a coarse level writes the finest grid filled from it
     call Fill_Finest_Grid( MOSE_simulation )
     ! a restarted solver that made no iteration: its end-of-run output is the one it restarted from, not written again
@@ -373,6 +595,16 @@ contains
     call Report_End( MOSE_simulation%domain(1) )
 
   end subroutine Final_Postprocess
+
+
+  !> Whether IGLOO makes a sweep in the current coupling step (a run without IGLOO has no list of cycles).
+  logical function IGLOO_Sweeps ()
+    implicit none
+
+    IGLOO_Sweeps = .false.
+    if ( hydra_MI2_obj%run_IGLOO ) IGLOO_Sweeps = hydra_MI2_obj%IGLOO_iter(n_cycle) /= 0
+
+  end function IGLOO_Sweeps
 
 
   !> Whether iteration i of the current coupling step is the solver's last of the run: the step ends its cycle, i is

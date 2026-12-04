@@ -24,6 +24,11 @@ refuse no-solver     igloo-al   'gas:H2O MOON:AL2O3(L) constant rate=1'     'nam
 refuse to-gas        igloo-al   'IGLOO:AL2O3(L) gas:H2O constant rate=1'    'a channel ends in ICE or IGLOO'
 refuse same-solver   igloo-al   'IGLOO:AL(L) IGLOO:AL2O3(L) constant rate=1' 'a channel joins two solvers'
 refuse igloo-donor   igloo-al   'IGLOO:AL(L) ICE:AL2O3(L) relaxation k=1'   "needs the donor's mass in a cell"
+refuse carrier       igloo-al   'IGLOO:AL(L) ICE:AL2O3(L) constant rate=1 birth-d=3e-6' 'carries a second material'
+refuse freezes       igloo-al   'IGLOO:AL2O3(L) ICE:AL2O3(L) constant rate=1 birth-d=3e-6' 'moves liquid drops, not frozen ones' \
+       's/^\[IGLOO-Physics\]/[IGLOO-Physics]\nsolidification = off on/'
+refuse igloo-iter-2  igloo-al   'gas:H2O IGLOO:AL2O3(L) constant rate=1'    'gives up mass with IGLOO-iter = 1 only' \
+       's/^IGLOO-iter *=.*/IGLOO-iter = 2 0/; /^combustion *=/d; /^carry *=/d'
 refuse ice-unsteady  igloo-al   'gas:H2O ICE:AL2O3(L) constant rate=1 birth-d=3e-6' 'a channel with an ICE end needs a steady'
 refuse relaxation    igloo-evap 'gas:H2O IGLOO:A constant rate=1' \
        'relaxation = true blends two sweeps' 's/^relaxation *= *false/relaxation = true/'

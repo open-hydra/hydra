@@ -30,7 +30,7 @@
 #            time-accurate ICE run, a warning, completes;
 #  stale   : a new run (newrun = true) in an OUTPUT/ holding jpl part 1's files removes their hand-off; killed after
 #            ICE's output of iteration 100 (the stale file's), its restart never reads it: steady, a warning, completes;
-#  stale-refused: a new run refused at set-up (MOSE and ICE time-accurate in one cycle) keeps the earlier hand-off;
+#  stale-refused: a new run refused at set-up (MOSE and ICE together in physical time, with several iterations per step) keeps the earlier hand-off;
 #  missing : (missing) the jpl restart without part-coupling.tec: steady, a warning naming the file, completes;
 #  first-coincidence: (missing) jpl with MOSE sol-diter 150 (no step end with both outputs before 300), killed after
 #            MOSE's output of 150: no hand-off on disk; steady, a warning, completes;
@@ -76,11 +76,11 @@ HOS='ICE restarts ([ICE-Parameters] newrun = false) and its hand-off cannot be u
 sched() {  # sched <input.ini> <N-coupling> <MOSE-iter> <ICE-iter>
   sed -i -e "s/^N-coupling *=.*/N-coupling    = $2/" -e "s/^MOSE-iter *=.*/MOSE-iter     = $3/" \
          -e "s/^ICE-iter *=.*/ICE-iter      = $4/" "$1"; }
-mk() {  # mk <case> <name> <N-coupling> <MOSE-iter> <ICE-iter> <MOSE sol-diter> <ICE sol-diter> [ini sed] [models sed]
+mk() {  # mk <case> <name> <N-coupling> <MOSE-iter> <ICE-iter> <MOSE sol-diter> <ICE sol-diter> [ini sed] [phase file sed]
   local d=$run/$2; rm -rf "$d"; mkdir -p "$d"; cp -rpL "$1/INPUT" "$1/MESH" "$1/input.ini" "$d/"
   sched "$d/input.ini" "$3" "$4" "$5"
   [ -n "${8:-}" ] && sed -i "$8" "$d/input.ini"
-  [ -n "${9:-}" ] && sed -i "$9" "$d/INPUT/part-models.txt"
+  [ -n "${9:-}" ] && sed -i "$9" "$d/INPUT/part-phase.txt"
   awk -v m="$6" -v k="$7" '/^\[/ {s=$0} /^sol-diter/ && s=="[MOSE-IO]" {$0="sol-diter     = " m}
                            /^sol-diter/ && s=="[ICE-IO]" {$0="sol-diter   = " k} {print}' "$d/input.ini" > "$d/ini" &&
     mv "$d/ini" "$d/input.ini"
@@ -141,7 +141,7 @@ killed_run() {  # killed_run <dir> <log> <test command...>: start the run, kill 
   wait $pid 2>/dev/null; return 1; }
 
 leg() {  # leg <tag> <case> <part-1 N-coupling> <MOSE-iter> <ICE-iter> <one-go N-coupling> <MOSE-iter> <ICE-iter>
-        #     [ini sed] [models sed]: part 1, the run in one go, part 1 restarted on part 1's schedule; judged
+        #     [ini sed] [phase file sed]: part 1, the run in one go, part 1 restarted on part 1's schedule; judged
   local d t=$1 c=$2 sm=${SDM:-$M} sk=${SDK:-$K}
   d=$(mk "$c" "$t-part1" "$3" "$4" "$5" $sm $sk "${9:-}" "${10:-}"); bash "$M2/run_case.sh" "$d" "$d/run" 1 "$run/$t-part1.log" "$exe" > /dev/null 2>&1
   clean "$t-part1" "$run/$t-part1.log" $?
@@ -159,7 +159,7 @@ TA='s/^time-accurate        = false$/time-accurate        = true/; s/^cfl       
 leg jpl     "$JPL" 2 $M $K 4 $M $K
 SDM=300 SDK=150 leg odd "$JPL" 2 $M $K 4 $M $K
 leg removal "$cases/ice-burnout-steady"    "1 1 1 1" "$M 0 $M 0" "0 $K 0 $K" \
-            "1 1 1 1 1 1 1 1" "$M 0 $M 0 $M 0 $M 0" "0 $K 0 $K 0 $K 0 $K" "$TA; $FO" 's/ K-burn=1.39e-06 / K-burn=1.39e-04 /'
+            "1 1 1 1 1 1 1 1" "$M 0 $M 0 $M 0 $M 0" "0 $K 0 $K 0 $K 0 $K" "$TA; $FO" 's/ K-burn=6.95e-07 / K-burn=6.95e-05 /'
 
 # --- kill: a run killed with kill -9 in the MOSE block of step 3 or later restarts as the run in one go ---
 d=$(mk "$JPL" kill-one-go 6 $M $K $M $K); bash "$M2/run_case.sh" "$d" "$d/run" 1 "$run/kill-one-go.log" "$exe" > /dev/null 2>&1
@@ -193,7 +193,7 @@ if killed_run "$d/run" "$run/midstep-part1.log" aux_mid "$o/gas-field.tec" MOSE_
 else ko "midstep-part1: the run ended before MOSE's output of iteration 250 (nothing killed)"; fi
 
 # --- kind: a steady run restarted with ICE time-accurate ---
-d=$(mk "$cases/ice-burnout-steady" kind-part1 "1 1" "$M 0" "0 $K" $M $K "$FO" 's/ K-burn=1.39e-06 / K-burn=1.39e-04 /')
+d=$(mk "$cases/ice-burnout-steady" kind-part1 "1 1" "$M 0" "0 $K" $M $K "$FO" 's/ K-burn=6.95e-07 / K-burn=6.95e-05 /')
 bash "$M2/run_case.sh" "$d" "$d/run" 1 "$run/kind-part1.log" "$exe" > /dev/null 2>&1; clean kind-part1 "$run/kind-part1.log" $?
 rm -rf "$run/kind"; cp -rp "$d/run" "$run/kind-src"; sed -i "$TA" "$run/kind-src/input.ini"
 restart "$run/kind-src" "$run/kind" "1 1" "$M 0" "0 $K"; rc=$?; rm -rf "$run/kind-src"
@@ -212,7 +212,7 @@ if killed_run "$d/run" "$run/stale-part1.log" aux_eq "$o/part-field.tec" ICE_ITE
 else ko "stale-part1: the run ended before ICE's output of iteration 100 (nothing killed)"; fi
 rm -rf "$run/stale-refused"; cp -rp "$run/jpl-part1/run" "$run/stale-refused"; sed -i 's/^time-accurate *= *false/time-accurate = true/' "$run/stale-refused/input.ini"
 go "$run/stale-refused" "$run/stale-refused.log"; rc=$?
-refused stale-refused "$run/stale-refused.log" $rc 'advances MOSE and ICE together with time-accurate on'
+refused stale-refused "$run/stale-refused.log" $rc 'advances MOSE and ICE together in physical time: a coupling step is one time step of both'
 cmp -s "$run/jpl-part1/run/OUTPUT/part-coupling.tec" "$run/stale-refused/OUTPUT/part-coupling.tec" \
   && ok "stale-refused: a new run refused at set-up keeps the earlier hand-off" \
   || ko "stale-refused: a new run refused at set-up removed or changed the earlier hand-off"
@@ -243,7 +243,7 @@ rm -rf "$run/lta-src"; cp -rp "$run/removal-part1/run" "$run/lta-src"; sed -i '1
 restart "$run/lta-src" "$run/layout-ta" "1 1 1 1" "$M 0 $M 0" "0 $K 0 $K"; rc=$?; rm -rf "$run/lta-src"
 refused layout-ta "$run/layout-ta.log" $rc "${HOS}OUTPUT/part-coupling.tec does not match the ICE set-up of this run: its variables"
 VT='/^sol-format/ s/=.*/= vtk ascii/'
-d=$(mk "$cases/ice-burnout-steady" vtk-part1 "1 1" "$M 0" "0 $K" $M $K "$TA; $FO; $VT" 's/ K-burn=1.39e-06 / K-burn=1.39e-04 /')
+d=$(mk "$cases/ice-burnout-steady" vtk-part1 "1 1" "$M 0" "0 $K" $M $K "$TA; $FO; $VT" 's/ K-burn=6.95e-07 / K-burn=6.95e-05 /')
 bash "$M2/run_case.sh" "$d" "$d/run" 1 "$run/vtk-part1.log" "$exe" > /dev/null 2>&1; clean vtk-part1 "$run/vtk-part1.log" $?
 restart "$run/vtk-part1/run" "$run/vtk-ta" "1 1" "$M 0" "0 $K" OUTPUT/part-coupling.tec; rc=$?
 refused vtk-ta "$run/vtk-ta.log" $rc "copy OUTPUT/gas-field.vtm to INPUT/gas-ic.vtm and OUTPUT/vtk/gas-fieldBlock*.vts to INPUT/vtk/; set ic-format = vtk ascii in [MOSE-IO]"

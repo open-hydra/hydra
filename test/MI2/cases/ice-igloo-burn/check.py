@@ -9,11 +9,11 @@ argument is test/MI2/cases/ice-exchange, whose check.py gives the readers of the
 
 The Eulerian phase (ICE, [GPB-Phase3], combustion = Beckstead) is a uniform cloud at rest with a frozen source; the
 Lagrangian phase (IGLOO, [GPB-Phase2], combustion = direct) is four steady streams that burn down to their residue.
-Each phase burns into its own species of the gas (its record of INPUT/<phase>-products.txt, "formation"): the
+Each phase burns into its own species of the gas (its reaction of INPUT/<phase>-coupling.txt): the
 Lagrangian one into the species of a-ar.yaml, the Eulerian one into that of a-he.yaml, so each species gains what
 its phase burns and the carrier gains nothing. Closed forms, from input.ini and the INPUT files (V the box volume,
-T_ref = 298.15 K, dh = h298 - h_c(T_ref) of each material, h298 from its record):
-  ICE     mdot = rho pi K-burn X-eff/(2 n) d^(3-n)      M_E = n_p mdot V
+T_ref = 298.15 K, dh = h298 - h_c(T_ref) of each material, h298 from its reaction):
+  ICE     mdot = rho pi K-burn X/(2 n) d^(3-n)          M_E = n_p mdot V, X = 1 (every species an oxidiser of weight 1)
           Qc   = n_p Nu pi d k_g (T_g - T_p) V          Q_E = M_E (c T_p + dh - beta q) - Qc
   IGLOO   M_L = SUM mdot (1 - r)                        Q_L = SUM mdot [h_c(T0) + u^2/2 - r h_c(T_end) + (1 - r) dh]
           r = (d_end/d0)^3, the end records of the sweep whose sources the report carries
@@ -35,6 +35,8 @@ icebox = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else os.path.join(her
 spec = importlib.util.spec_from_file_location('icebox_check', os.path.join(icebox, 'check.py'))
 ib = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ib)     # read_ini, read_tec, read_table, flint_interp, uniform, NU
+sys.path.insert(0, os.path.join(here, '..', '..'))
+import mi2check as mc      # test/MI2/mi2check.py: reactions
 
 TOL_ICE = 1e-8      # T1  ICE's reported mass and energy rates against the closed forms (measured 1e-14)
 TOL_IGLOO = 1e-9    # T2  IGLOO's (the residue's end state is read with seven figures)
@@ -91,15 +93,6 @@ def at(rows, T, col):
     return rows[lo][col] + (rows[lo + 1.0][col] - rows[lo][col]) * (T - lo)
 
 
-def record(path, material):
-    """The combustion record of a material in <phase>products.txt: (energy word, h298, {species: nu_mass})."""
-    lines = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
-    for i, f in enumerate(lines):
-        if f[0] == 'material' and f[1] == material and f[2] == 'combustion':
-            return f[4], float(f[5]), {g[0]: float(g[1]) for g in lines[i + 1:i + 1 + int(f[3])]}
-    return 'none', 0.0, {}
-
-
 def values(sec, key, n):
     v = [float(x) for x in sec[key].split()]
     return v * n if len(v) == 1 else v
@@ -111,10 +104,9 @@ def main():
     cfg = ib.read_ini(os.path.join(run, 'input.ini'))
     gL, gE, bc = cfg['GPB-Phase2'], cfg['GPB-Phase3'], cfg['IGLOO-BC']
     pL, pE = gL['name'], gE['name']
-    lineL = [l for l in open(os.path.join(run, 'INPUT', pL + '-phase.txt')) if l.startswith('A ')][0]
-    lineE = [l for l in open(os.path.join(run, 'INPUT', pE + '-phase.txt')) if l.startswith('A ')][0]
-    (ok if 'combustion=direct' in lineL and 'combustion=Beckstead' in lineE else ko)(
-        'P  two phases, two models: %s (IGLOO) "%s", %s (ICE) "%s"' % (pL, lineL.split()[2], pE, lineE.split()[2]))
+    mL, mE = cfg['IGLOO-Physics'].get('combustion'), cfg['ICE-Physics'].get('combustion')
+    (ok if mL == 'direct' and mE == 'Beckstead' and cfg['IGLOO-Parameters']['phase'] == pL and cfg['ICE-Parameters']['phase'] == pE else ko)(
+        'P  two phases, two models: %s (IGLOO) %s, %s (ICE) %s' % (pL, mL, pE, mE))
 
     # ---- the gas and the box
     gic = ib.read_tec(os.path.join(run, 'INPUT', 'gas-ic.tec'))
@@ -127,18 +119,17 @@ def main():
     sp = cfg['GPB-Phase1']['species'].split()[0]      # the carrier: the one species of the gas at the start
     order = [l.split()[0] for l in open(os.path.join(run, 'INPUT', 'gas-phase.txt')).read().split('\n')[1:] if l.strip()]
     Wm = {l.split()[0]: float(l.split()[1]) for l in open(os.path.join(run, 'INPUT', 'gas-phase.txt')).read().split('\n')[1:] if l.strip()}
-    enL, h298L, nuL = record(os.path.join(run, 'INPUT', pL + '-products.txt'), 'A')
-    enE, h298E, nuE = record(os.path.join(run, 'INPUT', pE + '-products.txt'), 'A')
+    cL, cE = [mc.reactions(os.path.join(run, 'INPUT', p + '-coupling.txt'), 'A')['combustion'] for p in (pL, pE)]
+    h298L, nuL, h298E, nuE = cL['h298'], cL['gas'], cE['h298'], cE['gas']
     sL, sE = (list(nuL) + ['?'])[0], (list(nuE) + ['?'])[0]
-    (ok if enL == enE == 'formation' and len(nuL) == len(nuE) == 1 and len({sp, sL, sE}) == 3 and sL in order and sE in order else ko)(
+    (ok if len(nuL) == len(nuE) == 1 and len({sp, sL, sE}) == 3 and sL in order and sE in order else ko)(
         'P  each phase burns into its own species of the gas: %s into %s, %s into %s, the carrier %s' % (pL, sL, pE, sE, sp))
     txt = open(log, errors='replace').read()
-    g = re.search(r'mass-weighted gas T:\s+(\S+)\s+->\s+(\S+)', txt)
-    h = re.search(r'mass-weighted frozen cv \[J/kg/K\] :\s+(\S+)\s+gas mass \[kg\] :\s+(\S+)', txt)
-    if not g or not h:
+    bk = mc.books(txt)
+    if 'T' not in bk or 'cv' not in bk:
         ko('the log carries no gas temperature diagnostic')
         print('== check.py: %d passed, %d failed' % (npass, nfail)); sys.exit(1)
-    Tg0, Tg1 = float(g.group(1)), float(g.group(2))
+    Tg0, Tg1 = bk['T']
     R = p0 / (rho0 * Tg0)
     k0 = at(ttab[sp], Tg0, 2)
 
@@ -149,7 +140,7 @@ def main():
     n_p = ib.uniform(pic['np_11'], 'cloud n_p')
     rest = all(float(np.abs(pic[k]).max()) == 0.0 for k in ('up_11', 'vp_11', 'wp_11'))
     rhoE, cE = float(gE['rho']), float(gE['cp'])
-    Kb, nb, Xe = float(gE['K-burn']), float(gE.get('n-burn', 1.8)), float(gE.get('X-eff', 1.0))
+    Kb, nb, Xe = float(gE['K-burn']), float(gE.get('n-burn', 1.8)), 1.0   # X = 1: weights 1 on every species
     beta, qE, dresE, Tign = float(gE.get('beta-part', 0.0)), float(gE['q-comb']), float(gE['d-stop']), float(gE.get('T-ign', 2350.0))
     d = (6.0 * rho_p / (math.pi * rhoE * n_p)) ** (1.0 / 3.0)
     (ok if rest and Tp >= Tign and d > dresE else ko)('P  ICE\'s cloud is at rest, above T-ign (%g K >= %g K) and larger than its residue' % (Tp, Tign))
@@ -225,17 +216,16 @@ def main():
     # ---- T4: the coupler's books and the mass of the two phases together
     t_src = sum(s['t1'] - s['t0'] for s in src)
     t_lag = sum(s['t1'] - s['t0'] for s in lag)
-    rows = {int(a): (float(b), float(c), float(d_)) for a, b, c, d_ in re.findall(
-        r'^\s+(\d+)\s+(-?\d\.\d+E[+-]\d+)\s+(-?\d\.\d+E[+-]\d+)\s+(\d\.\d+E[+-]\d+)\s*$', txt, re.M)}
-    idle = [int(a) for a in re.findall(r'^\s+(\d+)\s+\(untouched', txt, re.M)]
-    e = re.search(r'rel\.err \(bookkeeping only, datum-blind\) :\s+(\S+)', txt)
+    rows = {i: r[1:] for i, r in bk.get('mass', {}).items() if r is not None}
+    idle = sorted(i for i, r in bk.get('mass', {}).items() if r is None)
+    e = bk.get('energy', {}).get('rel')
     iL, iE, iC = (order.index(s) + 1 if s in order else 0 for s in (sL, sE, sp))
-    if iL not in rows or iE not in rows or not e:
+    if iL not in rows or iE not in rows or e is None:
         ko('T4 the log carries no closed-domain mass balance of %s and %s, or no energy bookkeeping' % (sL, sE))
     else:
         werr = max(rows[iL][2], rows[iE][2])
         (ok if werr <= TOL_BOOK_M else ko)('T4 closed-domain mass balance of %s and %s: worst rel.err %.3e (tol %.0e)' % (sL, sE, werr, TOL_BOOK_M))
-        (ok if float(e.group(1)) <= TOL_BOOK_E else ko)('T4 closed-domain energy bookkeeping: rel.err %.3e (tol %.0e)' % (float(e.group(1)), TOL_BOOK_E))
+        (ok if e <= TOL_BOOK_E else ko)('T4 closed-domain energy bookkeeping: rel.err %.3e (tol %.0e)' % (e, TOL_BOOK_E))
         judge('T5 species of the Lagrangian phase', rows[iL][1], M_L * t_lag, TOL_SPEC, 'mass %s gained vs M_L t' % sL)
         judge('T5 species of the Eulerian phase', rows[iE][1], M_E * t_src, TOL_SPEC, 'mass %s gained vs M_E t' % sE)
         (ok if idle == [iC] else ko)('T5 the carrier %s is untouched (rows untouched: %s)' % (sp, idle))

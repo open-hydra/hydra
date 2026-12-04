@@ -47,10 +47,8 @@ components zero to 1e-10 of x); A2 the gas energy gain with `Q t` of the report 
 e→T inversion, 2e-9 of a step's gain); A3 non-vacuity (velocity gain ≥ 0.05 u_p, heat
 exchanged ≥ 1e-6 J); A4 the final gas uniform to 1e-10; S1 the table interpolation reproduces
 the field's `mil`, `kl`; S2 the 200 `ice-to-gas` lines identical (frozen); P the IC radius is
-`dp/2`. The gate script adds A5 log hygiene, A6 the absence of the ICE mass-channel warning, and a
-refusal leg: the same case with one cycle that advances MOSE and ICE together (`MOSE-iter = 200`,
-`ICE-iter = 1`, `N-coupling = 1`) while both are time-accurate must stop with `advances MOSE and
-ICE together` and a non-zero exit, while the case's own schedule is accepted.
+`dp/2`. The gate script adds A5 log hygiene, and A6 the absence of the ICE mass-channel warning. `shared-step` advances MOSE and ICE together in
+this box.
 
 ## Run the gate
 

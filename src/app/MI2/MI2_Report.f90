@@ -13,7 +13,7 @@ module hydraMI2_Report
   implicit none
   private
 
-  public :: Report_Start, Report_Frozen_Sources, Report_Values, Report_Inlet
+  public :: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet
   public :: Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources
 
   !> The books: the mass of each gas species [kg] (allocated by the first block or delivery that carries a mass
@@ -40,7 +40,7 @@ contains
   ! Setup
   ! ---------------------------------------------------------------------------------------------
 
-  !> After every solver's setup: what got built, a warning on an overset mesh (gas faces of kind 102, whose overlap
+  !> After every solver's setup: a warning on an overset mesh (gas faces of kind 102, whose overlap
   !  every sum over the domain counts once per block that covers it), and the gas inventory the balances start from.
   subroutine Report_Start ( MOSE_simulation, ICE_simulation, IGLOO )
     use MOSE_Advanced_Types_m,   only: MOSE_simulation_type
@@ -63,14 +63,6 @@ contains
     call Gas_Total_Energy    ( gas, enGas0 )
     call Gas_Mean_Temperature( gas, Tgas0, mgas, cvbar )
 
-    write(*,*)
-    write(*,'(A)') ' HYDRA-MI2 solvers'
-    write(*,'(A,I0)') ' -  MOSE  blocks              --> ', gas%nb
-    if (hydra_MI2_obj%run_ICE)   write(*,'(A,I0)') ' -  ICE   blocks              --> ', ICE_simulation%domain(1)%nb
-    if (hydra_MI2_obj%run_IGLOO) write(*,'(A,I0)') ' -  IGLOO geometry blocks     --> ', size(IGLOO%geoblock)
-    if (hydra_MI2_obj%run_IGLOO) write(*,'(A,I0)') ' -  IGLOO materials           --> ', size(IGLOO%material)
-    write(*,*)
-
     if ( .not. allocated(gas%bc) ) return
     allocate(has(gas%nb)); has = .false.
     n = 0
@@ -86,6 +78,45 @@ contains
     end associate
 
   end subroutine Report_Start
+
+
+  !> The grids of the solvers that run (a group of the Coupling section, hydra_MI2).
+  subroutine Report_Grids ( MOSE_simulation, ICE_simulation, IGLOO )
+    use MOSE_Advanced_Types_m,   only: MOSE_simulation_type
+    use ICE_Advanced_Types_m,    only: ICE_simulation_type
+    use IGLOO_module,            only: obj_IGLOO
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydra_Mod_Print,         only: Print_Group, Print_Item
+    implicit none
+    type(MOSE_simulation_type), intent(in) :: MOSE_simulation
+    type(ICE_simulation_type),  intent(in) :: ICE_simulation
+    type(obj_IGLOO),            intent(in) :: IGLOO
+
+    call Print_Group('Solvers')
+    call Print_Item('MOSE', Blocks(MOSE_simulation%domain(1)%nb))
+    if (hydra_MI2_obj%run_ICE) call Print_Item('ICE', Blocks(ICE_simulation%domain(1)%nb))
+    if (hydra_MI2_obj%run_IGLOO) call Print_Item('IGLOO', Blocks(size(IGLOO%geoblock))//', '// &
+                                                 Count_Of(size(IGLOO%material), 'material'))
+
+  contains
+
+    function Blocks ( n ) result( t )
+      integer, intent(in) :: n
+      character(len=:), allocatable :: t
+      t = Count_Of(n, 'block')
+    end function Blocks
+
+    function Count_Of ( n, what ) result( t )
+      integer,          intent(in) :: n
+      character(len=*), intent(in) :: what
+      character(len=:), allocatable :: t
+      character(len=16) :: a
+      write(a,'(I0)') n
+      t = trim(a)//' '//what//merge('s', ' ', n /= 1)
+      t = trim(t)
+    end function Count_Of
+
+  end subroutine Report_Grids
 
 
   ! ---------------------------------------------------------------------------------------------
@@ -326,8 +357,8 @@ contains
     endif
     if ( lawsOn ) then
       !$omp parallel
-      call LawxMOSE( fine )
-      call LawxMOSE( crs )
+      call LawxMOSE( fine, asked=.true. )
+      call LawxMOSE( crs, asked=.true. )
       !$omp end parallel
       call Report_Probe( 'channels', fine, crs )
     endif
@@ -437,107 +468,117 @@ contains
 
 
   ! ---------------------------------------------------------------------------------------------
-  ! End of the run: the floor-guard count and the books closed against the gas inventory. The balances are
-  ! meaningful for a time-accurate run on a domain without boundary flux.
+  ! End of the run: the channels' limits, the floor-guard count and the books closed against the gas inventory. The
+  ! balances are meaningful for a time-accurate run on a domain without boundary flux.
   ! ---------------------------------------------------------------------------------------------
 
   subroutine Report_End ( MOSE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
-    use hydraMI2_Mod_Coupling, only: nMassLimited
+    use hydra_Config_Types_m,  only: hydra_obj_sim_param
+    use hydraMI2_Mod_Coupling, only: nMassLimited, worstShortage
+    use hydraMI2_Law_Channels, only: nLawLimited
+    use hydra_Mod_Print,       only: Print_Section, Print_Close
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
 
-    if ( nMassLimited > 0 ) then
-      write(*,*)
-      write(*,'(A,I0,A)') ' [MI2] WARNING: the consumed-species floor guard clamped ', nMassLimited, &
-        ' (cell,species) extractions: a gas species ran out where a reaction consumed it, so the reaction was '// &
-        'MASS-LIMITED, not the stoichiometry asked for'
-    endif
+    if ( nLawLimited > 0 ) write(*,'(A,I0,A)') ' [WARNING] MI2: [MI2-Channels]: ', nLawLimited, &
+      ' (species, cell, iteration) limits: the gas could not give all that the laws asked for, and the channels '// &
+      'moved less'
+    if ( nMassLimited > 0 ) write(*,'(A,I0,A,ES10.3,A)') ' [WARNING] MI2: the reaction guard scaled ', nMassLimited, &
+      ' (cell, stage) reactions down: a gas species a reaction consumes ran short, by at most ', worstShortage, &
+      ' of what it needed. The gas received no product of what it did not hold, and the condensed solver '// &
+      'lost that mass all the same'
 
-    write(*,*)
+    if ( .not. (allocated(massInjected) .or. energyAudited) ) return
+    call Print_Section( 'Balances of the run' )
+    write(*,'(A)') '   What the coupler handed the gas against what the gas gained. They close on a domain without'
+    write(*,'(A)') '   flow through its boundaries.'
+    if ( .not. hydra_obj_sim_param%time_accurate ) &
+      write(*,'(A)') '   [HYDRA-Parameters] time-accurate = false: pseudo-time integrals, not physical amounts.'
+    if ( nAuditSkipped > 0 ) write(*,'(A,I0,A)') '   [WARNING] ', nAuditSkipped, ' coupling step(s) in IGLOO''s '// &
+      'Eulerian mode are not in these totals.'
     if ( allocated(massInjected) ) call Report_Mass_Balance  ( MOSE_domain )
     if ( energyAudited )           call Report_Energy_Balance( MOSE_domain )
+    call Print_Close()
 
   end subroutine Report_End
 
 
-  !> Injected mass per species and the closed-domain balance against the change in gas mass.
+  !> The mass handed to the gas over the run, species by species, against the change of the gas's mass.
   subroutine Report_Mass_Balance ( MOSE_domain )
-    use MOSE_Advanced_Types_m, only: MOSE_domain_type
-    use hydra_Config_Types_m,  only: hydra_obj_sim_param
+    use MOSE_Advanced_Types_m,   only: MOSE_domain_type
+    use FLINT_Lib_Thermodynamic, only: species_names
+    use hydra_Mod_Print,         only: Print_Group
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
     real(R8) :: massGas1(size(massGas0)), dgas, den, floor_
+    character(len=20) :: who
     integer  :: is
 
-    write(*,*)
-    write(*,'(A)') ' [MI2] mass injected into the gas over the run [kg]'
-    if ( nAuditSkipped > 0 ) write(*,'(A,I0,A)') '   [WARNING] ', nAuditSkipped, &
-      ' coupling step(s) used the EULERIAN branch, which is mass-inert, and are excluded.'
-    if ( .not. hydra_obj_sim_param%time_accurate ) &
-      write(*,'(A)') '   (time-accurate is OFF -- these are pseudo-time integrals, not physical mass)'
-    do is = 1, size(massInjected)
-      if ( abs(massInjected(is)) > 0._R8 ) write(*,'(A,I0,A,ES14.6)') '   species ', is, ' : ', massInjected(is)
-    enddo
-    write(*,'(A,ES14.6)') '   TOTAL              : ', sum(massInjected)
-
-    ! injected vs gas gained, both measured at the same instant
+    ! handed vs gas gained, both measured at the same instant
     call Gas_Species_Mass( MOSE_domain, massGas1 )
-    write(*,*)
-    write(*,'(A)') ' [MI2] closed-domain mass balance  (valid only if NO boundary flux)'
-    write(*,'(A)') '   species        injected           gas gained         rel.err'
-    ! ignore species whose change is round-off on the total inventory
+    call Print_Group( 'Mass [kg]' )
+    write(*,'(A)') '   species              handed           gained           rel. error'
+    ! a species whose change is round-off on the total inventory is untouched
     floor_ = 1.e-12_R8 * max(sum(abs(massGas0)), tiny(1._R8))
     do is = 1, size(massGas1)
+      write(who,'(I0,1X,A)') is, trim(adjustl(species_names(is)))
       dgas = massGas1(is) - massGas0(is)
       den  = max(abs(massInjected(is)), abs(dgas))
       if ( den <= floor_ ) then
-        write(*,'(A,I0,A)') '   ', is, '   (untouched; change is round-off on the inventory)'
+        write(*,'(3X,A,T24,A)') who, 'untouched'
       else
-        write(*,'(A,I0,A,ES16.6,A,ES16.6,A,ES11.3)') '   ', is, '   ', massInjected(is), &
-              '   ', dgas, '   ', abs(dgas-massInjected(is))/den
+        write(*,'(3X,A,T22,ES16.8,1X,ES16.8,3X,ES11.3)') who, massInjected(is), dgas, abs(dgas-massInjected(is))/den
       endif
     enddo
-    write(*,*)
+    write(*,'(3X,A,T22,ES16.8)') 'total', sum(massInjected)
 
   end subroutine Report_Mass_Balance
 
 
-  !> Energy bookkeeping (datum-blind) and the enthalpy-datum diagnostic.
+  !> The energy handed to the gas against its gain (datum-blind), and the gas's mass-weighted temperature with what the
+  !  enthalpy-datum correction accounts for.
   subroutine Report_Energy_Balance ( MOSE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
-    use hydra_Config_Types_m,  only: hydra_obj_sim_param
+    use hydra_Mod_Print,       only: Print_Group, Print_Item, Print_More
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
     real(R8) :: enGas1, Tgas1, mGas1, cvGas1, den
 
     call Gas_Total_Energy    ( MOSE_domain, enGas1 )
     call Gas_Mean_Temperature( MOSE_domain, Tgas1, mGas1, cvGas1 )
-    write(*,*)
-    write(*,'(A)') ' [MI2] closed-domain ENERGY bookkeeping  (valid only if NO boundary flux)'
-    if ( .not. hydra_obj_sim_param%time_accurate ) &
-      write(*,'(A)') '   (time-accurate is OFF -- pseudo-time integral, not physical energy)'
-    if ( nAuditSkipped > 0 ) write(*,'(A,I0,A)') '   [WARNING] ', nAuditSkipped, ' coupling step(s) used the '// &
-      'EULERIAN branch and are NOT in these totals: the balance below is incomplete'
-    write(*,'(A,ES16.8)') '   handed to gas  (sourceEn + datum) [J] : ', energyInjected
-    write(*,'(A,ES16.8)') '     of which the datum correction   [J] : ', energyDatumPart
-    write(*,'(A,ES16.8)') '   gas total energy gained          [J] : ', enGas1 - enGas0
+    call Print_Group( 'Energy [J]' )
+    call Print_Item( 'Handed', Num(energyInjected) )
+    call Print_Item( 'of which the datum correction', Num(energyDatumPart) )
+    call Print_Item( 'Gas gained', Num(enGas1 - enGas0) )
     den = max(abs(energyInjected), abs(enGas1-enGas0))
-    if (den > 0._R8) write(*,'(A,ES11.3)') '   rel.err (bookkeeping only, datum-blind) : ', &
-                                           abs((enGas1-enGas0) - energyInjected)/den
+    if (den > 0._R8) call Print_Item( 'Rel. error', Num(abs((enGas1-enGas0) - energyInjected)/den, '(ES11.3)') )
 
-    write(*,*)
-    write(*,'(A)') ' [MI2] enthalpy-datum diagnostic'
-    write(*,'(A,F12.6,A,F12.6,A,ES11.3)') '   mass-weighted gas T:  ', Tgas0, ' -> ', Tgas1, '   delta = ', Tgas1-Tgas0
+    call Print_Group( 'Gas temperature, mass-weighted [K]' )
+    call Print_Item( 'Start, end', Num(Tgas0, '(F14.6)')//' -> '//Num(Tgas1, '(F14.6)') )
+    call Print_Item( 'Change', Num(Tgas1 - Tgas0, '(ES11.3)') )
     if ( abs(energyDatumPart) > 0._R8 .and. mGas1*cvGas1 > 0._R8 ) then
-      write(*,'(A,F12.4,A,ES12.4)') '   mass-weighted frozen cv [J/kg/K] : ', cvGas1, '   gas mass [kg] : ', mGas1
-      write(*,'(A,ES16.8)') '   energy the gas would have received WITHOUT it [J] : ', energyInjected - energyDatumPart
-      write(*,'(A,F12.6)')  '   => predicted delta-T without the correction  [K] : ', &
-                            (Tgas1-Tgas0) - energyDatumPart/(mGas1*cvGas1)
-      write(*,'(A)') '   (at a FIXED evaporated mass: a run with datum-correction = false evaporates another; the '// &
-                     'invariant is the per-kg offset printed at setup)'
+      call Print_Item( 'Frozen cv [J/(kg K)]', Num(cvGas1, '(F14.4)') )
+      call Print_Item( 'Gas mass [kg]', Num(mGas1, '(ES12.4)') )
+      call Print_Item( 'Energy without the datum [J]', Num(energyInjected - energyDatumPart) )
+      call Print_Item( 'Change without the datum', Num((Tgas1-Tgas0) - energyDatumPart/(mGas1*cvGas1), '(F14.6)') )
+      call Print_More( '(at the same evaporated mass: the invariant is the offset per kg printed at set-up)' )
     endif
-    write(*,*)
+
+  contains
+
+    function Num ( x, fmt ) result( t )
+      real(R8),                   intent(in) :: x
+      character(len=*), optional, intent(in) :: fmt
+      character(len=:), allocatable :: t
+      character(len=32) :: a
+      if (present(fmt)) then
+        write(a, fmt) x
+      else
+        write(a,'(ES16.8)') x
+      endif
+      t = trim(adjustl(a))
+    end function Num
 
   end subroutine Report_Energy_Balance
 

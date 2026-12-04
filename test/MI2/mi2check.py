@@ -106,22 +106,53 @@ def species(inp):
     return [l.split()[0] for l in open(inp + 'gas-phase.txt').read().split('\n')[1:] if l.strip()]
 
 
-def balance(txt, names):
-    """{species: kg the gas gained} of the closed-domain mass balance."""
-    m = re.search(r'closed-domain mass balance.*?\n.*?\n((?:\s+\d+\s+.*\n)+)', txt)
+def books(txt):
+    """The run's balances, as the log's section 'Balances of the run' prints them (hydra_MI2, Report_End):
+      mass    {index: (name, handed, gained, rel.err)} [kg], None for an untouched species; total: handed in all
+      energy  {'handed', 'datum', 'gained', 'rel'} [J]
+      T       (start, end) mass-weighted gas temperature [K]; cv [J/(kg K)], mgas [kg] when the datum is printed
+    Absent parts are absent keys; a log without the section gives {}."""
     out = {}
-    for l in (m.group(1).split('\n') if m else []):
-        f = l.split()
-        if len(f) == 4 and f[0].isdigit():
-            out[names[int(f[0]) - 1]] = float(f[2])
+    if 'Balances of the run' not in txt:
+        return out
+    sec = txt.split('Balances of the run', 1)[1].split('\n =====', 2)
+    sec = sec[1] if len(sec) > 1 else sec[0]
+    group = None
+    for line in sec.split('\n'):
+        f = line.split()
+        if not f:
+            continue
+        if not line.startswith('   '):
+            group = line.strip()
+            continue
+        if group == 'Mass [kg]' and f[0].isdigit():
+            out.setdefault('mass', {})[int(f[0])] = None if f[2] == 'untouched' else \
+                (f[1], float(f[2]), float(f[3]), float(f[4]))
+        elif group == 'Mass [kg]' and f[0] == 'total':
+            out['total'] = float(f[1])
+        elif group == 'Energy [J]':
+            key = {'Handed': 'handed', 'of': 'datum', 'Gas': 'gained', 'Rel.': 'rel'}.get(f[0])
+            if key:
+                out.setdefault('energy', {})[key] = float(f[-1])
+        elif group and group.startswith('Gas temperature'):
+            if f[0] == 'Start,':
+                out['T'] = (float(f[2]), float(f[4]))
+            elif f[0] == 'Frozen':
+                out['cv'] = float(f[-1])
+            elif f[:2] == ['Gas', 'mass']:
+                out['mgas'] = float(f[-1])
     return out
 
 
+def balance(txt, names):
+    """{species: kg the gas gained} of the run's mass balance (books); an untouched species has no entry."""
+    return {names[i - 1]: row[2] for i, row in books(txt).get('mass', {}).items() if row is not None}
+
+
 def energy_books(txt):
-    """(handed to the gas, the gas's total energy gained) [J] of the closed-domain energy bookkeeping."""
-    a = re.search(r'handed to gas .*?:\s+(\S+)', txt)
-    b = re.search(r'gas total energy gained .*?:\s+(\S+)', txt)
-    return (float(a.group(1)), float(b.group(1))) if a and b else (None, None)
+    """(handed to the gas, the gas's total energy gained) [J] of the run's energy balance (books)."""
+    e = books(txt).get('energy', {})
+    return (e['handed'], e['gained']) if 'handed' in e and 'gained' in e else (None, None)
 
 
 def ice_dt(txt):
@@ -153,17 +184,24 @@ def at(rows, T):
     return rows[lo] if T == lo else rows[lo] + (rows[lo + 1.0] - rows[lo]) * (T - lo)
 
 
-def records(path, material):
-    """The records of a material in a products.txt (material <name> <kind> <terms> <datum> <h298> [tail], then the
-    terms): {kind: {'gas': {species: nu}, 'h298', 'tail'}}. The tail: product, nu, h298 (and phase of a generated
-    product) of a combustion, carry or release."""
-    lines = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
-    out = {}
-    for i, f in enumerate(lines):
-        if f[0] == 'material' and f[1] == material:
-            n = int(f[3])
-            out[f[2]] = {'h298': float(f[5]), 'tail': f[6:],
-                         'gas': {t[0]: float(t[1]) for t in lines[i + 1:i + 1 + n]}}
+def reactions(path, material):
+    """The reactions of a material in a coupling file, {process: {'h298': its enthalpy [J/kg] or None, 'gas': {species:
+    kg/kg}, 'oxidiser': {species: weight}, 'product': (material, kg/kg, h298, the phase it is born in or None when the
+    drop carries it), or None}}."""
+    out, cur = {}, None
+    for line in open(path):
+        f = line.split()
+        if not f or f[0].startswith('#'):
+            continue
+        keys = dict(t.split('=', 1) for t in f[1:] if t.startswith(('h298=', 'phase=')))
+        if f[0] == 'reaction':
+            cur = {'h298': float(keys['h298']) if 'h298' in keys else None, 'gas': {}, 'oxidiser': {}, 'product': None}
+            if f[1] == material:
+                out[f[2]] = cur
+        elif cur is not None and f[0] in ('gas', 'oxidiser'):
+            cur[f[0]][f[1]] = float(f[2])
+        elif cur is not None and f[0] in ('generated', 'carried'):
+            cur['product'] = (f[1], float(f[2]), float(keys['h298']), keys.get('phase'))
     return out
 
 
@@ -217,6 +255,45 @@ def family(cols, vol, fam, H, h298):
     E = sum(r[c] * vol[c] * (h298 + at(H, T[c]) - at(H, T_REF) + 0.5 * sum(q[c] ** 2 for q in U)) for c in full)
     N = sum(cols['n_p' + s][c] * vol[c] for c in full) if 'n_p' + s in cols else 0.0
     return {'M': M, 'P': P, 'E': E, 'N': N, 'cells': full}
+
+
+def shared_books(run, families):
+    """The books of a run that advances MOSE and ICE together, from the state of each solver and not from the coupler's
+    own: {'t', 'steps', 'dt': [every step], 'drops0', 'drops1': family() of the sum of ICE's families at the start and
+    at the end, 'gas_P', 'gas_E': what the gas gained (momentum along x, energy), 'gas_M': the species it gained}. The
+    drops' energies are on the gas's scale. families: {family: (its zone of part-properties.dat, its enthalpy at T_REF)}."""
+    inp = run + '/INPUT/'
+    txt = read_log(run + '/run.log')
+    st = report(txt)
+    H = zones(inp + 'part-properties.dat', 3)
+    a, vol = ic_field(inp + 'part-ic.tec')
+    b, _ = field(run + '/OUTPUT/part-field.tec')
+
+    def drops(cols):
+        out = {'M': 0.0, 'P': [0.0, 0.0, 0.0], 'E': 0.0}
+        for f, (zone, h298) in families.items():
+            q = family(cols, vol, f, H[zone], h298)
+            out['M'] += q['M']
+            out['P'] = [x + y for x, y in zip(out['P'], q['P'])]
+            out['E'] += q['E']
+        return out
+
+    mom = [[float(x) for x in l.split()[2:]] for l in txt.split('\n') if l.startswith(' [MI2-report] gas-momentum')]
+    return {'t': st[-1]['t1'], 'steps': len(st), 'dt': [s['t1'] - s['t0'] for s in st],
+            'drops0': drops(a), 'drops1': drops(b), 'gas_P': mom[-1][3] - mom[0][0],
+            'gas_E': st[-1]['E1'] - st[0]['E0'], 'gas_M': balance(txt, species(inp))}
+
+
+def history_times(path):
+    """The iteration and time of every row of a solver's residual history."""
+    rows = []
+    for line in open(path):
+        f = line.split()
+        try:
+            rows.append((int(f[0]), float(f[1])))
+        except (ValueError, IndexError):
+            pass
+    return rows
 
 
 def outloc(path):

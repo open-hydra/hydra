@@ -1,2 +1,2 @@
-condensed-dispersed modeling=eulerian
-A 1 combustion=Beckstead
+condensed-dispersed
+A 1 emissivity=0 latent-heat=0 k-liq=0 mu-liq=0 vapour-molar-mass=0 vapour-specific-heat=0 boiling-temperature=0 boiling-pressure=0 lewis-number=0 alpha-e=0 q-comb=1000000 T-burn=0 K-burn=6.95e-07 n-burn=1.8 beta-part=0.3 T-ign=290 d-stop=1e-06 d-burnout=0 d-gen=0 T-melt=0 h-fus=0 cp-solid=0 T-nuc=0

@@ -58,6 +58,22 @@ function(add_fortran_executable_from_dirs TARGET_NAME)
 endfunction()
 
 
+# The commit of each repository an executable is built from (NAMES, comma-separated, in order), written again at every
+# build into the module hydra_Build_Stamp, which the header of the run prints
+function(hydra_build_stamp TARGET_NAME NAMES)
+    set(STAMP ${CMAKE_BINARY_DIR}/generated/${TARGET_NAME}_Build_Stamp.f90)
+    set(STAMP_CMD ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${STAMP} "-DNAMES=${NAMES}"
+                  -DDIR_ORION=${orion_SOURCE_DIR} -DDIR_OSLO=${oslo_SOURCE_DIR} -DDIR_FLINT=${flint_SOURCE_DIR}
+                  -DDIR_MOSE=${HYDRA_MOSE_DIR} -DDIR_ICE=${HYDRA_ICE_DIR} -DDIR_IGLOO=${HYDRA_IGLOO_DIR}
+                  -DDIR_FUSS=${HYDRA_FUSS_DIR} -DDIR_ARES=${HYDRA_ARES_DIR}
+                  -P ${CMAKE_SOURCE_DIR}/src/app/common/Build_Stamp.cmake)
+    execute_process(COMMAND ${STAMP_CMD})
+    add_custom_target(${TARGET_NAME}_stamp COMMAND ${STAMP_CMD} BYPRODUCTS ${STAMP} VERBATIM)
+    target_sources(${TARGET_NAME} PRIVATE ${STAMP})
+    add_dependencies(${TARGET_NAME} ${TARGET_NAME}_stamp)
+endfunction()
+
+
 # -------------------------------------------------------------------------------------
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
@@ -71,6 +87,7 @@ if(EXE_NAME STREQUAL "MF")
             ${CMAKE_SOURCE_DIR}/src/app/common/config
             ${CMAKE_SOURCE_DIR}/src/app/MF
         LIBS FUSSL MOSEL FiNeR)
+    hydra_build_stamp(hydra_MF "hydra,MOSE,FUSS,ORION,OSLO,FLINT,FiNeR")
 ENDIF()
 
 # hydra-AF
@@ -82,6 +99,7 @@ if(EXE_NAME STREQUAL "AF")
             ${CMAKE_SOURCE_DIR}/src/app/common/config
             ${CMAKE_SOURCE_DIR}/src/app/AF
         LIBS FUSSL ARESL FiNeR)
+    hydra_build_stamp(hydra_AF "hydra,ARES,FUSS,ORION,OSLO,FLINT,FiNeR")
 ENDIF()
 
 # hydra-MI2
@@ -98,14 +116,5 @@ if(EXE_NAME STREQUAL "MI2")
         LIBS MOSEL ICEL IGLOOL ORION FiNeR
         EXCLUDE Mod_Timers.f90 hydra_cycles.c)
 
-    # The commit of each repository the executable is built from, written again at every build
-    set(MI2_STAMP ${CMAKE_BINARY_DIR}/generated/MI2_Build_Stamp.f90)
-    set(MI2_STAMP_CMD ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${MI2_STAMP}
-                      -DDIR_ORION=${orion_SOURCE_DIR} -DDIR_OSLO=${oslo_SOURCE_DIR} -DDIR_FLINT=${flint_SOURCE_DIR}
-                      -DDIR_MOSE=${HYDRA_MOSE_DIR} -DDIR_ICE=${HYDRA_ICE_DIR} -DDIR_IGLOO=${HYDRA_IGLOO_DIR}
-                      -P ${CMAKE_SOURCE_DIR}/src/app/MI2/MI2_Build_Stamp.cmake)
-    execute_process(COMMAND ${MI2_STAMP_CMD})
-    add_custom_target(hydra_MI2_stamp COMMAND ${MI2_STAMP_CMD} BYPRODUCTS ${MI2_STAMP} VERBATIM)
-    target_sources(hydra_MI2 PRIVATE ${MI2_STAMP})
-    add_dependencies(hydra_MI2 hydra_MI2_stamp)
+    hydra_build_stamp(hydra_MI2 "hydra,MOSE,ICE,IGLOO,ORION,OSLO,FLINT,FiNeR")
 ENDIF()

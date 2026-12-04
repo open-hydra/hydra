@@ -7,7 +7,7 @@ the gas.
 RUN_DIR holds input.ini, INPUT/ and OUTPUT/ of the run; LOG is its log with the [MI2-report] lines (default
 RUN_DIR/run.log).
 
-The case: a closed box of N2 whose drops burn (combustion = Beckstead) into that species (a-n2.yaml). The record of INPUT/part-products.txt is "formation" in both. Every stream burns out inside
+The case: a closed box of N2 whose drops burn (combustion = Beckstead) into that species (a-n2.yaml). Its reaction is in INPUT/part-coupling.txt. Every stream burns out inside
 the box and inside time-end, so everything it carries in ends in the gas, whatever the burning law does on the way
 (the share beta-part of the heat that the law leaves on the drop returns with it). Closed forms, from input.ini and
 the INPUT files, per stream of mass flow mdot injected at u_inj and T0 (h_c the material's enthalpy table of
@@ -25,7 +25,7 @@ and Fx = SUM mdot u_inj to within r (the residue ends at the gas's speed).
 The word "law" as fourth argument checks the law itself on a run whose time-end falls inside the burn and whose
 drops enter almost at rest: the diameter of each parcel at the end of the first sweep (the gas still at its initial
 state), against
-  Beckstead   d^n = d0^n - K-burn X-eff t
+  Beckstead   d^n = d0^n - K-burn X t, X = 1 (N2 alone)
   direct      d^2 = d0^2 - K t,  K = 4 Nu k_g ln(1 + B) / (rho c_pg),  B = (c_pg (T_g - T_p) + q) / L_v,  Nu = 2
               (Ranz-Marshall at the injection speed is above 2 by 0.6 Re^1/2 Pr^1/3: the tolerance), T_p held.
 D6 (a gas of one species G, which the record gives) is the warming of the rigid box by the first law, with the
@@ -45,8 +45,6 @@ sys.path.insert(0, os.path.join(here, '..', '..'))
 import mi2check as eb      # test/MI2/mi2check.py: read_ini, values, read_report
 
 TOL_RATE = 1e-12    # D1  M, Fx and Q of the report against the closed forms (telescoped sums: round-off)
-TOL_REC = 1e-10     # D1  the same for a capped material handed whole to the gas (residue = off): its mass is the sum
-#                         of three rows of the products file, which prints eleven figures (3e-12 measured)
 TOL_EN = 1e-5       # D2  E1 - E0 = Q (t1 - t0) per block, against the larger of Q and the heat-of-reaction rate
 #                         Q_r M: igloo-evap's E3 tolerance (MOSE's energy round trip loses about 1e-10 J per block)
 TOL_BOOK_M = 1e-9   # D3  the coupler's closed-domain mass balance (the gas gains 1e-4 of its mass: round-off 1e-12)
@@ -104,15 +102,6 @@ def at(rows, T, col):
     return rows[lo][col] + (rows[lo + 1.0][col] - rows[lo][col]) * (T - lo)
 
 
-def record(path, material):
-    """The combustion record of a material in <phase>products.txt: (energy word, h298, {species: nu_mass})."""
-    lines = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
-    for i, f in enumerate(lines):
-        if f[0] == 'material' and f[1] == material and f[2] == 'combustion':
-            return f[4], float(f[5]), {g[0]: float(g[1]) for g in lines[i + 1:i + 1 + int(f[3])]}
-    eb.die('no combustion record of %s in %s' % (material, path))
-
-
 def outloc(path):
     """{ID: (T, t, d)} of the end records of a part-outloc file."""
     out = {}
@@ -137,12 +126,11 @@ def law(run, ini, material, model, d0, rho):
     for i, d in enumerate(d0):
         Te, te, de = end[i + 1]
         if model == 'Beckstead':
-            n, KX = float(g.get('n-burn', 1.8)), float(g['K-burn']) * float(g.get('X-eff', 1.0))
+            n, KX = float(g.get('n-burn', 1.8)), float(g['K-burn'])   # X = 1: a gas of one species
             d_an = (d ** n - KX * te) ** (1.0 / n)
             k_meas, tol = (d ** n - de ** n) / te, TOL_LAW
         else:
-            p = ini.get('IGLOO-Properties', {})
-            Lv, Tb, q = float(p.get('Lv')), float(g.get('T-burn', p.get('boiling-temperature'))), float(g['q-comb'])
+            Lv, Tb, q = float(ini['IGLOO-Phase']['latent-heat']), float(g['T-burn']), float(g['q-comb'])
             tt, _ = zones(os.path.join(run, 'INPUT', 'gas-transport.dat'))
             th, _ = zones(os.path.join(run, 'INPUT', 'gas-thermo.dat'))
             sp = ini['GPB-Phase1']['species'].split()[0]
@@ -159,7 +147,7 @@ def law(run, ini, material, model, d0, rho):
         worst, kmean = max(worst, e), kmean + k_meas / len(d0)
         (ok if e <= tol and d_an < 0.95 * d else ko)(
             'L  parcel %d at t %.9e s: d %.6e m vs the law %.9e m, rel.err %.2e (tol %.1e)' % (i + 1, te, de, d_an, e, tol))
-    print('      twin: law constant %.9e (Beckstead: K-burn X-eff [m^n/s]; direct: K [m2/s]) from the diameters at time-end' % kmean)
+    print('      twin: law constant %.9e (Beckstead: K-burn X [m^n/s]; direct: K [m2/s]) from the diameters at time-end' % kmean)
     print('== check.py: %d passed, %d failed' % (npass, nfail))
     sys.exit(0 if nfail == 0 else 1)
 
@@ -174,16 +162,19 @@ def main():
     T0 = eb.values(ini, 'IGLOO-BC', 'temp0', n)
     material = ini['GPB-Phase2'].get('material', 'A').split()[0]
     species = ini['GPB-Phase1']['species'].split()
-    energy, h298, nu = record(os.path.join(run, 'INPUT', 'part-products.txt'), material)
-    model = ini['GPB-Phase2'].get('combustion', 'none').split()[0]
+    comb = eb.reactions(os.path.join(run, 'INPUT', 'part-coupling.txt'), material).get('combustion')
+    if comb is None:
+        eb.die('part-coupling.txt has no combustion reaction of %s' % material)
+    h298, nu = comb['h298'], comb['gas']
+    model = ini['IGLOO-Physics'].get('combustion', 'none').split()[0]
     (ok if model in ('Beckstead', 'direct') else ko)('C  the material burns with combustion = %s' % model)
     d0 = eb.values(ini, 'IGLOO-BC', 'diam', n)
     if 'law' in sys.argv[2:]:
         law(run, ini, material, model, d0, float(ini['GPB-Phase2']['rho']))
     d_res = float(ini['GPB-Phase2'].get('d-stop', 0.0))
-    (ok if energy == 'formation' and all(s in species for s in nu) else ko)(
-        'C  the record of %s is "%s" and its species (%s) are species of the gas (%s)'
-        % (material, energy, ' '.join(nu), ' '.join(species)))
+    (ok if nu and all(s in species for s in nu) else ko)(
+        'C  the species of the reaction of %s (%s) are species of the gas (%s)'
+        % (material, ' '.join(nu), ' '.join(species)))
 
     ptab, pnames = zones(os.path.join(run, 'INPUT', 'part-properties.dat'))
     hcol = [i for i, v in enumerate(pnames) if v.startswith('Enthalpy')][0]
@@ -196,9 +187,6 @@ def main():
     dh = h298 - at(hc, T_REF, hcol)
     Qr = h298 - sum(nu[s] * hgas[s] for s in nu)
     r, Tend, tol_m, tol_f = [0.0] * n, list(T0), TOL_RATE, TOL_RATE
-    if any(l.split()[:3] == ['material', material, 'cap'] for l in open(os.path.join(run, 'INPUT', 'part-products.txt'))) \
-            and 'xi-cap' in ini['GPB-Phase2']:
-        tol_m = TOL_REC
     if d_res > 0.0:
         # the end records of the sweep whose sources the last report carries: the k-th block with sources runs on
         # sweep k (part-outloc-<m>.dat is sweep 1, part-outloc-<m>-sweep<i>.dat sweep i + 1)
@@ -253,22 +241,21 @@ def main():
         'max(Q, Q_r M) (t1 - t0) (tol %.0e)' % (nblocks, wabs, worst['E'], TOL_EN))
 
     txt = open(log, errors='replace').read()
-    m = re.search(r'closed-domain mass balance.*?\n.*?\n\s+1\s+\S+\s+\S+\s+(\S+)', txt)
-    e = re.search(r'rel\.err \(bookkeeping only, datum-blind\) :\s+(\S+)', txt)
-    if not m or not e:
+    bk = eb.books(txt)
+    r1, e1 = bk.get('mass', {}).get(1), bk.get('energy', {}).get('rel')
+    if r1 is None or e1 is None:
         ko('D3 the log carries no closed-domain mass balance or energy bookkeeping')
     else:
-        (ok if float(m.group(1)) <= TOL_BOOK_M else ko)('D3 closed-domain mass balance of species 1: rel.err %.3e (tol %.0e)'
-                                                        % (float(m.group(1)), TOL_BOOK_M))
-        (ok if float(e.group(1)) <= TOL_BOOK_E else ko)('D3 closed-domain energy bookkeeping: rel.err %.3e (tol %.0e)'
-                                                        % (float(e.group(1)), TOL_BOOK_E))
+        (ok if r1[3] <= TOL_BOOK_M else ko)('D3 closed-domain mass balance of species 1: rel.err %.3e (tol %.0e)'
+                                            % (r1[3], TOL_BOOK_M))
+        (ok if e1 <= TOL_BOOK_E else ko)('D3 closed-domain energy bookkeeping: rel.err %.3e (tol %.0e)' % (e1, TOL_BOOK_E))
     (ok if abs(M_an * Qr) >= 0.1 * abs(Q_dry) else ko)(
         'D4 non-vacuity: the heat of reaction is %.3f of the energy the gas receives without it' % (abs(M_an * Qr) / abs(Q_dry)))
     if True:
         # the species of the record: every row of the closed-domain mass balance, and the ratio of the masses handed
-        rows = re.findall(r'^\s+(\d+)\s+(-?\d\.\d+E[+-]\d+)\s+(-?\d\.\d+E[+-]\d+)\s+(\d\.\d+E[+-]\d+)\s*$', txt, re.M)
-        inj = {int(r[0]): float(r[1]) for r in rows}
-        werr = max([float(r[3]) for r in rows] or [1.0])
+        rows = {i: r for i, r in bk.get('mass', {}).items() if r is not None}
+        inj = {i: r[1] for i, r in rows.items()}
+        werr = max([r[3] for r in rows.values()] or [1.0])
         (ok if len(rows) == len(nu) and werr <= TOL_BOOK_M else ko)(
             'D4 the %d species of the record close in the mass balance: worst rel.err %.3e (tol %.0e)' % (len(rows), werr, TOL_BOOK_M))
         order = sorted(nu, key=lambda s: -nu[s])
@@ -277,26 +264,23 @@ def main():
             judge('D4 species', a / b, nu[order[0]] / nu[order[-1]], 1e-6, 'mass produced / mass consumed (seven printed figures each) vs the row (%s / %s)'
                   % (order[0], order[-1]))
         # the heat of reaction warms the gas: the log's mass-weighted temperatures, frozen c_v and gas mass
-        g = re.search(r'mass-weighted gas T:\s+(\S+)\s+->\s+(\S+)', txt)
-        h = re.search(r'mass-weighted frozen cv \[J/kg/K\] :\s+(\S+)\s+gas mass \[kg\] :\s+(\S+)', txt)
         t_src = sum(s_['t1'] - s_['t0'] for s_ in steps)
         if len(species) == 1:
             pass        # a gas of one species: D6, the first law, in place of this estimate with a frozen c_v
-        elif not g or not h:
+        elif 'T' not in bk or 'cv' not in bk:
             ko('D5 the log carries no gas temperature diagnostic')
         else:
-            warm = float(h.group(2)) * float(h.group(1)) * (float(g.group(2)) - float(g.group(1)))
+            warm = bk['mgas'] * bk['cv'] * (bk['T'][1] - bk['T'][0])
             judge('D5 heat of reaction', warm, Qr * M_an * t_src, TOL_WARM,
-                  'm_gas c_v dT vs Q_r M t (Q_r %.6e J/kg, dT %.3f K)' % (Qr, float(g.group(2)) - float(g.group(1))))
+                  'm_gas c_v dT vs Q_r M t (Q_r %.6e J/kg, dT %.3f K)' % (Qr, bk['T'][1] - bk['T'][0]))
 
     if len(species) == 1:
-        g = re.search(r'mass-weighted gas T:\s+(\S+)\s+->\s+(\S+)', txt)
-        h = re.search(r'mass-weighted frozen cv \[J/kg/K\] :\s+(\S+)\s+gas mass \[kg\] :\s+(\S+)', txt)
-        if not g or not h:
+        bk = eb.books(txt)
+        if 'T' not in bk or 'cv' not in bk:
             ko('D6 the log carries no gas temperature diagnostic')
         else:
             # the gas mass and the frozen c_v of the log are those of the final state
-            Tg0, Tg1, cv, m1 = float(g.group(1)), float(g.group(2)), float(h.group(1)), float(h.group(2))
+            (Tg0, Tg1), cv, m1 = bk['T'], bk['cv'], bk['mgas']
             sp = species[0]
             Rg = at(gtab[sp], Tg1, 1) - cv
             t_src = sum(s_['t1'] - s_['t0'] for s_ in steps)

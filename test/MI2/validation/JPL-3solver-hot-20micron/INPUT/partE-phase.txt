@@ -1,2 +1,2 @@
-condensed-dispersed modeling=eulerian
-A 1 solidification=on T-melt=2327 h-fus=1090000 T-nuc=2227 cp-solid=1360
+condensed-dispersed
+A 1 emissivity=0 latent-heat=0 k-liq=0 mu-liq=0 vapour-molar-mass=0 vapour-specific-heat=0 boiling-temperature=0 boiling-pressure=0 lewis-number=0 alpha-e=0 q-comb=0 T-burn=0 K-burn=0 n-burn=0 beta-part=0 T-ign=0 d-stop=0 d-burnout=0 d-gen=0 T-melt=2327 h-fus=1090000 cp-solid=1360 T-nuc=2227

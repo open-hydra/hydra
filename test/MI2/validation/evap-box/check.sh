@@ -31,7 +31,8 @@ t0=$(date +%s)
 M=$H/test/MI2
 rm -rf "$T/igloo-evap-ord2-src"; mkdir -p "$T/igloo-evap-ord2-src"
 cp -rL "$M/cases/igloo-evap/INPUT" "$M/cases/igloo-evap/MESH" "$M/cases/igloo-evap/input.ini" "$T/igloo-evap-ord2-src/"
-sed -i 's/^gas-order   = 1$/gas-order   = 2/' "$T/igloo-evap-ord2-src/input.ini"
+sed -i 's/^gas-order *= 1$/gas-order = 2/' "$T/igloo-evap-ord2-src/input.ini"
+grep -q '^gas-order = 2$' "$T/igloo-evap-ord2-src/input.ini" || { echo "FAIL  gas-order = 2 could not be set"; exit 1; }
 for c in evap-box igloo-evap-ord2 igloo-evap igloo-evap-sa; do
   case $c in
     evap-box)        src=$M/validation/evap-box;;

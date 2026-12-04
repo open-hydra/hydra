@@ -23,8 +23,8 @@ txt = m.read_log(run + '/run.log')
 n = len(ini['IGLOO-BC']['y'].split())
 mdot = m.values(ini, 'IGLOO-BC', 'mdot', n)
 
-rec = m.records(inp + 'part-products.txt', 'A')
-m.claim(rec.get('evaporation', {}).get('gas') == {'H2O': 1.0}, 'E0 the record: A -> H2O, 1 kg per kg (%s)' % rec)
+rec = m.reactions(inp + 'part-coupling.txt', 'A')
+m.claim(rec.get('evaporation', {}).get('gas') == {'H2O': 1.0}, 'E0 the reaction: A -> H2O, 1 kg per kg (%s)' % rec)
 
 steps = [s for s in m.report(txt) if 'M' in s and s['t1'] > s['t0']]
 m.claim(len(steps) >= 3, 'E0 %d blocks with sources' % len(steps))

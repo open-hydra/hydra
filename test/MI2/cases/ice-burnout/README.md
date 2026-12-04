@@ -1,10 +1,7 @@
 # ice-burnout — an ICE material that burns out
 
-`test/MI2/cases/ice-burn-box-beckstead` without a residue: the material's row of the models file carries no `d-stop`, and
-`d-burnout = 3.0e-6`. A
-drop burns on the d^n law until it is at or below 3 µm; what is left of the drops of a cell is then stored by ICE
-(mass, momentum, energy) and handed whole to the gas over the next MOSE block, and the cell is empty. `MESH/` and
-`INPUT/` are `test/MI2/cases/ice-burn-box-beckstead`'s but for `INPUT/part-models.txt`.
+`ice-burn`'s cloud burning with Beckstead and without a residue: no `d-stop`, and `d-burnout = 3.0e-6`. A drop burns on the d^n law until it is at or below 3 µm; what is left of the drops of a cell is then stored by ICE
+(mass, momentum, energy) and handed whole to the gas over the next MOSE block, and the cell is empty.
 
 ## The case
 
@@ -18,7 +15,7 @@ removal.
 
 The cloud ends empty, so what it held is what its sources handed, whatever the law, the drag and the heat exchange
 do on the way. With `M_j`, `F_j`, `Q_j` the rates printed after ICE step `j`, `dt` the step, `V` the box volume,
-`m0 = rho_p V` the mass of the cloud, `h298` the enthalpy of the record of `INPUT/part-products.txt` and `R_M`,
+`m0 = rho_p V` the mass of the cloud, `h298` the enthalpy of the reaction of `INPUT/part-coupling.txt` and `R_M`,
 `R_F`, `R_Q` what the removal took out, stored (`ice-removed-stored`) or handed by a MOSE block
 (`ice-removed-delivered`):
 

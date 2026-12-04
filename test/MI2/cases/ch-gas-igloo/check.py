@@ -46,11 +46,9 @@ dH2O = m.balance(txt, names)['H2O'] - m.balance(txt0, names)['H2O']
 m.judge('A3 gas H2O', dH2O, lost, 1e-6, 'gained (with - without) vs SUM channels-to-gas dt',
         scale=m.balance(txt, names)['H2O'])
 
-for l in txt.split('closed-domain mass balance')[1].split('\n')[2:]:
-    f = l.split()
-    if len(f) != 4 or not f[0].isdigit():
-        break
-    m.judge('A4 mass ' + names[int(f[0]) - 1], float(f[2]), float(f[1]), 1e-6, 'gas gained vs handed')
+for i, row in sorted(m.books(txt).get('mass', {}).items()):
+    if row is not None:
+        m.judge('A4 mass ' + names[i - 1], row[2], row[1], 1e-6, 'gas gained vs handed')
 handed, gained = m.energy_books(txt)
 handed0, gained0 = m.energy_books(txt0)
 E_gas = abs(m.report(txt)[0]['E0'])

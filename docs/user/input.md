@@ -76,6 +76,14 @@ is the number of values of `MOSE-iter` (see [Multiphase Coupling](mi2.md#couplin
 In `hydra-MI2`, `time-accurate` only labels the end-of-run balances: MOSE and ICE take their time mode from
 `[MOSE-Numerics]` and `[ICE-Numerics]`.
 
+In `hydra-MF`, `time-accurate = true` makes MOSE and FUSS take one time step together, the smaller of the two
+solvers' steps; the step that reaches `time-threshold` is cut there. With the **same RK2 or RK3** as `time-scheme` in
+`[MOSE-Numerics]` and `[FUSS-Numerics]`, they take it **stage by stage**: before each stage the coupled walls are set
+from the stage's state of both, so the step has the scheme's order for the coupled problem (halving the step divides
+the error by 4 or 8). With `euler`, or different schemes, FUSS takes its whole step and then MOSE, and the coupling is
+first order. Stage by stage needs one grid level, no multigrid cycle, no multirate stepping and no Strang splitting
+of MOSE's chemistry: a run with one of them stops with a message.
+
 ### `[HYDRA-IO]`
 
 Coupling-output and runtime reload settings.

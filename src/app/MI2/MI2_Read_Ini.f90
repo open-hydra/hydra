@@ -8,6 +8,7 @@ module hydraMI2_Read_Ini
   private
   public :: Read_Inifile_MI2, Read_Inifile_MI2_Runtime
   public :: Check_MOSE_Grid_Levels, Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter
+  public :: Report_Schedule
 
 contains
 
@@ -43,8 +44,6 @@ contains
 
     call Normalize_MI2_Params()
 
-    call Report_Schedule()
-
     ! Multigrid is not supported: IGLOO has no levels
     if (hydra_obj_multigrid%MGL > 1) then
       write(*,'(A,I0,A)') '[ERROR] hydra-MI2 does not support multigrid (HYDRA-Multigrid levels = ', &
@@ -64,6 +63,7 @@ contains
     use hydra_Config_Types_m,    only: hydra_obj_io
     use hydra_Input_Registry,    only: Validate_Registry
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Shared_Step,    only: Check_Shared_Cycles
     implicit none
     integer, intent(in) :: n_couple      !> coupling step of the cycle
     type(file_ini) :: fini
@@ -81,6 +81,7 @@ contains
     endif
 
     call Normalize_MI2_Params()
+    call Check_Shared_Cycles()
     ! relaxation read again under a start on MOSE's coarse grids
     if (hydra_MI2_obj%coarse_start) call Check_Coarse_Start()
 
@@ -205,29 +206,72 @@ contains
   end subroutine Normalize_MI2_Params
 
 
-  !> Echo the coupling schedule exactly as MI2 resolved it, after clamping and defaulting.
+  !> The coupling schedule as MI2 resolved it, after clamping and defaulting: one item per cycle, the iterations of
+  !  each solver that runs in it per coupling step and its time mode (a group of the Coupling section, hydra_MI2).
   subroutine Report_Schedule()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Shared_Step,    only: Shares_Step, Step_Stages
+    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
+    use hydra_Mod_Print,         only: Print_Group, Print_Item, Print_More
     implicit none
-    character(len=*), parameter :: INTS = '(A,*(I0," "))'
+    character(len=256) :: what
+    character(len=16)  :: a, b
+    character(len=2)   :: sep
+    character(len=*), parameter :: MODE(3) = [character(len=24) :: '', ' (source)', ' (Eulerian)']
+    integer :: c, n
 
-    write(*,*)
-    write(*,'(A)') ' HYDRA-MI2 coupling schedule'
-    write(*,'(A,I0)')  ' -  cycles (from MOSE-iter)   --> ', size(hydra_obj_sim_param%MOSE_iter)
-    write(*,'(A,L1)')  ' -  run ICE                   --> ', hydra_MI2_obj%run_ICE
-    write(*,'(A,L1)')  ' -  run IGLOO                 --> ', hydra_MI2_obj%run_IGLOO
-    write(*,'(A,L1)')  ' -  relaxation                --> ', hydra_MI2_obj%relaxation
-    write(*,INTS)      ' -  MOSE-iter                 --> ', hydra_obj_sim_param%MOSE_iter
-    write(*,INTS)      ' -  N-coupling                --> ', hydra_obj_sim_param%N_Coupling
-    if (hydra_MI2_obj%run_ICE) then
-      write(*,INTS)    ' -  ICE-iter                  --> ', hydra_MI2_obj%ICE_iter
-    endif
+    n = size(hydra_obj_sim_param%MOSE_iter)
+    call Print_Group('Schedule', first=.true.)
+    write(a,'(I0)') n
+    call Print_Item('Cycles', trim(a))
+    do c = 1, n
+      write(a,'(I0)') c
+      write(b,'(I0)') hydra_obj_sim_param%N_Coupling(c)
+      what = trim(b)//' coupling step'//trim(merge('s:', ': ', hydra_obj_sim_param%N_Coupling(c) /= 1))
+      sep = ''
+      if (hydra_obj_sim_param%MOSE_iter(c) > 0) then
+        write(b,'(I0)') hydra_obj_sim_param%MOSE_iter(c)
+        what = trim(what)//trim(sep)//' MOSE '//trim(b)
+        sep = ', '
+      endif
+      if (hydra_MI2_obj%run_IGLOO) then
+        if (hydra_MI2_obj%IGLOO_iter(c) > 0) then
+          what = trim(what)//trim(sep)//' IGLOO'//trim(MODE(min(hydra_MI2_obj%IGLOO_iter(c), 2) + 1))
+          sep = ', '
+        endif
+      endif
+      if (hydra_MI2_obj%run_ICE) then
+        if (hydra_MI2_obj%ICE_iter(c) > 0) then
+          write(b,'(I0)') hydra_MI2_obj%ICE_iter(c)
+          what = trim(what)//trim(sep)//' ICE '//trim(b)
+        endif
+      endif
+      call Print_Item('Cycle '//trim(a), trim(what))
+      if (Shares_Step(c)) then
+        if (Step_Stages() > 1) then
+          write(b,'(I0)') Step_Stages()
+          call Print_More('MOSE and ICE share each time step, stage by stage (RK'//trim(b)//')')
+        else
+          call Print_More('MOSE and ICE share each time step, first order')
+        endif
+      elseif (hydra_obj_sim_param%MOSE_iter(c) == 0) then
+        continue
+      elseif (MOSE_time_scheme%time_accurate) then
+        call Print_More('MOSE in physical time')
+      else
+        call Print_More('steady: pseudo-time')
+      endif
+    enddo
     if (hydra_MI2_obj%run_IGLOO) then
-      write(*,INTS)    ' -  IGLOO-iter (0/1/2)        --> ', hydra_MI2_obj%IGLOO_iter
-      write(*,'(A,*(F6.3," "))') ' -  relaxation-coeff          --> ', hydra_MI2_obj%relCoeff
+      if (hydra_MI2_obj%relaxation) then
+        write(a,'(F6.3)') hydra_MI2_obj%relCoeff(1)
+        call Print_Item('Relaxation of IGLOO''s sources', trim(adjustl(a))//merge(' ...', '    ', &
+                        size(hydra_MI2_obj%relCoeff) > 1))
+      else
+        call Print_Item('Relaxation of IGLOO''s sources', 'off')
+      endif
     endif
-    write(*,*)
 
   end subroutine Report_Schedule
 
@@ -317,30 +361,18 @@ contains
   end subroutine Check_ICE_Grid_Levels
 
 
-  !> After every solver's setup: a cycle that advances MOSE and ICE together while either is time-accurate (they do
-  !  not share a time step) and the Eulerian coupling of an IGLOO material that converts are refused; a material both
-  !  condensed solvers carry and burn differently by their sections' defaults is warned about.
+  !> After every solver's setup: a cycle that cannot advance MOSE and ICE together in physical time, and the Eulerian
+  !  coupling of an IGLOO material that converts, are refused; a material both
+  !  condensed solvers run and burn with two models is warned about.
   subroutine Check_Coupled_Inputs ( IGLOO )
-    use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     use hydraMI2_Chemistry,      only: chemIGLOO
-    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
-    use ICE_Config_Types_m,      only: ICE_time_scheme  => obj_time_scheme
+    use hydraMI2_Shared_Step,    only: Check_Shared_Cycles
     use IGLOO_module,            only: obj_IGLOO
     implicit none
     type(obj_IGLOO), intent(in) :: IGLOO
-    integer :: c
 
-    if ( hydra_MI2_obj%run_ICE .and. (MOSE_time_scheme%time_accurate .or. ICE_time_scheme%time_accurate) ) then
-      do c = 1, size(hydra_obj_sim_param%MOSE_iter)
-        if ( hydra_obj_sim_param%MOSE_iter(c) > 0 .and. hydra_MI2_obj%ICE_iter(c) > 0 ) then
-          write(*,'(A,I0,A)') '[ERROR] [MI2] cycle ', c, ' advances MOSE and ICE together with time-accurate on: they '// &
-            'do not share a time step, so their physical times would part. Advance them in separate cycles, or set '// &
-            'time-accurate = false in [MOSE-Numerics] and [ICE-Numerics].'
-          error stop 1
-        endif
-      enddo
-    endif
+    call Check_Shared_Cycles()
 
     if ( chemIGLOO%active .and. any(hydra_MI2_obj%IGLOO_iter == 2) ) then
       write(*,'(A)') ' [ERROR] MI2: an IGLOO material evaporates or burns and a cycle has IGLOO-iter = 2: the '// &
@@ -348,68 +380,32 @@ contains
       error stop 1
     endif
 
-    if ( hydra_MI2_obj%run_ICE .and. hydra_MI2_obj%run_IGLOO ) call Check_Burning_Defaults( IGLOO )
+    if ( hydra_MI2_obj%run_ICE .and. hydra_MI2_obj%run_IGLOO ) call Check_Burning_Models( IGLOO )
 
   end subroutine Check_Coupled_Inputs
 
 
-  !> A material name that ICE and IGLOO both carry and burn differently, where a phase file does not say the model
-  !  (no combustion token on the material line: the solver's section decided): a warning.
-  subroutine Check_Burning_Defaults ( IGLOO )
-    use ICE_Global_m,       only: ICE_phase_prefix
+  !> A warning for each material that ICE and IGLOO both run and burn with two models.
+  subroutine Check_Burning_Models ( IGLOO )
     use ICE_Config_Types_m, only: ICE_condensed => obj_condensed
     use IGLOO_module,       only: obj_IGLOO
-    use IGLOO_variables,    only: IGLOO_phase_prefix
     implicit none
     type(obj_IGLOO), intent(in) :: IGLOO
     ! the two solvers number their models alike (COMB_BECKSTEAD = 1, COMB_DIRECT = 2)
-    character(len=9), parameter :: WORD(0:2) = ['none     ', 'Beckstead', 'direct   ']
+    character(len=9), parameter :: MODEL(0:2) = ['none     ', 'Beckstead', 'direct   ']
     integer :: mi, mg
-    logical :: saidICE, saidIGLOO
 
     do mi = 1, size(ICE_condensed)
       do mg = 1, size(IGLOO%material)
         if ( trim(adjustl(ICE_condensed(mi)%name)) /= trim(adjustl(IGLOO%material(mg)%matName)) ) cycle
         if ( IGLOO%material(mg)%ngroups == 0 ) cycle
         if ( ICE_condensed(mi)%combSelect == IGLOO%material(mg)%combSelect ) cycle
-        saidICE   = Line_Says_Model( 'INPUT/'//trim(ICE_phase_prefix)//'phase.txt',   ICE_condensed(mi)%name )
-        saidIGLOO = Line_Says_Model( 'INPUT/'//trim(IGLOO_phase_prefix)//'phase.txt', IGLOO%material(mg)%matName )
-        if ( saidICE .and. saidIGLOO ) cycle
         write(*,'(A)') ' [WARNING] MI2: material '//trim(adjustl(ICE_condensed(mi)%name))//' burns as '// &
-          trim(WORD(ICE_condensed(mi)%combSelect))//' in ICE and as '//trim(WORD(IGLOO%material(mg)%combSelect))// &
-          ' in IGLOO, and '//trim(merge('neither phase file says    ', 'one phase file does not say', &
-          .not. (saidICE .or. saidIGLOO)))//' its model: the solver''s section decided. Write combustion in both '// &
-          '[GPB-Phase*] sections (none for a material that does not burn) to say it is meant'
+          trim(MODEL(ICE_condensed(mi)%combSelect))//' in ICE and as '//trim(MODEL(IGLOO%material(mg)%combSelect))// &
+          ' in IGLOO (combustion in [ICE-Physics] and in [IGLOO-Physics])'
       enddo
     enddo
 
-  contains
-
-    !> True when the line of the material in a phase file carries a combustion token.
-    logical function Line_Says_Model ( file, material ) result(says)
-      character(len=*), intent(in) :: file, material
-      character(len=1024) :: line
-      character(len=64)   :: first
-      integer :: u, ios
-      logical :: exists
-
-      says = .false.
-      inquire(file=file, exist=exists)
-      if ( .not. exists ) return
-      open(newunit=u, file=file, status='old', action='read')
-      read(u,'(A)',iostat=ios) line                 ! the type word
-      do
-        read(u,'(A)',iostat=ios) line
-        if ( ios /= 0 ) exit
-        read(line,*,iostat=ios) first
-        if ( ios /= 0 ) cycle
-        if ( trim(first) /= trim(adjustl(material)) ) cycle
-        says = index(line, ' combustion=') > 0
-        exit
-      enddo
-      close(u)
-    end function Line_Says_Model
-
-  end subroutine Check_Burning_Defaults
+  end subroutine Check_Burning_Models
 
 end module hydraMI2_Read_Ini

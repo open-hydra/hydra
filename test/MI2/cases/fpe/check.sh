@@ -29,8 +29,8 @@ else
   ok "the -fpe0 build"
 fi
 
-d=$(variant ord2 "$cases/igloo-evap"); sed -i 's/^gas-order   = 1$/gas-order   = 2/' "$d/input.ini"
-expect "the deck has gas-order = 2" grep -q '^gas-order   = 2$' "$d/input.ini"
+d=$(variant ord2 "$cases/igloo-evap"); sed -i 's/^gas-order *= 1$/gas-order = 2/' "$d/input.ini"
+expect "the deck has gas-order = 2" grep -q '^gas-order = 2$' "$d/input.ini"
 runin "$d"; rc=$?
 expect "the trapping binary runs igloo-evap at gas-order 2 to its end (exit $rc)" ended "$d/run.log"
 grep -n -A12 forrtl "$d/run.log" | head -20

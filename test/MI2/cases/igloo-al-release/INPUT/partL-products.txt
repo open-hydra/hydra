@@ -1,1 +1,0 @@
-../../igloo-al/INPUT/partL-products.txt

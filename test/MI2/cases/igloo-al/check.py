@@ -34,12 +34,12 @@ g2 = ini['GPB-Phase2']
 xi = float(g2['share'])
 released = g2.get('residue', 'on') == 'off'
 
-# --- K0: the records ---
-al = m.records(inp + 'partL-products.txt', 'AL(L)')
+# --- K0: the reactions ---
+al = m.reactions(inp + 'partL-coupling.txt', 'AL(L)')
 comb, carry = al['combustion'], al['carry']
-prod, nu_s, h298_s, phase = comb['tail'][0], float(comb['tail'][1]), float(comb['tail'][2]), comb['tail'][3]
-nu_ox = float(carry['tail'][1])
-m.claim(prod == 'AL2O3(L)' and phase == 'partE-', 'K0 AL(L) burns into %.10e kg of %s per kg, born in %s'
+prod, nu_s, h298_s, phase = comb['product']
+nu_ox = carry['product'][1]
+m.claim(prod == 'AL2O3(L)' and phase == 'partE' and carry['product'][3] is None, 'K0 AL(L) burns into %.10e kg of %s per kg, born in %s'
         % (nu_s, prod, phase))
 m.claim('IGLOO material AL(L) generates AL2O3(L)' in txt, 'K0 the coupler reports the product and its ICE family')
 steps = [s for s in m.report(txt) if 'F' in s and s['t1'] > s['t0']]
@@ -54,9 +54,9 @@ rho_c, rho_o = [float(x) for x in g2['rho'].split()[:2]]
 # --- the residue of each block: the oxide parcels' end records of the sweep that made the block's sources ---
 res = {'M': 0.0, 'P': 0.0, 'E': 0.0}
 if released:
-    rel = m.records(inp + 'partL-products.txt', 'AL2O3(L)')['release']
-    nu_rel = float(rel['tail'][1])
-    m.claim(rel['tail'][3] == 'partE-', 'K0 residue = off: the oxide is released as %.10e kg per kg' % nu_rel)
+    rel = m.reactions(inp + 'partL-coupling.txt', 'AL2O3(L)')['release']
+    nu_rel = rel['product'][1]
+    m.claim(rel['product'][3] == 'partE', 'K0 residue = off: the oxide is released as %.10e kg per kg' % nu_rel)
     gen_per_kg = nu_s * (1.0 - xi) + xi * nu_ox * nu_rel
 else:
     worst = 0.0

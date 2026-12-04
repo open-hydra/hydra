@@ -10,10 +10,11 @@ stops within about half a millimetre and evaporates in place to burnout. Per str
     m c_l dT/dt = pi d k_g Nu (T_g - T) + mdot L_v,   Nu = 2 + 0.6 Re^1/2 Pr^1/3                    ([RM52])
     dm/dt = mdot = -pi d k_g/(c_pg Le) Sh ln(1 + B_M),  Sh = 2 + 0.6 Re^1/2 Sc^1/3,  B_M = (Y_s - Y_inf)/(1 - Y_s)
     X_s = p_sat(T)/p - (2 L_K/d) beta,  beta = -mdot Pr/(2 pi mu_g d)                     (CEM + LK, [MHB98])
+    Y_inf the vapour's mass fraction of the sampled gas, Y_s from X_s on the molar mass of the gas without it
 
 with its own adaptive Dormand-Prince 5(4) integrator (rtol 1e-11) and an exact solve of the LK fixed point,
 in the gas IGLOO sampled: the initial condition for sweep 0 (uniform), OUTPUT/gas-field.tec for the last
-sweep, sampled as [IGLOO-General] gas-order says: cell-wise constant at 1, faces crossed as IGLOO crosses them;
+sweep, sampled as [IGLOO-Numerics] gas-order says: cell-wise constant at 1, faces crossed as IGLOO crosses them;
 at 2 (IGLOO's default) bilinear on the dual cells whose corners are the cell centres, at the drop's position on
 every right-hand side, inside the outermost centres only. Gas transport and
 thermodynamics are rebuilt from INPUT/gas-*.dat as the gas solver builds them (integer-kelvin tables, Wilke
@@ -67,7 +68,7 @@ PATM = 101325.0
 XS_CAP = 1.0e-12
 EPS_BURN, M_BURN_ABS = 1.0e-6, 1.0e-20   # IGLOO consumes a drop at m <= min(EPS_BURN m0, M_BURN_ABS) [kg]
 M_TAIL = 1.0e-3           # the reference integrates down to M_TAIL x the burnout mass
-TRAJ_SAMPLE = 100         # IGLOO's default of [IGLOO-General] fsample-traj: scatter points per stream over L_box/v_inj
+TRAJ_SAMPLE = 100         # IGLOO's default of [IGLOO-IO] fsample-traj: scatter points per stream over L_box/v_inj
 PHI = 0.6180339887498949  # scatter phase offset per ID
 
 # ------------------------------------------------------------------ tolerances (measured floors, REFERENCE.md)
@@ -180,6 +181,10 @@ class GasTables:
     def __init__(self, inp):
         ph = [l.split() for l in open(os.path.join(inp, "gas-phase.txt")).read().splitlines()[1:] if l.strip()]
         self.species = [p[0] for p in ph]
+        vap = evaporation_vapour(inp)
+        if vap not in self.species:
+            raise SystemExit("[FAIL] the vapour %s of the coupling file is not a species of the gas" % vap)
+        self.iv = self.species.index(vap)
         self.wm = np.array([float(p[1]) for p in ph])
         self.ri = RU_FLINT / self.wm
         _, tz = read_columns_table(os.path.join(inp, "gas-thermo.dat"))
@@ -202,7 +207,8 @@ class GasTables:
         return tab[:, i1] + (tab[:, i2] - tab[:, i1]) * td
 
     def state(self, rhoi, u, v, w, p):
-        """rho, u, v, w, T, mu, k, gamma, R from the partial densities and pressure, as MI2 hands them over."""
+        """rho, u, v, w, T, mu, k, gamma, R from the partial densities and pressure, as MI2 hands them over, and the
+        vapour's mass fraction, which hydra gives IGLOO as the far field of the evaporation."""
         rhoi = np.asarray(rhoi, dtype=float)
         rho = rhoi.sum()
         R = float((self.ri * rhoi / rho).sum())
@@ -221,25 +227,42 @@ class GasTables:
         den = fi @ xi
         mu = float((xi * mui / den).sum())
         k = float((xi * ki / den).sum())
-        return (rho, u, v, w, T, mu, k, gam, R)
+        return (rho, u, v, w, T, mu, k, gam, R, float(rhoi[self.iv] / rho))
+
+
+def evaporation_vapour(inp):
+    """The gas species of the evaporation record of INPUT/*-coupling.txt (the vapour hydra reads the drops' far field
+    from)."""
+    paths = sorted(f for f in os.listdir(inp) if f.endswith("coupling.txt"))
+    if len(paths) != 1:
+        raise SystemExit("[FAIL] one coupling file expected in %s, found %s" % (inp, paths))
+    inside = False
+    for line in open(os.path.join(inp, paths[0])).read().splitlines():
+        w = line.split()
+        if w[:1] == ["reaction"]:
+            inside = len(w) >= 3 and w[2] == "evaporation"
+        elif inside and w[:1] == ["gas"]:
+            return w[1]
+    raise SystemExit("[FAIL] no evaporation record with a gas line in %s" % paths[0])
 
 
 # ------------------------------------------------------------------ the droplet model
 class Droplet:
     def __init__(self, ini, phase_tokens, props, psat_mode, interface):
-        prop = ini.get("IGLOO-Properties", {})
+        evap = ini.get("IGLOO-Evaporation", {})
         names, zones = props
         tab = zones[0]
         col = {n: i for i, n in enumerate(names)}
         self.tmin = int(round(tab[0, 0]))
-        # L_v and M_v as IGLOO takes them: the [IGLOO-Properties] value, else the table's Lv and Mv columns when their
-        # first row is non-zero; a value given both ways is refused, as IGLOO refuses it. L_v(T) at the droplet
-        # temperature, its value at 298.15 K in the Clausius-Clapeyron constant
+        # L_v and M_v as IGLOO takes them: latent-heat of [IGLOO-Phase] and vapour-molar-mass of [IGLOO-Evaporation],
+        # else the table's Lv and Mv columns when their first row is non-zero; a value given both ways is refused, as
+        # IGLOO refuses it. L_v(T) at the droplet temperature, its value at 298.15 K in the Clausius-Clapeyron constant
         self.lv_tab = None
-        ini_v = {key: float(prop.get(key, "0")) for key in ("Lv", "Mv")}
+        ini_v = {"Lv": float(ini.get("IGLOO-Phase", {}).get("latent-heat", "0")),
+                 "Mv": float(evap.get("vapour-molar-mass", "0"))}
         for key in ("Lv", "Mv"):
             if ini_v[key] != 0.0 and key in col and np.any(tab[:, col[key]] != 0.0):
-                raise SystemExit("[FAIL] %s given both in [IGLOO-Properties] and as a column of the properties table "
+                raise SystemExit("[FAIL] %s given both in input.ini and as a column of the properties table "
                                  "(IGLOO refuses it)" % key)
         if ini_v["Lv"] != 0.0:
             self.Lv = ini_v["Lv"]
@@ -247,17 +270,15 @@ class Droplet:
             self.lv_tab = tab[:, col["Lv"]]
             self.Lv = self.table_at(self.lv_tab, 298.15)
         else:
-            raise SystemExit("[FAIL] no latent heat: neither [IGLOO-Properties] Lv nor an Lv column in the table")
+            raise SystemExit("[FAIL] no latent heat: neither [IGLOO-Phase] latent-heat nor an Lv column in the table")
         if ini_v["Mv"] != 0.0:
             self.Mv = ini_v["Mv"]
         elif "Mv" in col and tab[0, col["Mv"]] != 0.0:
             self.Mv = float(tab[0, col["Mv"]])
         else:
-            raise SystemExit("[FAIL] no vapour molar mass: neither [IGLOO-Properties] Mv nor an Mv column in the table")
-        tb = prop.get("boiling-temperature", prop.get("Tboil"))
-        self.Tboil = float(tb)
-        self.Le = float(prop.get("Le", "1.0"))
-        self.Yinf = float(prop.get("Yinf", "0.0"))
+            raise SystemExit("[FAIL] no vapour molar mass: neither vapour-molar-mass nor an Mv column in the table")
+        self.Tboil = float(evap.get("boiling-temperature", evap.get("Tboil")))
+        self.Le = float(evap["lewis-number"])
         self.alphaE = float(phase_tokens.get("alpha-e", "1.0"))
         self.lvmv = self.Lv * self.Mv / RU_IGLOO
         self.rho_l = tab[0, col["Density"]]
@@ -272,15 +293,15 @@ class Droplet:
         if psat_mode == "table" and self.psat_tab is None:
             raise SystemExit("[FAIL] --psat table but the properties table has no Psat column")
         self.psat_mode = psat_mode
-        models = ini.get("IGLOO-Models", {})
+        models = ini.get("IGLOO-Physics", {})
         if interface == "auto":
-            interface = models.get("interface", "VLE")
+            interface = models.get("evaporation-interface", "VLE")
         self.lk = interface == "LK"
-        for key, want in (("drag", "Stokes"), ("heat", "Ranz-Marshall"), ("evaporation", "CEM")):
+        for key, want in (("drag", "Stokes"), ("heat-transfer", "Ranz-Marshall"), ("evaporation", "CEM")):
             if models.get(key) != want:
                 raise SystemExit("[FAIL] the reference implements %s = %s, the case sets %s" % (key, want, models.get(key)))
-        if models.get("blowing", "none") != "none":
-            raise SystemExit("[FAIL] the reference implements blowing = none")
+        if models.get("evaporation-blowing", "none") != "none":
+            raise SystemExit("[FAIL] the reference implements evaporation-blowing = none")
 
     def table_at(self, tab, T):
         """A table column at T, linear between the integer-kelvin rows (IGLOO's tableValue)."""
@@ -301,10 +322,16 @@ class Droplet:
         return self.table_at(self.psat_tab, T)
 
     def mdot(self, gas, T, d, Re):
-        rho_g, _, _, _, Tg, mu, k, gam, R = gas
+        rho_g, _, _, _, Tg, mu, k, gam, R, yinf = gas
         cpg = gam * R / (gam - 1.0)
         p = rho_g * R * Tg
+        # the far field: the vapour's mass fraction of the gas; the surface's is measured against the gas without it
         mg = RU_IGLOO / R
+        xinf = yinf * mg / self.Mv
+        if xinf > 0.0:
+            if xinf >= 1.0 - XS_CAP or yinf >= 1.0:
+                return 0.0
+            mg = (mg - xinf * self.Mv) / (1.0 - xinf)
         ps = self.psat(T)
         xs_eq = 1.0 - XS_CAP if ps >= p else min(ps / p, 1.0 - XS_CAP)
         pr = mu * cpg / k
@@ -314,9 +341,9 @@ class Droplet:
 
         def cem(xs):
             ys = xs * self.Mv / (xs * self.Mv + (1.0 - xs) * mg)
-            if ys <= self.Yinf:
+            if ys <= yinf:
                 return 0.0
-            bm = (ys - self.Yinf) / (1.0 - ys)
+            bm = (ys - yinf) / (1.0 - ys)
             return pref * math.log1p(bm) if bm > 0.0 else 0.0
 
         md_eq = cem(xs_eq)
@@ -374,7 +401,7 @@ class Droplet:
     def rhs(self, s, gas):
         x, y, u, v, T, m = s
         gas = local(gas, x, y)
-        rho_g, ug, vg, _, Tg, mu, k, gam, R = gas
+        rho_g, ug, vg, _, Tg, mu, k, gam, R, _ = gas
         d = self.diameter(m)
         du, dv = ug - u, vg - v
         slip = math.hypot(du, dv)
@@ -388,7 +415,7 @@ class Droplet:
 
     def t_quasi_steady(self, gas, d, u=0.0, v=0.0):
         """T at which pi d k Nu (Tg - T) + mdot(T) Lv(T) = 0 (the wet-bulb balance at diameter d, slip from u, v)."""
-        rho_g, ug, vg, _, Tg, mu, k, gam, R = gas
+        rho_g, ug, vg, _, Tg, mu, k, gam, R, _ = gas
         slip = math.hypot(ug - u, vg - v)
         Re = rho_g * slip * d / mu
         pr = mu * gam * R / ((gam - 1.0) * k)
@@ -971,7 +998,7 @@ def main():
     run = a.run
     ini = read_ini(a.ini or os.path.join(run, "input.ini"))
     inp = os.path.join(run, "INPUT")
-    phase = ini.get("IGLOO-General", {}).get("phase", "part").split()[0]
+    phase = ini.get("IGLOO-Parameters", {}).get("phase", "part").split()[0]
     tok = {}
     for l in open(os.path.join(inp, "%s-phase.txt" % phase)).read().splitlines()[1:]:
         for t in l.split()[2:]:
@@ -998,13 +1025,13 @@ def main():
         streams.append((i + 1, np.array([xs[i], ys[i], ups[i], vps[i], t0s[i], m0]), mds[i]))
     ncoup = int(ini.get("HYDRA-Parameters", {}).get("N-coupling", "1"))
     # the gas IGLOO samples: cell-wise (1) or bilinear on the dual cells (2, IGLOO's default)
-    gas_order = int(ini.get("IGLOO-General", {}).get("gas-order", "2"))
+    gas_order = int(ini.get("IGLOO-Numerics", {}).get("gas-order", "2"))
     if gas_order not in (1, 2):
-        raise SystemExit("[FAIL] [IGLOO-General] gas-order = %d: IGLOO takes 1 or 2" % gas_order)
+        raise SystemExit("[FAIL] [IGLOO-Numerics] gas-order = %d: IGLOO takes 1 or 2" % gas_order)
     vref = sum(math.sqrt(s[1][2] ** 2 + s[1][3] ** 2) for s in streams) / n
     # the scatter quantum: fsample-traj of the INI the run read, IGLOO's default when it is absent
     run_ini = os.path.join(run, "input.ini")
-    nsample = int((read_ini(run_ini) if os.path.exists(run_ini) else ini).get("IGLOO-General", {}).get(
+    nsample = int((read_ini(run_ini) if os.path.exists(run_ini) else ini).get("IGLOO-IO", {}).get(
         "fsample-traj", TRAJ_SAMPLE))
     dt_q = box_length(run) / vref / nsample
     rep = Report()

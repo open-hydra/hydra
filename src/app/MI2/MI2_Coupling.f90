@@ -1,9 +1,9 @@
 !> The exchange between MOSE and the two condensed solvers of hydra-MI2.
 !
 !  The gas is the ledger of every exchange. A condensed mass that leaves its solver enters the gas's books at the
-!  solver's energy plus its datum offset; a record of the products file turns it into gas species; a condensed product
-!  of that record born in another solver leaves the gas's books at the receiver's energy plus its own offset. So a
-!  route between two solvers needs no code of its own: it is a record, read from the products file ATLAS writes.
+!  solver's energy plus its datum offset; a record (a reaction of the coupling file) turns it into gas species; a
+!  condensed product of that record born in another solver leaves the gas's books at the receiver's energy plus its own
+!  offset. So a route between two solvers needs no code of its own: it is a record, read from the file ATLAS writes.
 !
 !  Within a coupling step:
 !    MOSExIGLOO, MOSExICE : the gas state a condensed solver steps on
@@ -31,10 +31,10 @@ module hydraMI2_Mod_Coupling
   public :: source_state_t, handed_t, removals_t, gen_t, restricted_t
   public :: Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches
   public :: Gas_State_From_Prim, Gas_Field_For_IGLOO, MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE
-  public :: Check_IGLOO_Sources, Check_ICE_Sources
+  public :: Check_IGLOO_Sources, Check_ICE_Sources, Check_Shortage
   public :: IGLOO_Handed, ICE_Handed, Removals_Handed
   public :: Removed_Store_Setup, Removals_Timed
-  public :: Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean
+  public :: Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean, Take_ICE_Removals, Add_ICE_Means
   public :: IGLOO_Gen_Accumulate, IGLOO_Gen_Deliver
   public :: Before_MOSE_Iteration, Fill_Finest_Grid, Evaluate_Gas_Once, Restricted_Totals
 
@@ -72,8 +72,10 @@ module hydraMI2_Mod_Coupling
   !> .true.: what lands between solver steps goes as rates; .false.: as amounts. Set by Setup_ICE_Coupling.
   logical, protected, public :: handRates = .false.
 
-  !> Number of (cell, species) extractions clamped by the consumed-species floor guard.
-  integer, protected, public :: nMassLimited = 0
+  !> The reaction guard (Reaction_Guard): how many times a cell held less of a consumed species than a reaction took
+  !  over a stage, and the largest share it lacked.
+  integer,  protected, public :: nMassLimited  = 0
+  real(R8), protected, public :: worstShortage = 0._R8
 
   !> Inflow mass flow MOSExIGLOO handed IGLOO at its last call [kg/s], and the number of face records carrying it.
   real(R8), protected, public :: mdotHanded = 0._R8
@@ -168,6 +170,7 @@ contains
     use hydraMI2_Channels,      only: As_Rate
     use hydraMI2_Chemistry,     only: chemICE, IS_ICE, T_datum_ref, Load_Chemistry, Set_Datum_Offsets, &
                                       Set_Product_Datum, Report_Chemistry
+    use hydraMI2_Fractions,     only: Setup_Fractions_ICE
     implicit none
     type(ICE_domain_type), intent(in) :: ICE_domain
     character(len=64), allocatable :: names(:)
@@ -190,10 +193,12 @@ contains
     call Load_Chemistry( IS_ICE, ICE_phase_prefix, names, ICE_condensed(:)%evapSelect > 0, &
                          ICE_condensed(:)%combSelect > 0, none, none )
     call Set_Datum_Offsets( IS_ICE, eref, Lv, eref )
+    ! what each material reads of the gas around its drops: its vapour, or the oxidiser of its burning
+    call Setup_Fractions_ICE()
 
-    ! the mass ICE's burning materials generate, which ICE makes itself, in the family the record names
+    ! the mass ICE's burning materials generate, which ICE makes itself, in the family of the generated material
     do m = 1, nm
-      if ( .not. chemICE%mat(m)%process%on .or. len_trim(chemICE%mat(m)%process%phase) == 0 ) cycle
+      if ( .not. chemICE%mat(m)%process%generates ) cycle
       call Gen_Family( trim(names(m)), chemICE%mat(m)%process%product, chemICE%mat(m)%process%phase, &
                        chemICE%mat(m)%process%hProduct, gs, dh )
       call set_generation( m, chemICE%mat(m)%process%product, chemICE%mat(m)%process%nuProduct, why )
@@ -208,10 +213,37 @@ contains
         ' kg per kg burnt, d-gen ', ICE_condensed(m)%dGen, ' m'
     enddo
     call Report_Chemistry( IS_ICE )
+    call ICE_Heat_Warnings()
 
     ! the removals reach the gas as the rate of their store, timed by ICE's steps, or as amounts
     call Removed_Store_Setup( ICE_domain, timed = handRates .and. chemICE%active )
     removed(:)%asRate = handRates
+
+  contains
+
+    !> Warn_Heats on ICE's materials: each at its boiling temperature or its T-ign, its generated mass at that
+    !  temperature in the family that receives it.
+    subroutine ICE_Heat_Warnings ()
+      use ICE_Config_Types_m, only: COMB_BECKSTEAD
+      use hydraMI2_Chemistry, only: Warn_Heats
+      real(R8) :: Thot(nm), hhot(nm), hPhot(nm)
+      integer  :: mp
+      do m = 1, nm
+        associate ( mat => ICE_condensed(m), c => chemICE%mat(m) )
+        Thot(m) = T_datum_ref
+        if (mat%evapSelect > 0) Thot(m) = mat%Tboil
+        if (mat%combSelect == COMB_BECKSTEAD) Thot(m) = mat%Tign
+        hhot(m)  = ICE_Energy( m, Thot(m) )
+        hPhot(m) = c%process%hProduct
+        if (c%process%generates) then
+          mp = findloc([(trim(adjustl(ICE_condensed(gs)%name)) == trim(c%process%product), gs = 1, nm)], .true., 1)
+          if (mp > 0) hPhot(m) = hPhot(m) + ICE_Energy( mp, Thot(m) ) - ICE_Energy( mp, T_datum_ref )
+        endif
+        end associate
+      enddo
+      call Warn_Heats( IS_ICE, .not. ICE_condensed(:)%use_lv, ICE_condensed(:)%combSelect == COMB_BECKSTEAD, &
+                       ICE_condensed(:)%qComb, Thot, eref, hhot, hPhot )
+    end subroutine ICE_Heat_Warnings
 
   end subroutine Setup_ICE_Coupling
 
@@ -284,11 +316,12 @@ contains
     use IGLOO_variables,        only: nfam, IGLOO_phase_prefix
     use hydraMI2_Chemistry,     only: chemIGLOO, IS_IGLOO, T_datum_ref, Load_Chemistry, Set_Datum_Offsets, &
                                       Report_Chemistry
+    use hydraMI2_Fractions,     only: Setup_Fractions_IGLOO
     implicit none
     type(MOSE_domain_type), intent(in)    :: MOSE_domain
     type(obj_IGLOO),        intent(inout) :: IGLOO
     character(len=64), allocatable :: names(:)
-    logical,           allocatable :: carries(:), released(:)
+    logical,           allocatable :: carries(:), released(:), burns(:)
     real(R8),          allocatable :: href(:), Lv(:), hcar(:)
     integer  :: b, m, g, fam, nm
     real(R8) :: yield
@@ -307,12 +340,14 @@ contains
     ! per material: its name, what it carries and hands the gas, its enthalpy at T_ref on the datum of its table, its
     ! latent heat, and the enthalpy of the material it carries at T_ref
     nm = size(IGLOO%material)
-    allocate(names(nm), carries(nm), released(nm), href(nm), Lv(nm), hcar(nm))
+    allocate(names(nm), carries(nm), released(nm), burns(nm), href(nm), Lv(nm), hcar(nm))
     released = .false.
     do m = 1, nm
       associate ( mat => IGLOO%material(m) )
         names(m)   = mat%matName
         carries(m) = mat%carryShare > 0._R8 .or. mat%carryLaw > 0
+        ! a drop that keeps all it forms (share = 1) burns through its carry reaction alone
+        burns(m)   = mat%combSelect > 0 .and. .not. (mat%carryShare >= 1._R8 .and. mat%carryLaw == 0)
         if ( carries(m) .and. .not. mat%resOn ) released(mat%carriedID) = .true.
         if ( mat%cpVariable ) then
           href(m) = Table_Enthalpy( mat%hTab, lbound(mat%hTab,1), T_datum_ref )
@@ -324,7 +359,7 @@ contains
       end associate
     enddo
     call Load_Chemistry( IS_IGLOO, IGLOO_phase_prefix, names, IGLOO%material(:)%evapSelect > 0, &
-                         IGLOO%material(:)%combSelect > 0, carries, released )
+                         burns, carries, released )
     call Set_Datum_Offsets( IS_IGLOO, href, Lv, hcar )
 
     ! the yield IGLOO's carry law holds is the one of the carry record
@@ -333,8 +368,8 @@ contains
       yield = IGLOO%material(m)%carryYield
       ! 1e-7: one formula with two tables of atomic weights that differ in their last digit stays within it
       if ( abs(chemIGLOO%mat(m)%carry%nuProduct - yield) > 1.e-7_R8*yield ) then
-        write(*,'(A,ES15.7,A,ES15.7,A)') E_//'the carry record of IGLOO material '//trim(names(m))//' forms ', &
-          chemIGLOO%mat(m)%carry%nuProduct, ' kg per kg, and its carry row gives yield = ', yield, &
+        write(*,'(A,ES15.7,A,ES15.7,A)') E_//'the carry reaction of IGLOO material '//trim(names(m))//' forms ', &
+          chemIGLOO%mat(m)%carry%nuProduct, ' kg per kg, and IGLOO has yield = ', yield, &
           ': run ATLAS GPB again'
         error stop 1
       endif
@@ -342,6 +377,9 @@ contains
 
     call Setup_IGLOO_Gen( MOSE_domain, IGLOO, names )
     call Report_Chemistry( IS_IGLOO )
+    call IGLOO_Heat_Warnings()
+    ! what each material reads of the gas around its parcels, from the species of IGLOO's gas blocks
+    call Setup_Fractions_IGLOO( IGLOO )
 
     if (allocated(oldResidual)) deallocate(oldResidual)
     allocate(oldResidual(1:size(MOSE_domain%blk)))
@@ -351,6 +389,39 @@ contains
     enddo
 
   contains
+
+    !> Warn_Heats on IGLOO's materials: each at its boiling temperature or its T-ign, the material it carries at that
+    !  temperature on its constant cp.
+    subroutine IGLOO_Heat_Warnings ()
+      use IGLOO_Lib_Evaporation,   only: COMB_BECKSTEAD
+      use ICE_Config_Types_m,      only: ICE_condensed => obj_condensed
+      use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+      use hydraMI2_Chemistry,      only: Warn_Heats
+      real(R8) :: Thot(nm), hhot(nm), hPhot(nm)
+      integer  :: mp
+      do m = 1, nm
+        associate ( mat => IGLOO%material(m), c => chemIGLOO%mat(m) )
+        Thot(m) = T_datum_ref
+        if (mat%evapSelect > 0) Thot(m) = mat%Tboil
+        if (mat%combSelect == COMB_BECKSTEAD) Thot(m) = mat%Tign
+        if ( mat%cpVariable ) then
+          hhot(m) = Table_Enthalpy( mat%hTab, lbound(mat%hTab,1), Thot(m) )
+        else
+          hhot(m) = mat%cp * Thot(m) + mat%hOff
+        endif
+        hPhot(m) = c%process%hProduct
+        if (.not. c%process%on .and. c%carry%on) hPhot(m) = c%carry%hProduct + mat%cpCar*(Thot(m) - T_datum_ref)
+        ! a generated mass at Thot on ICE's heat capacity, in the family that receives it
+        if (c%process%generates .and. hydra_MI2_obj%run_ICE) then
+          mp = findloc([(trim(adjustl(ICE_condensed(g)%name)) == trim(c%process%product), g = 1, size(ICE_condensed))], &
+                       .true., 1)
+          if (mp > 0) hPhot(m) = hPhot(m) + ICE_Energy( mp, Thot(m) ) - ICE_Energy( mp, T_datum_ref )
+        endif
+        end associate
+      enddo
+      call Warn_Heats( IS_IGLOO, .not. IGLOO%material(:)%LvVariable, IGLOO%material(:)%combSelect == COMB_BECKSTEAD, &
+                       IGLOO%material(:)%qComb, Thot, href, hhot, hPhot )
+    end subroutine IGLOO_Heat_Warnings
 
     !> IGLOO's enthalpy table ht(lb:), indexed by the temperature in K, interpolated linearly at T (clamped to its
     !  range).
@@ -397,7 +468,7 @@ contains
         else
           cycle
         endif
-        if ( .not. rec%on .or. len_trim(rec%phase) == 0 ) cycle
+        if ( .not. rec%generates ) cycle
         if ( .not. hydra_MI2_obj%run_ICE ) then
           write(*,'(A)') E_//who//' generates '//trim(rec%product)//', born in ICE, and ICE is not run'
           error stop 1
@@ -467,8 +538,8 @@ contains
     character(len=:), allocatable :: why
 
     if ( trim(phase) /= trim(ICE_phase_prefix) ) then
-      write(*,'(A)') E_//'the mass '//owner//' generates is born in the phase '//trim(phase)//', and ICE runs '// &
-        'the phase '//trim(ICE_phase_prefix)//': run ATLAS GPB again'
+      write(*,'(A)') E_//'the mass '//owner//' generates is born in the phase of INPUT/'//trim(phase)// &
+        'phase.txt, and ICE runs that of INPUT/'//trim(ICE_phase_prefix)//'phase.txt: run ATLAS GPB again'
       error stop 1
     endif
     gs = birth_family( product, why )
@@ -685,12 +756,14 @@ contains
   end subroutine MOSExIGLOO
 
 
-  !> Push the MOSE gas state into ICE (set_gas), interior cells. Opens its own parallel region.
+  !> Push the MOSE gas state into ICE (set_gas), interior cells, and what each material reads of it (its vapour, the
+  !  oxidiser of its burning). Opens its own parallel regions.
   subroutine MOSExICE ( MOSE_domain, ICE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: nsc
     use ICE_Advanced_Types_m,  only: ICE_domain_type
     use ICE_Mod_Exchange,      only: set_gas
+    use hydraMI2_Fractions,    only: Set_ICE_Fractions
     implicit none
     type(MOSE_domain_type), intent(in)    :: MOSE_domain
     type(ICE_domain_type),  intent(inout) :: ICE_domain
@@ -707,6 +780,7 @@ contains
       enddo ; enddo ; enddo
       !$OMP END PARALLEL DO
     enddo
+    call Set_ICE_Fractions( MOSE_domain, ICE_domain )
 
   end subroutine MOSExICE
 
@@ -737,13 +811,15 @@ contains
     integer,                intent(in)    :: iter, iMax
     real(R8),               intent(in)    :: relCoeff
     logical  :: blend, fine
-    integer  :: b, i, j, k, m
+    integer  :: b, i, j, k, m, nCons
     ! res mirrors blk%R(1:nprim): species 1:nsc, momentum nu:nw, energy np, then soot/passive/RANS (left at zero)
     real(R8) :: res(nprim), sources(4), datum, vE
     real(R8) :: rhoi(nsc), rho, u(3), T, R, gam, kappa, mu, coeff
 
     call Relaxation_Weight ( iter, iMax, relCoeff, coeff, blend )
     fine = MOSE_domain%mg_level == 1
+    nCons = 1
+    if (chemIGLOO%active) nCons = max(1, count([(IGLOO_Consumes(m), m = 1, size(chemIGLOO%mat))]))
 
     do b = 1, size(MOSE_domain%blk)
 
@@ -770,13 +846,16 @@ contains
           res = res * vE
         else
           if (fine) then
-            call IGLOO_Cell ( IGLOO, b, i, j, k, res, datum )
+            ! each material's reaction under the guard, the materials that consume a species sharing the cell
+            call IGLOO_Cell ( IGLOO, b, i, j, k, res, datum, MOSE_domain%blk(b)%P(1:nsc,i,j,k),               &
+                              MOSE_domain%blk(b)%vol(i,j,k),                                                   &
+                              MOSE_domain%blk(b)%dtlocal(i,j,k) * obj_chemistry%strangcoeff * real(nCons, R8) )
           else
             res = coarse%igloo(b)%w(:,i,j,k)
+            if (chemIGLOO%active) &
+              call Reaction_Guard ( res(1:nsc), MOSE_domain%blk(b)%P(1:nsc,i,j,k), MOSE_domain%blk(b)%vol(i,j,k), &
+                                    MOSE_domain%blk(b)%dtlocal(i,j,k) * obj_chemistry%strangcoeff )
           endif
-          if (chemIGLOO%active) &
-            call Floor_Guard ( res(1:nsc), MOSE_domain%blk(b)%P(1:nsc,i,j,k), MOSE_domain%blk(b)%vol(i,j,k), &
-                               MOSE_domain%blk(b)%dtlocal(i,j,k) * obj_chemistry%strangcoeff )
         endif
 
         if (blend) then
@@ -790,6 +869,16 @@ contains
       !$OMP END DO
 
     enddo
+
+  contains
+
+    !> IGLOO material m consumes a gas species through one of its records.
+    logical function IGLOO_Consumes ( m )
+      integer, intent(in) :: m
+      IGLOO_Consumes = .false.
+      if (chemIGLOO%mat(m)%process%on) IGLOO_Consumes = any(chemIGLOO%mat(m)%process%nu < 0._R8)
+      if (chemIGLOO%mat(m)%carry%on) IGLOO_Consumes = IGLOO_Consumes .or. any(chemIGLOO%mat(m)%carry%nu < 0._R8)
+    end function IGLOO_Consumes
 
   end subroutine IGLOOxMOSE
 
@@ -817,7 +906,7 @@ contains
   !  guard, times the cell volume. On a coarser level than the finest grid, the same restricted to it (coarse).
   subroutine ICExMOSE ( MOSE_domain, ICE_domain )
     use MOSE_Advanced_Types_m,  only: MOSE_domain_type
-    use MOSE_Global_m,          only: nsc, nprim
+    use MOSE_Global_m,          only: nsc, nprim, np
     use MOSE_Config_Types_m,    only: obj_chemistry
     use ICE_Advanced_Types_m,   only: ICE_domain_type
     use ICE_Global_m,           only: ngroups, mat_of
@@ -828,7 +917,7 @@ contains
     type(ICE_domain_type),  intent(in)    :: ICE_domain
     type(exchange_t) :: x
     integer  :: b, g, i, j, k, imat, nshare
-    real(R8) :: r(nprim), datum
+    real(R8) :: r(nprim), datum, dgas, f
     logical  :: mapped, consumes
 
     ! the families whose material consumes a gas species share what a cell holds of it
@@ -841,24 +930,28 @@ contains
         mapped   = Converts(imat)
         consumes = Consumes_Gas(imat)
 
-        !$OMP DO COLLAPSE(3) PRIVATE(x,r,i,j,k,datum)
+        !$OMP DO COLLAPSE(3) PRIVATE(x,r,i,j,k,datum,dgas,f)
         do k = 1, MOSE_domain%blk(b)%dim(3)
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
 
           r = 0._R8
+          dgas = 0._R8
           if (MOSE_domain%mg_level /= 1) then
             r = coarse%ice(b,g)%w(:,i,j,k)
           else
             x = exchange_rate( ICE_domain%blk(b), g, i, j, k )
-            call ICE_Cell ( imat, mapped, x, r, datum )
-            if (mapped) call Removal_Rate ( g, b, i, j, k, imat, MOSE_domain%blk(b)%dtlocal(i,j,k), r, datum )
+            call ICE_Cell ( imat, mapped, x, r, datum, dgas )
+            if (mapped) call Removal_Rate ( g, b, i, j, k, imat, MOSE_domain%blk(b)%dtlocal(i,j,k), r, datum, dgas )
           endif
           if (mapped) then
-            ! a consumed species leaves at most this family's share of what the cell holds (per unit volume)
-            if (consumes) &
-              call Floor_Guard ( r(1:nsc), MOSE_domain%blk(b)%P(1:nsc,i,j,k), 1._R8,          &
-                                 MOSE_domain%blk(b)%dtlocal(i,j,k) * obj_chemistry%strangcoeff * real(nshare, R8) )
+            ! a consumed species leaves at most this family's share of what the cell holds (per unit volume), and the
+            ! energy offset of the species with it (dgas: none on a coarse level, whose residual holds it already)
+            if (consumes) then
+              call Reaction_Guard ( r(1:nsc), MOSE_domain%blk(b)%P(1:nsc,i,j,k), 1._R8,          &
+                                    MOSE_domain%blk(b)%dtlocal(i,j,k) * obj_chemistry%strangcoeff * real(nshare, R8), f )
+              r(np) = r(np) - (1._R8 - f)*dgas
+            endif
           endif
 
           MOSE_domain%blk(b)%R(:,i,j,k) = MOSE_domain%blk(b)%R(:,i,j,k) - r * MOSE_domain%blk(b)%vol(i,j,k)
@@ -884,11 +977,12 @@ contains
   !> What the removals of ICE family g (material imat) hand the gas in cell (b, i, j, k), added to r as Removal_Cell
   !  adds them: under rates, the rate of the store; under amounts, this MOSE iteration's share of it as a rate over its
   !  step dtIter. Thread-safe.
-  subroutine Removal_Rate ( g, b, i, j, k, imat, dtIter, r, datum )
+  subroutine Removal_Rate ( g, b, i, j, k, imat, dtIter, r, datum, dgas )
     implicit none
     integer,  intent(in)    :: g, b, i, j, k, imat
     real(R8), intent(in)    :: dtIter
     real(R8), intent(inout) :: r(:), datum
+    real(R8), intent(inout), optional :: dgas
     real(R8) :: gr(6)
 
     if (removed(g)%asRate) then
@@ -899,7 +993,7 @@ contains
     else
       return
     endif
-    call Removal_Cell ( imat, gr, r, datum )
+    call Removal_Cell ( imat, gr, r, datum, dgas )
 
   end subroutine Removal_Rate
 
@@ -941,8 +1035,9 @@ contains
   !> What IGLOO's parcels hand the gas in geometry cell (b, i, j, k), added to r (the residual's layout) as absolute
   !  rates: the momentum and energy of every parcel (gas_rate); for each material that converts, its gas species
   !  through its records with its datum offsets; less what it generates in ICE, born there. datum: the offsets' part of
-  !  the energy. Thread-safe.
-  subroutine IGLOO_Cell ( IGLOO, b, i, j, k, r, datum )
+  !  the energy. With rhoi, vol and dtStage, each material's species pass the reaction guard (Reaction_Guard).
+  !  Thread-safe.
+  subroutine IGLOO_Cell ( IGLOO, b, i, j, k, r, datum, rhoi, vol, dtStage )
     use MOSE_Global_m,      only: nu, nw, np
     use IGLOO_module,       only: obj_IGLOO
     use IGLOO_Mod_Exchange, only: exchange_t, exchange_rate, gas_rate
@@ -952,8 +1047,9 @@ contains
     integer,         intent(in)    :: b, i, j, k
     real(R8),        intent(inout) :: r(:)
     real(R8),        intent(out)   :: datum
+    real(R8),        intent(in), optional :: rhoi(:), vol, dtStage
     type(exchange_t) :: x
-    real(R8) :: q(4), F(3), sr(6)
+    real(R8) :: q(4), F(3), sr(6), rm(size(r)), dg, fsh
     integer  :: m, ic, c
 
     q = gas_rate( IGLOO, b, i, j, k )
@@ -965,14 +1061,19 @@ contains
     do m = 1, size(chemIGLOO%mat)
       x = exchange_rate( IGLOO, m, b, i, j, k )
       F = Material_Flows( m, x )
-      call Gas_Of( chemIGLOO%mat(m)%process, F(1), r )
-      call Gas_Of( chemIGLOO%mat(m)%carry,   F(2), r )
-      datum = datum + chemIGLOO%mat(m)%dh*(F(1) + F(2))
+      rm = 0._R8
+      call Gas_Of( chemIGLOO%mat(m)%process, F(1), rm )
+      call Gas_Of( chemIGLOO%mat(m)%carry,   F(2), rm )
+      dg = chemIGLOO%mat(m)%dh*(F(1) + F(2))          ! the offset of the gas species, scaled with them by the guard
       if (chemIGLOO%mat(m)%carry%on) then
         ic = IGLOO%material(m)%carriedID
-        call Gas_Of( chemIGLOO%mat(ic)%release, F(3), r )
+        call Gas_Of( chemIGLOO%mat(ic)%release, F(3), rm )
         datum = datum - chemIGLOO%mat(m)%carry%dhProduct*(x%carried_in - x%carried_out)
       endif
+      fsh = 1._R8
+      if (present(dtStage)) call Reaction_Guard( rm(1:size(rhoi)), rhoi, vol, dtStage, fsh )
+      datum = datum + fsh*dg
+      r = r + rm
     enddo
 
     ! the mass a material generates is born in its ICE family: it leaves the gas's books
@@ -991,7 +1092,7 @@ contains
   !  into r (the residual's layout): the momentum and energy; for a material that converts (mapped) the mass it loses,
   !  mass + generated, through its process record with its datum offset, less the generated mass's offset (it stays
   !  condensed). datum: the offsets' part of the energy. Thread-safe.
-  subroutine ICE_Cell ( imat, mapped, x, r, datum )
+  subroutine ICE_Cell ( imat, mapped, x, r, datum, dgas )
     use MOSE_Global_m,      only: nu, nw, np
     use ICE_Mod_Exchange,   only: exchange_t
     use hydraMI2_Chemistry, only: chemICE, Gas_Of
@@ -1001,6 +1102,7 @@ contains
     type(exchange_t), intent(in)    :: x
     real(R8),         intent(inout) :: r(:)
     real(R8),         intent(out)   :: datum
+    real(R8),         intent(inout), optional :: dgas   ! adds the part of datum that goes with the gas species
     real(R8) :: F
 
     r(nu:nw) = r(nu:nw) + x%momentum
@@ -1012,18 +1114,20 @@ contains
     call Gas_Of( chemICE%mat(imat)%process, F, r )
     datum = chemICE%mat(imat)%dh*F - chemICE%mat(imat)%process%dhProduct*x%generated
     r(np) = r(np) + datum
+    if (present(dgas)) dgas = dgas + chemICE%mat(imat)%dh*F
 
   end subroutine ICE_Cell
 
 
   !> A rate g of ICE's removals of material imat, per unit volume ([gas mass, momentum (3), energy, generated mass]),
   !  added to r as ICE_Cell adds an exchange, its offsets added to datum too. Thread-safe.
-  subroutine Removal_Cell ( imat, g, r, datum )
+  subroutine Removal_Cell ( imat, g, r, datum, dgas )
     use ICE_Mod_Exchange, only: exchange_t
     implicit none
     integer,  intent(in)    :: imat
     real(R8), intent(in)    :: g(6)
     real(R8), intent(inout) :: r(:), datum
+    real(R8), intent(inout), optional :: dgas
     type(exchange_t) :: x
     real(R8) :: d
 
@@ -1031,7 +1135,7 @@ contains
     x%momentum  = g(2:4)
     x%energy    = g(5)
     x%generated = g(6)
-    call ICE_Cell ( imat, .true., x, r, d )
+    call ICE_Cell ( imat, .true., x, r, d, dgas )
     datum = datum + d
 
   end subroutine Removal_Cell
@@ -1064,29 +1168,62 @@ contains
   end subroutine Relaxation_Weight
 
 
-  !> Consumed-species floor guard: cap the extraction RATE of every species at the rate that empties the cell over
-  !  dtStage, the step of this stage MOSE's Newstate applies (dtlocal*strangcoeff, divided among the sources that
-  !  share the cell). rate is per `per`: the cell volume for an absolute rate, 1 for a rate per unit volume; rhoi is
-  !  the species density in the cell. Counts what it clamps in nMassLimited.
-  subroutine Floor_Guard ( rate, rhoi, per, dtStage )
+  !> The reaction guard: the gas species rates of one reaction (rate, per `per`: the cell volume for absolute rates, 1
+  !  per unit volume) against what the cell holds (rhoi), over dtStage, the step of this stage MOSE's Newstate applies
+  !  (dtlocal*strangcoeff, divided among the sources that share the cell). Where a consumed species would run out, the
+  !  whole reaction is scaled by the share f the cell can supply: the gas receives no product of what it did not hold.
+  !  Counts the cases in nMassLimited and keeps the largest shortage 1 - f in worstShortage (Check_Shortage stops the
+  !  run above shortage-limit), unless the mass missing is below 1e-12 of the cell's gas: a species at MOSE's floor.
+  !  share: f, for the caller to scale the energy offset of the same species (the gas gets no heat of what it did not
+  !  hold); the condensed side of the reaction (what the drops lost, generated or carry) is the condensed solver's.
+  subroutine Reaction_Guard ( rate, rhoi, per, dtStage, share )
     implicit none
     real(R8), intent(inout) :: rate(:)
     real(R8), intent(in)    :: rhoi(:), per, dtStage
+    real(R8), intent(out), optional :: share
+    real(R8), parameter :: TRACE = 1.e-12_R8   ! a missing mass below it, over the cell's gas density, is round-off
     integer  :: s
-    real(R8) :: avail
+    real(R8) :: avail, f, missing
 
+    if (present(share)) share = 1._R8
     if (dtStage <= 0._R8) return
+    f = 1._R8; missing = 0._R8
     do s = 1, size(rate)
-      if (rate(s) >= 0._R8) cycle
-      avail = rhoi(s) * per / dtStage
+      if (.not. rate(s) < 0._R8) cycle
+      avail = max(rhoi(s), 0._R8) * per / dtStage
       if (-rate(s) > avail) then
-        rate(s) = -avail
-        !$OMP ATOMIC UPDATE
-        nMassLimited = nMassLimited + 1
+        f = min(f, avail/(-rate(s)))
+        missing = max(missing, (-rate(s) - avail) * dtStage / per)
       endif
     enddo
+    if (present(share)) share = f
+    if (f < 1._R8) then
+      rate = rate * f
+      ! a shortage at the gas's trace level (a species at MOSE's floor) is scaled, not counted
+      if (missing > TRACE * sum(max(rhoi, 0._R8))) then
+        !$OMP ATOMIC UPDATE
+        nMassLimited = nMassLimited + 1
+        !$OMP ATOMIC UPDATE
+        worstShortage = max(worstShortage, 1._R8 - f)
+      endif
+    endif
 
-  end subroutine Floor_Guard
+  end subroutine Reaction_Guard
+
+
+  !> Stops the run when a cell lacked more than shortage-limit of a gas species a reaction consumed: the step burns
+  !  more than the gas holds. After each MOSE iteration, outside any parallel region.
+  subroutine Check_Shortage ()
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    implicit none
+
+    if (.not. worstShortage > hydra_MI2_obj%shortage_limit) return
+    write(*,'(A,ES10.3,A,ES10.3,A)') E_//'a cell lacked ', worstShortage, ' of a gas species a reaction consumes '// &
+      '(more than [MI2-Coupling] shortage-limit = ', hydra_MI2_obj%shortage_limit, '): the step burns more than '// &
+      'the gas holds. Shorten the step, or raise shortage-limit to accept it'
+    error stop 1
+
+  end subroutine Check_Shortage
 
 
   ! ---------------------------------------------------------------------------------------------
@@ -1145,7 +1282,7 @@ contains
 
 
   !> ICE's sources, the slots exchange_rate reads: the momentum source(2:4) and the energy source(nbase-1) of every
-  !  family, the mass source(1) of a material that converts. And a family whose material has no record in the products
+  !  family, the mass source(1) of a material that converts. And a family whose material has no reaction in the coupling
   !  file that loses mass: ICExMOSE would not hand that mass to the gas.
   subroutine Check_ICE_Sources ( MOSE_domain, ICE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
@@ -1176,7 +1313,7 @@ contains
       enddo
       if (peak > 0._R8) then
         write(*,'(A,I0,A,I0,3A,ES12.4,A)') E_//'ICE family ', g, ' (material ', mat_of(g), &
-          ') loses mass and INPUT/', trim(ICE_phase_prefix), 'products.txt has no record for its material (peak of '// &
+          ') loses mass and INPUT/', trim(ICE_phase_prefix), 'coupling.txt has no reaction for its material (peak of '// &
           'cond_phase%source(1) ', peak, ' kg/(m3 s)): the gas would not receive it'
         error stop 1
       endif
@@ -1399,7 +1536,7 @@ contains
   !  them). Rates: where ICE stepped since the last block, the store over the time it was made in becomes the rate
   !  in force; rm holds the rates' totals. Amounts, once ICE has produced sources (ready): each iteration hands
   !  1/nIter of the store.
-  subroutine Open_Removals ( MOSE_domain, ready, nIter, rm )
+  subroutine Open_Removals ( MOSE_domain, ready, nIter, rm, weight )
     use MOSE_Advanced_Types_m,  only: MOSE_domain_type
     use ICE_Global_m,           only: ngroups, mat_of
     use hydraMI2_Channels,      only: Store_To_Rate, Open_Share
@@ -1409,12 +1546,13 @@ contains
     logical,                intent(in)  :: ready
     integer,                intent(in)  :: nIter
     type(removals_t),       intent(out) :: rm
+    real(R8), optional,     intent(in)  :: weight     ! the update's weight of the stage that takes them (Open_Share)
     integer :: g
 
     if (.not. handRates) then
       if (ready) then
         do g = 1, ngroups
-          call Open_Share( removed(g), nIter )
+          call Open_Share( removed(g), nIter, weight )
         enddo
       endif
       return
@@ -1432,7 +1570,7 @@ contains
 
   !> After a MOSE block that made nRun of the iterations Open_Removals shared the stores over (amounts): what they
   !  handed (rm%h), taken out of the stores; the shares closed.
-  subroutine Close_Removals ( MOSE_domain, nRun, rm )
+  subroutine Close_Removals ( MOSE_domain, nRun, rm, weight )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use ICE_Global_m,          only: ngroups, mat_of
     use hydraMI2_Channels,     only: Close_Share, Keep
@@ -1440,13 +1578,14 @@ contains
     type(MOSE_domain_type), intent(in)    :: MOSE_domain
     integer,                intent(in)    :: nRun
     type(removals_t),       intent(inout) :: rm
+    real(R8), optional,     intent(in)    :: weight   ! as given to Open_Removals
     integer  :: g
     real(R8) :: frac
 
     ! every family's share was opened alike
     frac = 0._R8
     do g = 1, ngroups
-      frac = Close_Share( removed(g), nRun )
+      frac = Close_Share( removed(g), nRun, weight )
     enddo
     if (.not. frac > 0._R8) return
     rm%shared = .true.
@@ -1467,15 +1606,27 @@ contains
   !  time-accurate ICE: each family's dt*source, dt*heat, dt*gen_rate and dt added to the block's mean channel.
   subroutine After_ICE_Step ( ICE_domain )
     use ICE_Advanced_Types_m,   only: ICE_domain_type
+    implicit none
+    type(ICE_domain_type), intent(inout) :: ICE_domain
+
+    call Take_ICE_Removals( ICE_domain )
+    call Add_ICE_Means( ICE_domain )
+
+  end subroutine After_ICE_Step
+
+
+  !> ICE's removals of its step into their stores (removed). A step taken stage by stage with the gas takes them
+  !  after ICE's last stage, before the gas's (hydra_MI2, Advance_Stages).
+  subroutine Take_ICE_Removals ( ICE_domain )
+    use ICE_Advanced_Types_m,   only: ICE_domain_type
     use ICE_Global_m,           only: ngroups, mat_of
-    use ICE_Config_Types_m,     only: ICE_time_scheme => obj_time_scheme
     use ICE_Mod_Exchange,       only: exchange_t, take_removed
-    use hydraMI2_Channels,      only: Open_Store, Clock
+    use hydraMI2_Channels,      only: Clock
     use hydraMI2_Chemistry,     only: chemICE
     implicit none
     type(ICE_domain_type), intent(inout) :: ICE_domain
     type(exchange_t) :: x
-    integer :: b, g, i, j, k, ns, dims(3, ICE_domain%nb)
+    integer :: b, g, i, j, k
 
     do b = 1, ICE_domain%nb
       do g = 1, ngroups
@@ -1489,6 +1640,20 @@ contains
           call Clock( removed(g), b, ICE_domain%blk(b)%cond_phase(g)%dt )
       enddo
     enddo
+
+  end subroutine Take_ICE_Removals
+
+
+  !> A time-accurate ICE: the rates of its step (source, heat, gen_rate: the step's, once ICE has handed them) added
+  !  to its block's means (ICE_Block_Mean).
+  subroutine Add_ICE_Means ( ICE_domain )
+    use ICE_Advanced_Types_m,   only: ICE_domain_type
+    use ICE_Global_m,           only: ngroups
+    use ICE_Config_Types_m,     only: ICE_time_scheme => obj_time_scheme
+    use hydraMI2_Channels,      only: Open_Store, Clock
+    implicit none
+    type(ICE_domain_type), intent(inout) :: ICE_domain
+    integer :: b, g, i, j, k, ns, dims(3, ICE_domain%nb)
 
     if (.not. ICE_time_scheme%time_accurate) return
     if (.not. allocated(iceMean)) then
@@ -1520,7 +1685,7 @@ contains
     enddo
     meanSteps = meanSteps + 1
 
-  end subroutine After_ICE_Step
+  end subroutine Add_ICE_Means
 
 
   !> After a time-accurate ICE block: where it made more than one step, each family's source, heat and gen_rate become
