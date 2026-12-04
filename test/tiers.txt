@@ -34,6 +34,7 @@ MI2.multigrid                  medium 41.1
 MI2.chimera                    light  0.5
 MI2.ice-bc                     medium 44.5
 MI2.mass-flux-inlet            heavy  141.5
+MI2.inlet-face-velocity        medium -
 MI2.restart                    heavy  335.4
 MI2.fpe                        heavy  160
 MI2.validation.jpl             heavy  583

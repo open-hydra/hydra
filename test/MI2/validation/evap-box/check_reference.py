@@ -59,6 +59,9 @@ import sys
 
 import numpy as np
 
+# the trapezoidal rule: np.trapezoid (numpy >= 2.0, where np.trapz is gone), np.trapz before it (numpy 1.19 on the hosts)
+_trapezoid = getattr(np, 'trapezoid', None) or np.trapz
+
 RU_IGLOO = 8314.46        # IGLOO's universal gas constant (Lib_Evaporation, IO)
 RU_FLINT = 8314.46261815324   # the gas solver's (FLINT Lib_ThermoTransport: the exact SI value)
 PATM = 101325.0
@@ -979,7 +982,7 @@ def cell_volumes(f, names):
 def mass_integral(traj):
     ts = np.array([p[0] for p in traj])
     ms = np.array([p[1][5] for p in traj])
-    return float(np.trapz(ms, ts))
+    return float(_trapezoid(ms, ts))
 
 
 def main():
