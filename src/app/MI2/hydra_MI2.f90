@@ -43,7 +43,8 @@ program hydra_MI2_program
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
                                      Last_Stage_Weight
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
-                                     Write_ICE_Exchange, Made_No_Iteration
+                                     Write_ICE_Exchange, Made_No_Iteration, Restore_Relaxation,              &
+                                     Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
   use hydraMI2_Report,         only: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
                                      Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources
 
@@ -200,6 +201,8 @@ contains
       call IGLOO%setup( gas_for_igloo )
       call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )
+      ! a MOSE restart: the under-relaxation store of its gas field, or the first source taken whole
+      call Restore_Relaxation()
     endif
 
     call Check_Coupled_Inputs( IGLOO )
@@ -215,6 +218,7 @@ contains
 
     ! past every set-up refusal: a new ICE run drops the hand-off an earlier run left
     call Remove_Stale_Handoff()
+    call Remove_Stale_Relaxation()
 
   end subroutine Setup_Solvers
 
@@ -273,6 +277,8 @@ contains
       ! MOSE's postprocess reads input.ini again at its own interval
       call Check_MOSE_Level1_Iter()
       call Note_Outputs()
+      ! the field MOSE has just written, if any, takes IGLOO's under-relaxation store with it
+      if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
     enddo
 
     ! the gas the coupler reads from here on is the finest grid's
@@ -580,6 +586,7 @@ contains
     else
       call MOSE%postprocess( MOSE_simulation )
     endif
+    if ( hydra_MI2_obj%run_IGLOO ) call Write_Relaxation()
     if ( hydra_MI2_obj%run_ICE ) then
       ICE_obj_sim_param%TODO = 3
       if ( Made_No_Iteration('ICE') ) then

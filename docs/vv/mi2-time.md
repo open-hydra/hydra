@@ -1,6 +1,6 @@
 # Time Accuracy, Steady Runs and Restarts
 
-**Cases:** `test/MI2/cases/shared-step`, `ice-burnout-steady`, `restart`
+**Cases:** `test/MI2/cases/shared-step`, `ice-burnout-steady`, `restart`, `relax-restart`
 
 A time-accurate `hydra-MI2` run advances MOSE and ICE together: one time step for both, ICE first, then MOSE over the
 same step with ICE's exchange of that step. With the same RK2 or RK3 in both, the step is taken stage by stage. A
@@ -80,10 +80,29 @@ value of every field equal to the run in one go, and the residual histories matc
 same for the time-accurate scheme, with euler and with RK3 stage by stage: the restarted fields have the same bytes. A restart that cannot be continued
 exactly stops and says how to proceed.
 
+`relax-restart` restarts a steady MOSE + IGLOO run with `relaxation = true` (`evap-box`, blocks of 100 gas
+iterations). With IGLOO's under-relaxation store read back, the restart ends with every value of the gas field equal
+to the run in one go (1 and 4 threads). A store that holds no source, which is what a restart had before the store
+was kept, ramps the first block's source up from zero and ends 0.63 of a variable's range away; a restart without a
+usable store takes the first source whole and ends 0.21 away.
+
+On a converged two-phase motor case (2-D axisymmetric aft segment and nozzle, 100 288 cells, MOSE's multigrid cycle,
+112 754 parcels per sweep, 10 000 gas iterations per sweep, `relaxation-coeff = 0.5`; density residual
+$1\times10^{-6}$), restarted in the middle of a block:
+
+| Restart | Density residual after 100, 200, 1000 iterations | Largest move of an axis pressure probe |
+|---|---|---|
+| the run in one go, same iterations | $1.1\times10^{-6}$, $1.3\times10^{-6}$, $1.4\times10^{-6}$ | — |
+| ramp from zero (before the store was kept) | $1.1\times10^{-2}$, $1.9\times10^{-2}$, $2.7\times10^{-3}$ | 0.28 bar |
+| no usable store: the first source whole | $7.3\times10^{-6}$, $2.8\times10^{-6}$, $1.4\times10^{-6}$ | $1\times10^{-4}$ bar |
+| the store read back (2000 iterations later in the block) | $4.1\times10^{-6}$, $2.7\times10^{-6}$, not run | $1\times10^{-4}$ bar |
+
+The run in one go itself reaches $0.9$ to $1.5\times10^{-5}$ in the 100 iterations after each sweep.
+
 ---
 
 ## Running the cases
 
 ```bash
-test/MI2/run.sh shared-step ice-burnout-steady restart
+test/MI2/run.sh shared-step ice-burnout-steady restart relax-restart
 ```
