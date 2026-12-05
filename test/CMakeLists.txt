@@ -127,6 +127,7 @@ if(EXE_NAME STREQUAL "MI2")
     mi2_case(mass-flux-inlet     exact    "the gas inflow handed to IGLOO at 401 and 403 inlets")
     mi2_case(inlet-face-velocity exact    "the gas velocity of the face handed to IGLOO: a 401 parcel starts at kV times it (grain, restart, angle)")
     mi2_case(restart             identity "MOSE + ICE restarts equal the run in one go; the stops and their way out")
+    mi2_case(relax-restart       identity "IGLOO's under-relaxation across a MOSE restart: the store read back equals the run in one go")
     # fpe builds its binary in a tree that links bin/hydra_MI2 too (restored after): nothing runs beside it
     mi2_case(fpe                 robustness "igloo-evap at gas-order 2 under -fpe0 (builds its own binary)" SERIAL)
 

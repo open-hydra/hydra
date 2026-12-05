@@ -36,6 +36,8 @@ module hydraMI2_Mod_Coupling
   public :: Removed_Store_Setup, Removals_Timed
   public :: Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean, Take_ICE_Removals, Add_ICE_Means
   public :: IGLOO_Gen_Accumulate, IGLOO_Gen_Deliver
+  public :: Relaxation_Take_Whole, Relaxation_Store_Live
+  public :: Write_Relaxation_Store, Read_Relaxation_Store, Drop_Relaxation_Store
   public :: Before_MOSE_Iteration, Fill_Finest_Grid, Evaluate_Gas_Once, Restricted_Totals
 
   !> The sources a condensed solver last produced. They stay in force, and MOSE keeps reading them, until that
@@ -89,6 +91,10 @@ module hydraMI2_Mod_Coupling
     real(R8), allocatable :: res(:,:,:,:)
   end type res_block_t
   type(res_block_t), allocatable :: oldResidual(:)
+  !> relaxLive: the store holds a source the gas received (blended in this run, or read back by a restart).
+  !  relaxWhole: a restart without the store of its gas field: the first blend takes IGLOO's source whole, the gas
+  !  restored having had it (blended from the empty store it would lose it over the ramp).
+  logical :: relaxLive = .false., relaxWhole = .false.
 
   !> removed(g): what the burn-out of ICE family g removed and the gas has not received yet, per unit volume: the
   !  gas's mass, momentum (3), energy, then the generated mass (take_removed). Under rates timed: the store over the
@@ -859,7 +865,7 @@ contains
         endif
 
         if (blend) then
-          res(1:np) = coeff*res(1:np) + (1._R8-coeff)*oldResidual(b)%res(1:np,i,j,k)
+          if (.not. relaxWhole) res(1:np) = coeff*res(1:np) + (1._R8-coeff)*oldResidual(b)%res(1:np,i,j,k)
           oldResidual(b)%res(:,i,j,k) = res
         endif
 
@@ -869,6 +875,15 @@ contains
       !$OMP END DO
 
     enddo
+
+    ! the store now holds the source the gas received, and a restart's whole take is made (every thread of MOSE's
+    ! region is here with the same blend: one writes, the others wait)
+    if (blend) then
+      !$OMP SINGLE
+      relaxLive  = .true.
+      relaxWhole = .false.
+      !$OMP END SINGLE
+    endif
 
   contains
 
@@ -1166,6 +1181,111 @@ contains
     endif
 
   end subroutine Relaxation_Weight
+
+
+  !> A restart whose store was not read back: the first blend takes IGLOO's source whole.
+  subroutine Relaxation_Take_Whole ()
+    implicit none
+
+    relaxWhole = .true.
+
+  end subroutine Relaxation_Take_Whole
+
+
+  !> Whether the store holds a source the gas received.
+  logical function Relaxation_Store_Live ()
+    implicit none
+
+    Relaxation_Store_Live = relaxLive
+
+  end function Relaxation_Store_Live
+
+
+  !> The under-relaxation store to unit u (unformatted stream): blocks, variables, each block's cells; which variables
+  !  hold a value other than zero; those variables, block by block.
+  subroutine Write_Relaxation_Store ( u )
+    use MOSE_Global_m, only: np
+    implicit none
+    integer, intent(in) :: u
+    logical :: has(np)
+    integer :: b, v
+
+    do v = 1, np
+      has(v) = .false.
+      do b = 1, size(oldResidual)
+        if ( any( oldResidual(b)%res(v,:,:,:) /= 0._R8 ) ) has(v) = .true.
+      enddo
+    enddo
+    write(u) size(oldResidual), np
+    write(u) ( shape(oldResidual(b)%res(1,:,:,:)), b = 1, size(oldResidual) )
+    write(u) has
+    do v = 1, np
+      if (.not. has(v)) cycle
+      do b = 1, size(oldResidual)
+        write(u) oldResidual(b)%res(v,:,:,:)
+      enddo
+    enddo
+
+  end subroutine Write_Relaxation_Store
+
+
+  !> The store read back from unit u, as Write_Relaxation_Store left it. why: empty when read whole and of this
+  !  mesh and gas (the store is then live); otherwise what differs, the store left empty.
+  subroutine Read_Relaxation_Store ( u, why )
+    use MOSE_Global_m, only: np
+    implicit none
+    integer,                       intent(in)  :: u
+    character(len=:), allocatable, intent(out) :: why
+    logical, allocatable :: has(:)
+    integer, allocatable :: dims(:,:)
+    integer :: b, v, nb, nv, err
+
+    why = 'it is not whole'
+    read(u, iostat=err) nb, nv
+    if (err /= 0) return
+    if ( nb /= size(oldResidual) .or. nv /= np ) then
+      why = 'it is of another mesh or gas (blocks, variables)'
+      return
+    endif
+    allocate(dims(3,nb), has(nv))
+    read(u, iostat=err) dims
+    if (err /= 0) return
+    do b = 1, nb
+      if ( any( dims(:,b) /= shape(oldResidual(b)%res(1,:,:,:)) ) ) then
+        why = 'it is of another mesh (the cells of a block)'
+        return
+      endif
+    enddo
+    read(u, iostat=err) has
+    do v = 1, nv
+      if (err /= 0) exit
+      if (.not. has(v)) cycle
+      do b = 1, nb
+        read(u, iostat=err) oldResidual(b)%res(v,:,:,:)
+        if (err /= 0) exit
+      enddo
+    enddo
+    if (err /= 0) then
+      call Drop_Relaxation_Store()
+      return
+    endif
+    relaxLive = .true.
+    why = ''
+
+  end subroutine Read_Relaxation_Store
+
+
+  !> The store emptied, as a new run has it: what was read of a file that is not whole is not kept.
+  subroutine Drop_Relaxation_Store ()
+    implicit none
+    integer :: b
+
+    do b = 1, size(oldResidual)
+      oldResidual(b)%res = 0._R8
+    enddo
+    relaxLive = .false.
+
+  end subroutine Drop_Relaxation_Store
 
 
   !> The reaction guard: the gas species rates of one reaction (rate, per `per`: the cell volume for absolute rates, 1

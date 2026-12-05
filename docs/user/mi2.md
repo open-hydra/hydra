@@ -204,6 +204,13 @@ $$
 
 clipped to \([0, 1]\); \(c = r\) when \(N = 1\), and \(c = 1\) otherwise. ICE's sources are never relaxed.
 
+\(S_{\text{prev}}\) is a store the coupler keeps, cell by cell: the source the gas last received in a blended
+stage. It is empty at the start of a new run, so the first source ramps up from zero, and it is left as it is by the
+stages that do not blend (the second part of a block, a cycle with a coefficient outside \((0, 1)\)): the next
+blended block starts from it. A new source therefore replaces the previous one over the first iterations of a block
+(for \(N = 10000\), \(r = 0.5\) and two stages per iteration, 1 % of the previous source is left after about 210
+iterations). The store goes with every field MOSE writes, and a [restart](#restart) reads it back.
+
 ### Steady and time-accurate runs
 
 `hydra-MI2` has no time mode of its own: MOSE and ICE each take theirs from `time-accurate` in `[MOSE-Numerics]` and
@@ -391,6 +398,37 @@ past the iteration it restarts from). Hand-offs are written only at step ends wh
 make each solver's `sol-diter` divide its `X-iter`, or a stopped run may leave none. A new ICE run (`newrun = true`)
 removes the hand-off an earlier run left, once every set-up check has passed.
 
+**IGLOO's under-relaxation store.** With `relaxation = true`, the source the gas last received
+([under-relaxation](#under-relaxation)) is not in MOSE's field file either. MI2 writes it to
+`OUTPUT/<gas prefix>igloo-relaxation.bin` (unformatted, exact; MOSE's iteration, the cells of each block, the
+variables that are not zero everywhere) each time MOSE writes the field a restart reads, and at the end of the run;
+each write goes to a `.part` file, then is renamed. A MOSE restart with IGLOO reads it back when it was written at the
+iteration of the restored field:
+
+```text
+ [MI2] IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration 132000, read from OUTPUT/gas-igloo-relaxation.bin
+```
+
+The first relaxed block of the restart then blends the source of IGLOO's new sweep with the one the restored gas had,
+as the run in one go does at each sweep. Without the store (missing: an older binary, or a run without
+`relaxation = true`; not whole; of another mesh; written at another iteration than the field: a run killed between
+the two writes, a field restored from a copy) that block takes the new source whole:
+
+```text
+ [MI2] IGLOO's under-relaxation store OUTPUT/gas-igloo-relaxation.bin is not used: it is missing. The first relaxed MOSE block takes the source of IGLOO's sweep whole, not ramped from zero: the restored gas had IGLOO's source
+```
+
+Either way the restored gas keeps IGLOO's source. Ramped from an empty store, as before this file existed, the gas
+ran the first iterations of its first block almost without it: on a converged two-phase field the density
+residual rose by four orders of magnitude at every restart
+([measured](../vv/mi2-time.md#restarts)). A restart from a gas field that never had IGLOO's source (a gas-only
+run) takes it whole too: to ramp it up from zero, start a new run from the field (`newrun = true`, the field as the
+initial condition). A new MOSE run removes the store an earlier run left.
+
+The store is not carried from one coefficient to the next: a cycle whose coefficient is outside \((0, 1)\) leaves
+it as it was, so a first cycle run with `relaxation-coeff = 1` only moves the ramp from zero to the next relaxed
+cycle.
+
 With `sol-overwrite = false` in `[MOSE-IO]` or `[ICE-IO]`, a restart reads the unnumbered `<prefix>field.tec` that
 the end of the last completed run wrote, not the numbered outputs that follow it. The hand-off of that end is the one
 that matches, so the numbered outputs in between write none. A run that never ended (its first run stopped) has
@@ -401,7 +439,9 @@ numbered fields and no hand-off: the rule below applies to it.
 Two things make a restart other than the run in one go:
 
 - **IGLOO iterates** (`IGLOO-iter` ≠ 0 in some cycle, and `newrun = false` in MOSE or ICE). IGLOO keeps neither its
-  parcels nor the sources it hands the gas from one run to the next, so it starts empty on the restored fields.
+  parcels nor the sources it hands the gas from one run to the next, so it starts empty on the restored fields: the
+  gas receives no source of IGLOO until IGLOO's first sweep of the restart (start the schedule with a cycle of
+  `MOSE-iter = 0`, `IGLOO-iter = 1`). Only the under-relaxation store is carried over (above).
 - **ICE's hand-off cannot be used.** This happens when the file
   - is missing (a run stopped before its first step end with both outputs, or fields of an older binary);
   - is of another coupling step than the fields (the run stopped after a solver wrote its field in the middle of a
@@ -780,6 +820,9 @@ Warnings and notes do not stop the run:
 | `[WARNING] MI2: newrun = false with IGLOO` | IGLOO starts empty on the restored fields ([restart](#a-restart-that-cannot-be-continued-exactly)) |
 | `[WARNING] MI2: ICE's hand-off is not used: ...` | the hand-off cannot be used and no time-accurate run is continued: the first MOSE block runs without ICE's source ([restart](#a-restart-that-cannot-be-continued-exactly)) |
 | `[MI2] ICE starts anew: OUTPUT/<prefix>coupling.tec of an earlier run removed` | [restart](#restart) |
+| `[MI2] IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration <n>` | a MOSE restart read the under-relaxation store of its field ([restart](#restart)) |
+| `[MI2] IGLOO's under-relaxation store ... is not used: ...` | the first relaxed MOSE block of the restart takes IGLOO's source whole ([restart](#restart)) |
+| `[MI2] MOSE starts anew: OUTPUT/<prefix>igloo-relaxation.bin of an earlier run removed` | [restart](#restart) |
 | `[MI2] MOSE (ICE) made no iteration in this run` | a restarted solver writes no end-of-run output |
 | `[WARNING] MI2: [MI2-Channels] <name>: IGLOO took in more <species> than the gas could give` | once per channel: IGLOO absorbs before the gas gives, and the gas ran short |
 | `[WARNING] MI2: [MI2-Channels] <name>: ICE holds no drops where IGLOO's last sweep moved a mass` | once per channel, in a cycle with `IGLOO-iter = 0`: that mass is left out |

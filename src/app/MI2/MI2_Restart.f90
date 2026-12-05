@@ -10,6 +10,10 @@
 !          when a time-accurate run cannot be continued without it (ICE_Handoff_Unused).
 !  The hand-off is written at the end of every coupling step that leaves both solvers' fields on disk, and at the
 !  end of a run with ICE.
+!    IGLOO's under-relaxation store (the source the gas last received, which a relaxed block blends IGLOO's new
+!          source with) goes with every field MOSE writes (Relaxation_File). A MOSE restart reads it back; without
+!          it, it takes the source of IGLOO's first sweep whole (Restore_Relaxation): blended from an empty store,
+!          the restored gas would lose IGLOO's source over the first iterations of its first block.
 module hydraMI2_Restart
   use iso_fortran_env, only: I4 => int32, R8 => real64
 
@@ -19,6 +23,7 @@ module hydraMI2_Restart
   public :: Setup_Restart, Remove_Stale_Handoff
   public :: Note_Outputs, Save_Handoff_If_Fields_Current, Write_ICE_Exchange
   public :: Made_No_Iteration
+  public :: Restore_Relaxation, Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
 
   interface
     !> libc rename(2): the hand-off's temporary file onto the hand-off, in one step
@@ -36,6 +41,8 @@ module hydraMI2_Restart
   integer :: MOSE_fieldIter = -1, ICE_fieldIter = -1, MOSE_outNum = 0, ICE_outNum = 0
   !> Each solver's iteration after its set-up: a restarted solver that makes no iteration writes no end-of-run output.
   integer :: MOSE_iter0 = 0, ICE_iter0 = 0
+  !> The first and last records of Relaxation_File: a file MI2 wrote whole holds both.
+  character(len=8), parameter :: RELAX_HEAD = 'MI2RELX1', RELAX_TAIL = 'MI2RELXE'
 
   !> A variable of the hand-off file: its name, what it holds (XS source, XH heat, XB gen_rate, XG the removals' store,
   !  XU the relaxation time, XR a generation family's births_gen, XA and XT the removals' rate and time), family, component.
@@ -142,6 +149,95 @@ contains
     write(*,'(A)') ' [MI2] ICE starts anew: '//ICE_Exchange_File()//' of an earlier run removed'
 
   end subroutine Remove_Stale_Handoff
+
+
+  !> A MOSE restart with IGLOO: the under-relaxation store of the gas field it restarts from read back, so that the
+  !  first relaxed block blends IGLOO's new source with the one the gas had; without it (missing, not whole, of another
+  !  mesh, or written at another MOSE iteration: an older binary, a field restored from a backup) that block takes
+  !  IGLOO's source whole. Either way the restored gas keeps the source it had: no ramp from zero. After
+  !  Setup_IGLOO_Coupling, which allocates the store.
+  subroutine Restore_Relaxation ()
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Mod_Coupling,   only: Read_Relaxation_Store, Drop_Relaxation_Store, Relaxation_Take_Whole
+    use MOSE_Config_Types_m,     only: MOSE_sim => obj_sim_param
+    implicit none
+    character(len=:), allocatable :: f, why
+    character(len=8) :: head, tail
+    logical :: there
+    integer :: u, iter, err
+
+    if ( .not. hydra_MI2_obj%run_IGLOO .or. MOSE_sim%newrun ) return
+    if ( all( hydra_MI2_obj%IGLOO_iter == 0 ) ) return
+
+    f = Relaxation_File()
+    inquire( file=f, exist=there )
+    if ( .not. there ) then
+      why = 'it is missing'
+    else
+      why = 'it is not whole'
+      open( newunit=u, file=f, status='old', form='unformatted', access='stream', action='read', iostat=err )
+      if ( err == 0 ) then
+        read(u, iostat=err) head, iter
+        if ( err == 0 .and. head == RELAX_HEAD ) then
+          if ( .not. MOSE_continues .or. iter /= MOSE_sim%iter_general ) then
+            why = 'it is not of the gas field restarted from (written at MOSE iteration '//Int_Text(iter)// &
+                  ', the field is of '//Int_Text(MOSE_sim%iter_general)//')'
+          else
+            call Read_Relaxation_Store( u, why )
+            if ( why == '' ) then
+              read(u, iostat=err) tail
+              if ( err /= 0 .or. tail /= RELAX_TAIL ) then
+                call Drop_Relaxation_Store()
+                why = 'it is not whole'
+              endif
+            endif
+          endif
+        endif
+        close(u)
+      endif
+    endif
+
+    if ( why == '' ) then
+      write(*,'(A)') ' [MI2] IGLOO''s under-relaxation goes on from the source the gas had at MOSE iteration '// &
+        Int_Text(MOSE_sim%iter_general)//', read from '//f
+    else
+      call Relaxation_Take_Whole()
+      write(*,'(A)') ' [MI2] IGLOO''s under-relaxation store '//f//' is not used: '//why//'. The first relaxed MOSE '// &
+        'block takes the source of IGLOO''s sweep whole, not ramped from zero: the restored gas had IGLOO''s source'
+    endif
+
+  contains
+
+    function Int_Text ( n ) result( s )
+      integer, intent(in) :: n
+      character(len=:), allocatable :: s
+      character(len=16) :: a
+
+      write(a,'(I0)') n
+      s = trim(a)
+
+    end function Int_Text
+
+  end subroutine Restore_Relaxation
+
+
+  !> A new MOSE run, past every set-up refusal: the under-relaxation store an earlier run left in OUTPUT/ is not of the
+  !  fields this run will write, so it is removed.
+  subroutine Remove_Stale_Relaxation ()
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use MOSE_Config_Types_m,     only: MOSE_sim => obj_sim_param
+    implicit none
+    logical :: there
+    integer :: u
+
+    if ( .not. hydra_MI2_obj%run_IGLOO .or. .not. MOSE_sim%newrun ) return
+    inquire( file=Relaxation_File(), exist=there )
+    if ( .not. there ) return
+    open( newunit=u, file=Relaxation_File(), status='old' )
+    close( u, status='delete' )
+    write(*,'(A)') ' [MI2] MOSE starts anew: '//Relaxation_File()//' of an earlier run removed'
+
+  end subroutine Remove_Stale_Relaxation
 
 
   ! ---------------------------------------------------------------------------------------------
@@ -353,6 +449,47 @@ contains
   end subroutine Note_Outputs
 
 
+  !> After a MOSE iteration's outputs are noted: when MOSE has just written its field (the one a restart reads, so not
+  !  the numbered ones of sol-overwrite = false), IGLOO's under-relaxation store goes with it.
+  subroutine Save_Relaxation_If_Field_Current ()
+    use MOSE_Config_Types_m, only: MOSE_sim => obj_sim_param, MOSE_io => obj_io
+    implicit none
+
+    if ( MOSE_fieldIter == MOSE_sim%iter_general .and. MOSE_io%sol_overwrite ) call Write_Relaxation()
+
+  end subroutine Save_Relaxation_If_Field_Current
+
+
+  !> IGLOO's under-relaxation store to Relaxation_File, with MOSE's iteration, when it holds a source the gas received.
+  !  Unformatted (exact), to <file>.part then renamed: a run killed during the write keeps the store it had.
+  subroutine Write_Relaxation ()
+    use, intrinsic :: iso_c_binding, only: c_null_char
+    use hydraMI2_Mod_Coupling, only: Write_Relaxation_Store, Relaxation_Store_Live
+    use MOSE_Config_Types_m,   only: MOSE_sim => obj_sim_param
+    implicit none
+    character(len=:), allocatable :: f
+    integer :: u, err
+
+    if ( .not. Relaxation_Store_Live() ) return
+    f = Relaxation_File()
+    open( newunit=u, file=f//'.part', status='replace', form='unformatted', access='stream', action='write', iostat=err )
+    if ( err /= 0 ) then
+      write(*,'(A,I0,A)') ' [ERROR] MI2: cannot write '//f//'.part (error ', err, ')'
+      error stop 1
+    endif
+    write(u) RELAX_HEAD, MOSE_sim%iter_general
+    call Write_Relaxation_Store( u )
+    write(u) RELAX_TAIL
+    close(u)
+    err = c_rename( f//'.part'//c_null_char, f//c_null_char )
+    if ( err /= 0 ) then
+      write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'
+      error stop 1
+    endif
+
+  end subroutine Write_Relaxation
+
+
   !> At the end of a coupling step with ICE: when both fields on disk are of this step's end, ICE's hand-off goes with
   !  them, so that a run stopped later restarts from here. With sol-overwrite = false a restart reads the unnumbered
   !  fields of the last end of a run, which the hand-off of that end matches: no hand-off of the numbered outputs.
@@ -391,6 +528,17 @@ contains
   ! ---------------------------------------------------------------------------------------------
   ! The hand-off file
   ! ---------------------------------------------------------------------------------------------
+
+  !> The file of IGLOO's under-relaxation store, beside MOSE's field.
+  function Relaxation_File () result(f)
+    use MOSE_Global_m, only: MOSE_phase_prefix
+    implicit none
+    character(len=:), allocatable :: f
+
+    f = 'OUTPUT/'//trim(MOSE_phase_prefix)//'igloo-relaxation.bin'
+
+  end function Relaxation_File
+
 
   !> What ICE's last coupling step hands the gas and leaves for its next step, kept for a restart: the source of its
   !  last step's stages (or block), and the relaxation times and generated births its next step starts from, are not
