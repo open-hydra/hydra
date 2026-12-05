@@ -1,0 +1,74 @@
+#!/bin/bash
+# check.sh <run-dir> <exe>
+# IGLOO's under-relaxation across a MOSE restart: validation/evap-box (MOSE steady + IGLOO, source coupling) with
+# relaxation = true (coefficient 0.5), blocks of M gas iterations.
+#   one-go  : sweep, M iterations, sweep, M iterations;
+#   part1   : sweep, M iterations, sweep; it leaves OUTPUT/gas-igloo-relaxation.bin, the source the gas last received,
+#             with its field;
+#   restart : part1 restarted (newrun = false): sweep on the restored gas, M iterations. The store is read back, the
+#             block blends the new sweep's source with the one the gas had, and the gas field equals the one-go's.
+# A store that cannot be used leaves the restart its first source whole, never a ramp from zero:
+#   missing : the restart without the file; stale: with the one-go's file (written at another MOSE iteration);
+#   cut, tail: with the file cut to half its bytes, and without its last record. Each says why, completes, and ends
+#             at less than half the distance
+#             from the one-go of
+#   zero    : the restart with a store of part1's iteration that holds no source (what a restart had before the file
+#             existed: the first block ramps IGLOO's source up from zero). It ends away from the one-go: the claim on
+#             `restart` is not vacuous.
+# The distance is the largest difference of gas-field.tec's values, as a fraction of each variable's range (fields.py).
+#   anew    : a new run (newrun = true) in part1's folder removes the store an earlier run left.
+# Not seen: sol-overwrite = false; a restart killed during the write of the store (the rename is the one of ICE's
+# hand-off, which `restart` kills); threads other than the gate's.
+source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); V=$(cd "$cases/../validation" && pwd)
+M=100; F=OUTPUT/gas-igloo-relaxation.bin
+# measured (ifx 2023.1, 1 and 4 threads): restart 0 (every value equal), zero 0.630, missing = stale = cut = tail 0.208
+TOL=1e-12; FAR=0.1
+READ="IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration $M, read from $F"
+WHOLE="The first relaxed MOSE block takes the source of IGLOO's sweep whole, not ramped from zero"
+
+deck() {  # deck <name> <N-coupling> <MOSE-iter> <IGLOO-iter>: evap-box with relaxation = true on that schedule
+  local d; d=$(variant "$1" "$V/evap-box")
+  sed -i -e "s/^N-coupling *=.*/N-coupling    = $2/" -e "s/^MOSE-iter *=.*/MOSE-iter     = $3/" \
+         -e "s/^IGLOO-iter *=.*/IGLOO-iter    = $4/" -e "s/^relaxation *=.*/relaxation    = true/" "$d/input.ini"
+  echo "$d"; }
+again() {  # again <name> [command on the store, run in the copy]: part1 restarted for a sweep and M iterations
+  local d=$run/$1; rm -rf "$d"; cp -rp "$p1" "$d"
+  sed -i -e 's/^IGLOO-iter *=.*/IGLOO-iter    = 1 0/' -e '/^\[MOSE-Parameters\]/a newrun = false' "$d/input.ini"
+  [ -n "${2:-}" ] && (cd "$d" && eval "$2")
+  (cd "$d" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" "$exe" > run.log 2>&1); }
+dist() { python3 -B "$here/fields.py" "$one/OUTPUT/gas-field.tec" "$run/$1/OUTPUT/gas-field.tec"; }
+says() { grep -qF -- "$2" "$run/$1/run.log"; }
+
+one=$(deck one-go "1 1 1" "0 $M $M" "1 1 0"); runin "$one"; expect "one-go: the run ends" ended "$one/run.log"
+p1=$(deck part1 "1 1" "0 $M" "1 1"); runin "$p1"; expect "part1: the run ends" ended "$p1/run.log"
+expect "part1: the under-relaxation store is left with the field ($F, $(stat -c %s "$p1/$F" 2>/dev/null) bytes)" test -s "$p1/$F"
+
+again restart
+expect "restart: the run ends and reads the store back" eval "ended $run/restart/run.log && says restart \"$READ\""
+dr=$(dist restart)
+expect "restart: the gas field equals the one-go's (largest difference $dr of a variable's range, limit $TOL)" \
+  python3 -c "import sys; sys.exit(not float('$dr') <= $TOL)"
+
+again zero "python3 -B $here/fields.py --empty $F"
+dz=$(dist zero)
+expect "zero: a store without a source ramps the first block up from zero, away from the one-go (difference $dz, at least $FAR)" \
+  eval "ended $run/zero/run.log && says zero \"$READ\" && python3 -c \"import sys; sys.exit(not float('$dz') >= $FAR)\""
+
+for leg in missing stale cut tail; do
+  case $leg in
+    missing) again missing "rm $F"; why="is not used: it is missing";;
+    stale)   again stale "cp $one/$F $F"; why="is not used: it is not of the gas field restarted from (written at MOSE iteration $((2*M)), the field is of $M)";;
+    cut)     again cut "head -c $(( $(stat -c %s "$p1/$F") / 2 )) $F > $F.half && mv $F.half $F"; why="is not used: it is not whole";;
+    tail)    again tail "head -c $(( $(stat -c %s "$p1/$F") - 8 )) $F > $F.short && mv $F.short $F"; why="is not used: it is not whole";;
+  esac
+  d=$(dist $leg)
+  expect "$leg: the store $why; the first block takes the source whole and ends nearer the one-go (difference $d, under half of zero's $dz)" \
+    eval "ended $run/$leg/run.log && says $leg \"$why\" && says $leg \"$WHOLE\" && python3 -c \"import sys; sys.exit(not float('$d') <= 0.5 * float('$dz'))\""
+done
+
+rm -rf "$run/anew"; cp -rp "$p1" "$run/anew"
+(cd "$run/anew" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" "$exe" > run.log 2>&1)
+expect "anew: a new run removes the store an earlier run left" \
+  eval "ended $run/anew/run.log && says anew \"MOSE starts anew: $F of an earlier run removed\""
+finish
