@@ -31,6 +31,7 @@ TOL_TWIN = 1e-12    # what the cut box and its twin share: ICE's rates and the g
 TOL_BOX = 1e-12     # the volumes counted once against the bounding box
 FLOOR = 1e-14       # a closure error below it counts as FLOOR in "like the twin's"
 LIKE = 10.0         # a cut box's closure error within LIKE times the twin's
+MOMENTUM_COUNTS = (45, 30, 55)    # momentum/: the cut cells, those merged in pairs, the retired cells (ATLAS BCB)
 
 
 # --- files -----------------------------------------------------------------------------------------------------------
@@ -90,8 +91,14 @@ def weights(run):
                         wb.append(cells[key][2])
                         continue
                     a = i + j * I + k * I * J
-                    wb.append((z['x'][a + 1] - z['x'][a]) * (z['y'][a + I] - z['y'][a]) *
-                              (z['z'][a + I * J] - z['z'][a]))
+                    x, y = z['x'], z['y']
+                    if x[a + I] == x[a] and y[a + 1] == y[a]:
+                        wb.append((x[a + 1] - x[a]) * (y[a + I] - y[a]) * (z['z'][a + I * J] - z['z'][a]))
+                        continue
+                    # a quadrilateral of the plane, extruded along z: half the cross product of its diagonals
+                    d1 = (x[a + I + 1] - x[a], y[a + I + 1] - y[a])
+                    d2 = (x[a + I] - x[a + 1], y[a + I] - y[a + 1])
+                    wb.append(0.5 * abs(d1[0] * d2[1] - d1[1] * d2[0]) * (z['z'][a + I * J] - z['z'][a]))
         w.append(wb)
     return w, cells
 
@@ -120,23 +127,24 @@ def ratio(a, b):
 
 # --- decks -----------------------------------------------------------------------------------------------------------
 
-def box(run):
-    """The volume claims every deck shares."""
+def box(run, counts=(20, 20, 60)):
+    """The volume claims every deck shares; counts: the cut cells, those merged in pairs, the retired cells."""
     w, cells = weights(run)
     V, Vw = bbox(run), sum(map(sum, w))
     txt = m.read_log(run + '/run.log')
     nv = notice_volume(txt)
-    m.claim(nv is not None and nv[:3] == (20, 20, 60),
-            'V0 the set-up counts %s cut cells (merged in pairs), retired cells: 20 (20), 60 expected'
-            % ('%d (%d), %d' % nv[:3] if nv else 'no'))
+    m.claim(nv is not None and nv[:3] == counts,
+            'V0 the set-up counts %s cut cells (merged in pairs), retired cells: %d (%d), %d expected'
+            % ((('%d (%d), %d' % nv[:3]) if nv else 'no',) + counts))
     m.judge('V0 volume', nv[3] if nv else 0.0, V, TOL_BOX, "the coupler's volume vs the bounding box")
     m.judge('V0 volume', Vw, V, TOL_BOX, 'the cells counted once (part-cut.txt) vs the bounding box')
     return V, w, cells
 
 
-def exchange(run, twin):
-    """ice-exchange's claims that a box closed by symmetry planes keeps, on the cut box, and the twin's numbers."""
-    V, w, cells = box(run)
+def exchange(run, twin, counts=(20, 20, 60), periodic=False):
+    """ice-exchange's claims that a box closed by symmetry planes keeps, on the cut box, and the twin's numbers;
+    periodic (the box periodic in x, momentum/): the momentum claims too."""
+    V, w, cells = box(run, counts)
     cfg = ix.read_ini(run + '/input.ini')
     rho_mat, dp = float(cfg['GPB-Phase2']['rho']), float(cfg['ICB-Block1']['dp'])
     nsteps = int(cfg['HYDRA-Parameters']['N-coupling'].split()[-1])
@@ -210,6 +218,49 @@ def exchange(run, twin):
     e0 = [s['E0'] for s in ix.parse_report(run + '/run.log')[0] if 'E0' in s][0]
     e0t = [s['E0'] for s in ix.parse_report(twin + '/run.log')[0] if 'E0' in s][0]
     m.judge('C2 twin', e0, e0t, TOL_TWIN, 'the gas energy at the first step\'s start vs the twin\'s')
+    if periodic:
+        gain(last, rep['twin'], F[0], F_an, t, up, flat(gic, 'u')[0], live(gf, cells, 'u'))
+
+
+def momentum(run, twin):
+    """exchange on the box periodic in x with an interior owner (momentum/), and the momentum the gas gains."""
+    exchange(run, twin, MOMENTUM_COUNTS, True)
+
+
+def live(zs, cells, col):
+    """The values of a cell column over the cells that are not retired (class 2 of the cut file)."""
+    out = []
+    for b, z in enumerate(zs, 1):
+        ni, nj = z['I'] - 1, z['J'] - 1
+        for c, v in enumerate(z[col]):
+            key = (b, c % ni + 1, (c // ni) % nj + 1, c // (ni * nj) + 1)
+            if cells.get(key, (0,))[0] != 2:
+                out.append(v)
+    return out
+
+
+def gain(last, twin, Fx, F_an, t, up, u0, u):
+    """The momentum the gas gains on the box periodic in x, over the cells counted once (the report), and its velocity
+    u over the cells that are not retired (u0 at the start, up the drops')."""
+    dp = last[-1]['p1'] - last[0]['p0']
+    dpt = twin[-1]['p1'] - twin[0]['p0']
+    print('      report: gas momentum gain (%.15e %.3e %.3e) kg m/s; the twin\'s x %.15e' % (*dp, dpt[0]))
+    m.judge('A1 momentum', dp[0], Fx * t, ix.TOL_MOM, 'gas x-momentum gain vs reported Fx t')
+    worst = max(abs((s['p1'][0] - s['p0'][0]) / (s['F'][0] * (s['t1'] - s['t0'])) - 1.0) for s in last)
+    m.claim(worst <= ix.TOL_MOM, 'A1 momentum: every step gains Fx dt, worst rel.err %.2e (tol %.0e)'
+            % (worst, ix.TOL_MOM))
+    m.judge('A1 momentum', dp[0], F_an * t, ix.TOL_MOM, 'gas x-momentum gain vs rho_p u_p / tau V t')
+    yz = max(abs(dp[1]), abs(dp[2])) / abs(dp[0])
+    m.claim(yz <= ix.TOL_YZ, 'A1 momentum: |dp_y|, |dp_z| <= %.0e |dp_x| (measured %.2e)' % (ix.TOL_YZ, yz))
+    mean = sum(u) / len(u)
+    m.claim(mean - u0 >= ix.NON_VAC_U * up, 'A3 non-vacuity: gas velocity gain %.6e m/s >= %g u_p over %d cells'
+            % (mean - u0, ix.NON_VAC_U, len(u)))
+    spread = (max(u) - min(u)) / abs(mean)
+    m.claim(spread <= ix.TOL_UNI, 'A4 uniform: u spread over the cells not retired %.2e relative (tol %.0e)'
+            % (spread, ix.TOL_UNI))
+    tt = twin[-1]['t1'] - twin[0]['t0']
+    m.judge('C3 twin', dp[0] / t, dpt[0] / tt, TOL_TWIN, 'gas x-momentum gain per unit time vs the twin\'s (the '
+            'owner\'s 4 mm cells shorten the steps)')
 
 
 def drops(run, w, ic):
@@ -374,7 +425,8 @@ def fold(run):
 if __name__ == '__main__':
     mode, args = sys.argv[1], [os.path.abspath(a) for a in sys.argv[2:]]
     try:
-        {'exchange': exchange, 'evap': evap, 'retired': retired, 'channel': channel, 'fold': fold}[mode](*args)
+        {'exchange': exchange, 'momentum': momentum, 'evap': evap, 'retired': retired, 'channel': channel,
+         'fold': fold}[mode](*args)
     except SystemExit:
         raise
     except Exception as e:
