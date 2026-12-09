@@ -54,8 +54,9 @@ on the twin as on the cut box.
   ρ_p u_p / τ V t (1e-8, `ice-exchange`'s); |dp_y|, |dp_z| ≤ 1e-10 |dp_x|; the gas's velocity over the cells not retired
   gains 0.05 u_p at least and stays uniform (1e-10); the rate of the gain equals the twin's (1e-12; with the frozen
   source this is the force against the twin's again, read from the gas's inventory). The owner's 4 mm cells shorten
-  the steps (4.07e-4 s against the twin's 7.50e-4 s over 200 steps). Measured: 4.1e-15 (each step 3.4e-13),
-  |dp_y| 2.2e-13 |dp_x|, a spread of 7.5e-12, 5.3e-15 against the twin;
+  the steps (4.07e-4 s against the twin's 7.50e-4 s over 200 steps). Measured with ifx 2023.1 (gfortran 13): 2.3e-15
+  (3.2e-16), each step 3.4e-13 (3.2e-13), |dp_y| 8.9e-14 (2.7e-14) |dp_x|, a spread of 6.3e-12 (6.5e-12), 3.5e-15
+  (2.7e-16) against the twin;
 - `evap`: each step's length is the twin's (1e-12); the run's balances of H2O and energy close like the twin's (within
   10 times, a closure below 1e-14 counting as 1e-14); the gas gains what the drops lose, from the two solvers' states
   (1e-6 in H2O, 1e-8 in energy); the drops lose, and ICE hands the gas, what the twin's do (1e-12); a merged pair holds
@@ -66,8 +67,9 @@ on the twin as on the cut box.
 - `channel`: ICE takes R V dt more than without the channel in its step (1e-9), every MOSE block hands the gas −R V of
   H2O and the channel reports moving R V (1e-12).
 
-The bounds against the twin and `evap` come from the first run (largest 1.4e-13), a factor of 7 at least; the others
-are those of `ice-exchange`, `ice-evap` and `ch-gas-ice`.
+The bounds against the twin and `evap` come from the first run (ifx 2023.1: largest 1.4e-13, a factor of 7 at least;
+gfortran 13, the compiler of CI: largest 2.3e-13, `evap`'s step lengths, a factor of 4.4); the others are those of
+`ice-exchange`, `ice-evap` and `ch-gas-ice`.
 
 What fails without the coupler's cut paths (the base's every-cell loops, ICE's refusal lifted) depends on the regime:
 inside a stage-by-stage step (`evap`) the every-cell read is exact and the books after ICE's fold hand 0.9375 of what
@@ -99,6 +101,10 @@ then copy the written `gas-ic.tec`, `part-ic.tec` (and, for the case, `gas-bc.tx
 `igloo-evap`, `ice-evap` and `ice-exchange`, whose GPB output ATLAS reproduces; `exchange/`'s boundary and cut files are
 links to the case's. For `momentum/` copy `gas-ic.tec`, `part-ic.tec`, `gas-bc.txt` and `gas-cut.txt` (its
 `part-bc.txt` and `part-cut.txt` are links to these two: ATLAS writes the same files for both phases) and run
-`make_case.py` on it. `INPUT/` was written by ATLAS `d471644` built with ifx 2023.1 (the cases of this repository were
-written with a gfortran build: the boundary and cut files of `cut-gas`, the same mesh, differ from these in their
-last digits; the initial files hold `ice-evap`'s and `ice-exchange`'s values digit for digit).
+`make_case.py` on it. The three `INPUT/` were written by ATLAS `d471644` built with gfortran 13.3 (RELEASE, OpenMP, no
+TecIO; `bin/BCB` md5 `1e58fb8113afbbdd16a8c167ebe4a05f`, `bin/ICB` `9bd4c726b7a14a5cedcbd1eca28037c1`), like the other
+cases of this repository: the boundary and cut files of the case are `cut-gas`'s byte for byte (the same mesh), the
+initial files hold `ice-evap`'s and `ice-exchange`'s values digit for digit. The same commit built with ifx 2023.1
+writes the same initial files and integers, and reals of the boundary and cut files that differ in their last digits
+(at most 9.5e-15 in absolute value, 3.4e-13 relative where the value is 1e-12 or more); the gate's numbers then
+move by round-off only.
