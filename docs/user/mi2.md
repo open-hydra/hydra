@@ -389,9 +389,17 @@ runs first order in space and on one grid level on such a mesh (its own refusals
 the counts of ICE's cut cells, retired cells and pairs: a hand-off of another cut is not this run's
 ([restart](#a-restart-that-cannot-be-continued-exactly)).
 
-IGLOO does not run on such a mesh: `IGLOO-iter` in `[HYDRA-Parameters]` stops the run after MOSE's set-up, before
-IGLOO reads the mesh. MOSE itself refuses more than one grid level on it (`[MOSE-Multigrid] levels` above 1), before it
-opens a coarse boundary file. A phase holds either chimera faces of kind 102 or cut-overlap faces, not both; the
+IGLOO runs on such a mesh too, at `gas-order = 1` in `[IGLOO-Numerics]` (its scheme on a cut mesh; IGLOO refuses
+gas-order 2 there at its set-up, and 2 is its default: set it). It reads its own phase's cut file and must hold MOSE's
+cells, compared after IGLOO's set-up as for ICE (the class; the cell holding its data, IGLOO's `owner_of`; the volume
+of each pair and of each cut cell in no pair, to 1e-12). IGLOO tracks each parcel in the cell that owns the point it
+is at and holds a pair's absolute rates and amounts on the cell that holds the pair (none on the other member or on a
+retired cell, where a post is refused), its Eulerian densities per unit volume of the pair on both members; the
+coupler reads IGLOO's sources there, hands ICE IGLOO's generated mass per unit volume of the pair, and posts the law
+channels with an IGLOO end there with the pair's volume. IGLOO prints its crossings of the cut, `[IGLOO] cut-overlap:
+<n> entries into an owner block, <m> exits from it, <r> parcels located in a retired cell or handed to H at a 106
+facelet, <l> lost at a 106 facelet`. MOSE itself refuses more than one grid level on such a mesh (`[MOSE-Multigrid]
+levels` above 1), before it opens a coarse boundary file. A phase holds either chimera faces of kind 102 or cut-overlap faces, not both; the
 [warning](#messages) on kind 102 is unchanged.
 
 ### Reading `input.ini` again
@@ -828,8 +836,7 @@ table quotes their characteristic words.
 | setup | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and newrun = false ...` | set `newrun = true`, or `level<m>-iter = 0` for every m > 1 to restart on the finest grid |
 | setup, step | `[MOSE-Multigrid] level1-iter is not set: with levels > 1 it is the iteration limit of MOSE's finest grid ...` | set `level1-iter` (the value `iter-threshold` would have) |
 | setup | `[ICE-Multigrid] levels = <n>: the coupler hands the gas to ICE's finest grid ...` | ICE's coarse levels are not coupled: use `levels = 1` |
-| setup | `MI2: a cut-overlap mesh (MOSE holds 105/106 records), and IGLOO runs: this hydra-MI2 couples the gas and ICE on such a mesh, not IGLOO` | remove `IGLOO-iter` from `[HYDRA-Parameters]` ([cut-overlap meshes](#cut-overlap-meshes-105106)) |
-| setup | `MI2: MOSE and ICE hold different cut-overlap cells: block <b>, cell <i> <j> <k>, <class, holder or volume> <MOSE's> against <ICE's>. ...` | the phases of one mesh must be cut alike: run ATLAS BCB again ([cut-overlap meshes](#cut-overlap-meshes-105106)) |
+| setup | `MI2: MOSE and <ICE or IGLOO> hold different cut-overlap cells: block <b>, cell <i> <j> <k>, <class, holder or volume> <MOSE's> against <the solver's>. ...` | the phases of one mesh must be cut alike: run ATLAS BCB again ([cut-overlap meshes](#cut-overlap-meshes-105106)) |
 | setup | `newrun = false with IGLOO, and IGLOO iterates in cycle <c>, a time-accurate cycle` | a cold IGLOO start does not continue a time-accurate run: start a new run from the fields ([restart](#a-restart-that-cannot-be-continued-exactly)) |
 | step | `MOSExIGLOO: IGLOO gasblock <b> extends beyond MOSE's ghosted range` | the gas and particle meshes disagree |
 | step | `record <i> of INPUT/<gas>-bc.txt is of block ...` | gas boundary records out of order |
