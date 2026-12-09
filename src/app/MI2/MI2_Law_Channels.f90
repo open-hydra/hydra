@@ -329,7 +329,8 @@ contains
   !    IGLOO -> ICE   IGLOO is asked to give it up; what it gives goes to ICE after its sweep
   !  A cell whose receiver must hold drops to take a mass in (ICE absorption) and holds none moves nothing. On a
   !  cut-overlap mesh only the cells the coupler counts move a mass, each for the volume it stands for (cutVol): a
-  !  merged pair at its holder, which ICE spreads over the pair per unit volume; a retired cell nothing.
+  !  merged pair at its holder, which ICE spreads over the pair per unit volume and IGLOO holds as the pair's; a retired
+  !  cell nothing.
   !  sweeps: IGLOO makes a sweep in this step; if not, the channels with an IGLOO end keep what its last one moved.
   !  Stops on an IGLOO-iter = 2 that input.ini, read again, sets where IGLOO absorbs or gives up mass.
   subroutine Law_Step_Start ( MOSE_domain, ICE_sim, IGLOO, sweeps )
@@ -493,14 +494,15 @@ contains
   !> After MOSE's block, before IGLOO's and ICE's steps: the part the gas gave of what the channels asked (its mean over
   !  the block; on the gas as it is when MOSE made no iteration), and what ICE takes in and what is born in IGLOO
   !  (when it sweeps in this step), cut to it. IGLOO already holds what the other channels moved: what the gas could not
-  !  give of it is short. Outside any parallel region.
+  !  give of it is short. On a cut-overlap mesh the cells the coupler counts, each for the volume it stands for
+  !  (cutVol: a merged pair's at its holder). Outside any parallel region.
   subroutine Law_After_MOSE ( MOSE_domain, ICE_sim, IGLOO )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: np
     use ICE_Advanced_Types_m,  only: ICE_simulation_type
     use IGLOO_module,          only: obj_IGLOO
     use IGLOO_Mod_Exchange,    only: add_birth_rate
-    use hydraMI2_Mod_Coupling, only: Evaluate_Gas_Once
+    use hydraMI2_Mod_Coupling, only: Evaluate_Gas_Once, cutOn, cutVol
     implicit none
     type(MOSE_domain_type),    intent(inout) :: MOSE_domain
     type(ICE_simulation_type), intent(inout) :: ICE_sim
@@ -539,6 +541,10 @@ contains
         do i = 1, MOSE_domain%blk(b)%dim(1)
           f   = Part( c, MEAN, b, i, j, k )
           vol = MOSE_domain%blk(b)%vol(i,j,k)
+          if (cutOn) then
+            vol = cutVol(b)%v(i,j,k)
+            if (vol == 0._R8) cycle
+          endif
           if (c%kept) then
             if (nIter > 0) c%short = c%short + (1._R8 - f)*c%blk(b)%g(np+1,i,j,k)*vol
             cycle
@@ -567,12 +573,14 @@ contains
 
   !> After IGLOO's sweep: what it took in and gave up for each channel, cell by cell (its share of exchange_rate's
   !  absorbed and removed, the cell's [kg/s, N, W]). gas -> IGLOO: the gas loses it; ICE -> IGLOO: ICE gives up the same
-  !  mass at its drops' state; IGLOO -> ICE: ICE takes in what IGLOO gave, at its state. Booked.
+  !  mass at its drops' state; IGLOO -> ICE: ICE takes in what IGLOO gave, at its state. Booked. On a cut-overlap mesh
+  !  the cells the coupler counts, per unit of the volume each stands for (IGLOO reports a merged pair's at its holder).
   subroutine Law_After_IGLOO ( MOSE_domain, ICE_sim, IGLOO )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use ICE_Advanced_Types_m,  only: ICE_simulation_type
     use IGLOO_module,          only: obj_IGLOO
     use IGLOO_Mod_Exchange,    only: exchange_t, exchange_rate
+    use hydraMI2_Mod_Coupling, only: cutOn, cutVol
     implicit none
     type(MOSE_domain_type),    intent(in)    :: MOSE_domain
     type(ICE_simulation_type), intent(inout) :: ICE_sim
@@ -590,6 +598,10 @@ contains
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
           vol = MOSE_domain%blk(b)%vol(i,j,k)
+          if (cutOn) then
+            vol = cutVol(b)%v(i,j,k)
+            if (vol == 0._R8) cycle
+          endif
           if (c%to%at == AT_IGLOO) then
             x = exchange_rate( IGLOO, c%to%id, b, i, j, k )
             c%got(b)%g(:,i,j,k) = Share_Of( n, b, i, j, k, x%absorbed )/vol
@@ -608,10 +620,12 @@ contains
 
 
   !> A step in which IGLOO makes no sweep: what its last one moved through channel c (got) stays in force, at ICE's end
-  !  too, and in the gas's books on ICE's present state. Nothing before IGLOO's first sweep.
+  !  too, and in the gas's books on ICE's present state. Nothing before IGLOO's first sweep. On a cut-overlap mesh (one
+  !  grid level) the cells the coupler counts, each for the volume it stands for.
   subroutine Hold ( c, ICE_sim, IGLOO )
-    use ICE_Advanced_Types_m, only: ICE_simulation_type
-    use IGLOO_module,         only: obj_IGLOO
+    use ICE_Advanced_Types_m,  only: ICE_simulation_type
+    use IGLOO_module,          only: obj_IGLOO
+    use hydraMI2_Mod_Coupling, only: cutOn, cutVol
     implicit none
     type(law_channel_t),       intent(inout) :: c
     type(ICE_simulation_type), intent(inout) :: ICE_sim
@@ -619,6 +633,18 @@ contains
     integer :: b, i, j, k
 
     c%short = 0._R8
+    if (cutOn) then
+      do b = 1, size(c%got)
+        do k = 1, size(c%got(b)%g, 4)
+        do j = 1, size(c%got(b)%g, 3)
+        do i = 1, size(c%got(b)%g, 2)
+          if (cutVol(b)%v(i,j,k) == 0._R8) cycle
+          call Settle( c, ICE_sim, IGLOO, b, i, j, k, cutVol(b)%v(i,j,k) )
+        enddo; enddo; enddo
+      enddo
+      call Warn_Short( c )
+      return
+    endif
     do b = 1, size(c%got)
       do k = 1, size(c%got(b)%g, 4)
       do j = 1, size(c%got(b)%g, 3)
