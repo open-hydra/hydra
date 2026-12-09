@@ -1,18 +1,30 @@
 #!/bin/bash
 # check.sh <run-dir> <exe>
 # hydra-MI2 with ICE on a cut-overlap mesh: cut-gas's box (Block1 owns the overlap; Block2's rows 1-3 retired, its row 4
-# cut, open by 0.4, and merged with row 5, in both phases), closed by symmetry planes. The coupler reads and writes what
+# cut, open by 0.4, and merged with row 5, in both phases), closed by symmetry planes, and in momentum/ ice-exchange's
+# box, periodic in x, around an interior owner. The coupler reads and writes what
 # ICE and the gas hand each other at the cell that holds a merged pair, per unit volume of the pair, and never at a
 # retired cell. ICE runs first order in space on a cut mesh (space-reconstruction = first-order in every deck). Each
 # deck has a twin: the same deck on the one-block box (igloo-evap's mesh and boundary files, the initial files of
-# ice-exchange or ice-evap); check.py counts a cell's volume once (module doc) and V is the bounding box of the nodes.
+# ice-exchange or ice-evap; for momentum, ice-exchange's own files); check.py counts a cell's volume once (module doc)
+# and V is the bounding box of the nodes.
 # Decks, each run to its end, one thread:
 #   exchange (exchange/): ice-exchange's frozen source (cycle 1 one forward-Euler ICE step, cycle 2 200 MOSE steps on
 #     it). The set-up counts 20 cut cells (20 merged in pairs), 60 retired, over V (1e-12; the cut file's volumes too);
 #     the drops' radius is dp/2; tau, the force and the energy ICE hands the gas match ice-exchange's closed forms
 #     over V with ice-exchange's tolerances; the gas gains the energy handed (1e-8, every step 1e-7); the force, the
-#     energy rate and the gas energy at the start equal the twin's (1e-12). Not judged: the momentum the gas gains
-#     (the walls' pressure acts on a closed box: no component is conserved).
+#     energy rate and the gas energy at the start equal the twin's (1e-12). The momentum the gas gains is judged on
+#     momentum/ (here the walls' pressure acts on a closed box: no component is conserved).
+#   momentum (momentum/): exchange on ice-exchange's box, periodic in x (Block2, ice-exchange's mesh), with an
+#     interior owner (Block1, 12 x 10 cells of 4 mm rotated by 20 degrees about z, 17 mm or more from every face: the
+#     cut region never reaches the periodic faces). The set-up counts 45 cut cells (30 merged in pairs: 10 of the 20
+#     pairs are two cut cells), 55 retired; exchange's claims, and the momentum: the gas gains Fx t over the cells
+#     counted once and every step Fx dt, and rho_p u_p / tau V t (1e-8: ice-exchange's); |dp_y|, |dp_z| <= 1e-10
+#     |dp_x|; the gas's velocity over the cells not retired gains 0.05 u_p at least and stays uniform (1e-10); the
+#     rate of the gain equals the twin's (1e-12: with the frozen source the force of C1 again, read here from the
+#     gas's inventory over the cells counted once). The owner's 4 mm cells shorten the steps: 4.07e-4 s against the
+#     twin's 7.50e-4 s over the 200 steps. Measured: the gain against Fx t 4.1e-15, each step 3.4e-13, |dp_y| 2.2e-13
+#     |dp_x|, the velocity's spread 7.5e-12, the rate against the twin's 5.3e-15.
 #   evap (input.ini): water drops at rest in N2 at 600 K evaporate, MOSE and ICE advance stage by stage (RK3 in
 #     both). Every step's length is the twin's (1e-12); the run's balances (H2O, energy) close like the twin's
 #     (within 10 times the twin's, a closure below 1e-14 counted as 1e-14); the gas gains what the drops lose, from
@@ -31,10 +43,15 @@
 # The bounds against the twin and evap: 1e-12, from the measured agreement of the first run (largest 8.2e-16 in
 # exchange, 1.1e-13 in evap's step lengths, 1.4e-13 in its drops), a factor of 7 at least; the others are
 # ice-exchange's, ice-evap's and ch-gas-ice's. The books print 9 digits: only closures are read from them.
-# On the parent of the commit that couples ICE here, every deck stops at the set-up (the refusal of ICE on a cut mesh);
-# with the coupler's every-cell loops (the base's reads, the refusal lifted), exchange reports 0.9375 of the closed
-# forms and of the twin's rates (the 20 partners' 0.0625 of V lost), evap's books hand 0.9375 of what the gas gains,
-# and channel stops in ICE (add_absorption_rate asked at a retired cell).
+# On the parent of the commit that couples ICE here, every deck stops at the set-up (the refusal of ICE on a cut mesh).
+# With the coupler's every-cell loops (the base's reads, the refusal lifted) what fails depends on the regime: inside a
+# stage-by-stage step (evap) the every-cell read is exact and the books after ICE's fold are 0.9375 of what the gas
+# gains; with a frozen source or euler (exchange, momentum) the gain itself is off: exchange reports 0.9375 of the
+# closed forms and of the twin's rates (the 20 partners' 0.0625 of V lost), momentum 0.9717 (its pairs' other members,
+# 0.028 of V), and its gas gains that, with |dp_y| 7.9e-2 |dp_x| and a velocity spread of 3.3 (the report's inventory
+# stays the one over the cells counted once, so the gain still matches the books); channel stops in ICE
+# (add_absorption_rate asked at a retired cell). On main before the cut-overlap work (every cell at its own volume in
+# the inventory too), momentum's gain is also 1.099 of Fx t (each step up to 0.33 off).
 # Drag, heat and evaporation are Stokes's and the d2-law in the evaporating decks: Schiller-Naumann, Ranz-Marshall and
 # CEM carry the square root of the slip's Reynolds number, which at zero slip turns round-off into a flow that grows
 # (0.14 m/s in 5e-4 s on the twin): the cut box and the twin then agree to 1 % only.
@@ -74,6 +91,12 @@ clean() {  # clean <dir> <exit>: the run ends, no error line
 x=$(variant exchange "$here/exchange"); prep "$x"; runin "$x"; clean "$x" $?
 xt=$(twin exchange-twin ice-exchange "$here/exchange/input.ini"); runin "$xt"; clean "$xt" $?
 judge exchange "$x" "$xt"
+
+# --- momentum: the twin is ice-exchange with its own files (periodic in x) ------------------------------------------
+o=$(variant momentum "$here/momentum"); prep "$o"; runin "$o"; clean "$o" $?
+ot=$(variant momentum-twin "$cases/ice-exchange"); cp -p "$here/momentum/input.ini" "$ot/input.ini"; prep "$ot"
+runin "$ot"; clean "$ot" $?
+judge momentum "$o" "$ot"
 
 # --- evap, retired --------------------------------------------------------------------------------------------------
 c=$(variant evap "$here"); prep "$c"; runin "$c"; clean "$c" $?
