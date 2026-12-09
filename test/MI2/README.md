@@ -51,6 +51,7 @@ The cases below test what is not a path of mass: the solvers against each other,
 | `multigrid` | MOSE's start on its coarse grids and its V cycle, with IGLOO, ICE and the law channels | what each hands the gas on the coarse level against the finest grid; the refusals |
 | `chimera` | an overset mesh | one warning with MOSE's chimera-cell count |
 | `cut-gas` | the gas alone on a cut-overlap mesh (boundary codes 105/106), a pressure pulse across the cut | the coupler's volume and the gas energy counted once, against the box and the one-block twin (merged pairs; a cut cell in no group); the energy conserved (a calorically perfect gas; the tabulated gas against its twin); no overset warning |
+| `cut-ice` | ICE on a cut-overlap mesh: its frozen source, drops evaporating stage by stage, drops in ICE's retired cells, a gas -> ICE channel | what ICE hands the gas against the closed forms and the one-block twin; the balances close like the twin's; ICE's fold; the channel's rate |
 | `cut-refusals` | a cut-overlap mesh with IGLOO, with ICE, with both, with MOSE's grid levels | the message, before any step and before the condensed solver's set-up |
 | `ice-bc` | ICE boundary types 301 and 403; the population count | byte identity with 300; the prescribed inflow |
 | `mass-flux-inlet` | the gas inflow handed to IGLOO at a 401 or 403 inlet, also before the first gas iteration | the report against g x area; IGLOO's injected flux |
