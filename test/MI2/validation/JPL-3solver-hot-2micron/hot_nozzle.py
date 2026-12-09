@@ -22,7 +22,9 @@ G2 (a run): hygiene (exit 0, GAME OVER, no failure signature, one 'All particles
        density above 1e-3 of its peak): |dT_p1| <= 1e-3 K, |df_p1|, |dchi_p1| <= 1e-6, rho_p1, u_p1, v_p1, n_p1 <= 1e-4 of
        the field's maximum, no chi_p1 across 1/2; over every cell printed; ICE's residual history printed;
    W3 IGLOO's exit-plane records (bc 400) of the last sweep N against N-1 and N-5, per parcel: T within 0.01 K, f within
-       1e-6 (2um) | 1e-5 (20um), the nucleation and plateau-end cells identical; 20um: the wall records' (bc 301) T too.
+       1e-6 (2um) | 1e-5 (20um); every parcel's nucleation and plateau-end cells identical, each the cell of the
+       trajectory row that shows the event (the first plateau row; the first row after the plateau: events()); 20um: the
+       wall records' (bc 301) T too.
 A witness that cannot be evaluated (a file missing or unreadable, too few fields or sweeps) is a FAIL line.
 Each check prints PASS / FAIL; '== G<n> n passed, m failed'; exit 1 on a failure."""
 import glob
@@ -152,7 +154,14 @@ def keyed(path, col):
 
 
 def events(np, cf, path, mesh, Tm, has_f):
-    """{ID: (nucleation cell, plateau-end cell)} of a trajectory file (cells (i, j) 0-based, None when absent)."""
+    """{ID: (nucleation cell, plateau-end cell)} of a trajectory file (cells (i, j) 0-based, None when absent): the cell
+    of the row that shows the event, i.e. the first plateau row (|T - T_melt| <= half the printed digit, f > 0) and the
+    first row after the last plateau row. A parcel whose first row is on the plateau has no nucleation event, one that
+    leaves on the plateau no plateau end. Not the midpoint of the two rows around the event: with print-dcell = 1 IGLOO
+    writes a row at every crossing of its gas dual mesh, whose faces pass through the primary cell centres, so two
+    consecutive rows sit in neighbouring primary cells, their midpoint on the face between them, and a change of one
+    row in its last printed digit moves that midpoint across the face. In the axis cell row IGLOO also writes a row
+    at every primary face: an event first shown on such a row sits on that face (check.sh's header)."""
     cols = ('X', 'Y', 'T') + (('f',) if has_f else ())
     out = {}
     pts, owner = [], []
@@ -163,10 +172,10 @@ def events(np, cf, path, mesh, Tm, has_f):
         ev = en = None
         if len(k) and k[0] > 0:
             ev = len(pts)
-            pts.append(0.5 * (a[k[0] - 1, :2] + a[k[0], :2]))
+            pts.append(a[k[0], :2])
             if k[-1] + 1 < len(a):
                 en = len(pts)
-                pts.append(0.5 * (a[k[-1], :2] + a[k[-1] + 1, :2]))
+                pts.append(a[k[-1] + 1, :2])
         owner.append((pid, ev, en))
     if pts:
         p = np.array(pts)

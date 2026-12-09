@@ -12,6 +12,24 @@
 # residual against 1e-8, blocks 41-49 falling x0.83 per block, block 50 2.7e-8; W1b 2.0e-8 against 1e-7) while every
 # comparison number is the same to its printed digits at one and at eight threads. W2, W3, the hygiene and the
 # comparison are judged.
+# W3's event cells (the user's decision of 2026-12-09): a parcel's nucleation and plateau-end events sit in the cell of
+# the trajectory row that shows them (its first plateau row; the first row after its plateau: hot_nozzle.py events()),
+# no longer at the midpoint of the two rows around them; the bound stays 0 parcels moved, at one cell. IGLOO writes a
+# row at every crossing of its gas dual mesh ([IGLOO-IO] print-dcell = 1), whose faces pass through the primary cell
+# centres, so that midpoint lies on a primary face (sweep 49: 479 of the 1266 event points within the printed digit,
+# 1e-6 m, of a face); since IGLOO 2.0.0 an extra row at a parcel's nucleation instant, written in some sweeps and not in
+# others, moved one parcel's midpoint by 5e-7 m into the next cell between sweeps 48 and 49 (W3 red, its exit T and f
+# unchanged). The row's own cell: 5 of the 1266 points within 1e-6 m of a face, each near an S or N face (a row at an
+# axial crossing sits at mid-length of its cell, at any height), none within 2e-6 m of a W or E face; on every stored
+# run (ifx, gfortran, 100 sweeps, the 2026-11-19 reference) the event cells stop changing by sweep 24, after 16-21
+# parcels moved over sweeps 10-24. Residual exposure: (1) that extra nucleation-instant row, when written, is itself
+# the first plateau row; written across a primary face from the crossing row after it, it moves the nucleation cell by
+# one with nothing else changed (seen in no stored run); the plateau end is immune, an extra row at f = 1 being still a
+# plateau row. (2) The parcels of the axis cell row (IDs 1-8) also get a row at every primary face they cross, within
+# 5e-4 of the cell length of it: an event first shown on such a row would sit on that face (sweep 49 of today's main
+# and of the reference: all their event rows at mid-cell; the wall cell row's parcels get such rows only upstream of
+# x = 0.06 m, before any event). compare_freezing.py's T2 and T4 keep the midpoint: they judge it against ICE within
+# N_front and N_front + 1 cells.
 # JPL-3solver-hot-20micron (T0 2400 K, 20 um, T-nuc 2227 K, --design partial) is no leg: P14_VARIANT=20micron judges
 # it on demand with W1 and W1b as the plan writes them, and it is RED today (one thread: W1 7.8e-8, W1b 7.1e-7; the
 # gas exit Mach on the axis switches between two states ~6.5e-7 apart at irregular coupling steps).

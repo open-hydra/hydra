@@ -23,6 +23,20 @@ judging them, and accept the ICE-against-IGLOO comparison on a gas that still mo
 is the same to its printed digits at one and at eight threads. The gate prints W1 and W1b with these values and the
 bounds 1e-8 and 1e-7.
 
+W3 compares IGLOO's last sweep N with sweeps N-1 and N-5: the exit-plane T and f, and every parcel's nucleation and
+plateau-end cells, each the cell of the trajectory row that shows the event (the first plateau row; the first row after
+the plateau), 0 parcels moved (the user's decision of 2026-12-09). The midpoint of the two rows around an event, used
+before, lies on a primary cell face by construction: IGLOO writes a row at every crossing of its gas dual mesh, whose
+faces pass through the primary cell centres. Since IGLOO 2.0.0 an extra row at a parcel's nucleation instant, written
+in some sweeps only, moved one midpoint into the next cell with the parcel's exit T and f unchanged. With the row's own
+cell 5 of the 1266 event points of sweep 49 lie within the printed digit (1e-6 m) of a face instead of 479, each near
+an S or N face (a row at an axial crossing sits at mid-length of its cell, at any height). The residual exposure: that
+extra row itself, the first plateau row when it is written, which across a primary face from the crossing row after it
+would move a nucleation cell by one; and the parcels of the axis cell row (IDs 1-8), which also get a row at every
+primary face they cross: an event first shown on one of those rows would sit on the face (in sweep 49 all their event
+rows are at mid-cell). `compare_freezing.py`'s T2 and T4 keep the midpoint: they judge it against ICE within N_front and
+N_front + 1 cells.
+
 IGLOO's Eulerian field is mollified over +-`mollify-passes` cells (`[IGLOO-Numerics]`, 8 by default; +-1 more with
 `gas-order` 2), ICE's is not: `compare_freezing.py` leaves out max(3, passes) cells upstream of IGLOO's first plateau
 cell in T1, the passes read from the case's `input.ini` (on a 3-coupling-step smoke at one thread the plan's 3-cell set
