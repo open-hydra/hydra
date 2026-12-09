@@ -2,6 +2,7 @@
 
 A check prints one PASS or FAIL line per claim and ends with done(), which exits 1 on any FAIL. Text only, no numpy.
 """
+import os
 import re
 import sys
 
@@ -208,8 +209,18 @@ def reactions(path, material):
 # --- solver output ---------------------------------------------------------------------------------------------------
 
 def field(path):
-    """Cell columns and cell volumes of an ICE Tecplot ASCII field (BLOCK: nodes, then cell-centred variables)."""
+    """Cell columns and cell volumes of an ICE Tecplot ASCII field (BLOCK: nodes, then cell-centred variables). Several
+    zones (blocks) are read in turn, their cells one after the other. On a cut-overlap mesh, when the cut file of the
+    field's phase lies in the run's INPUT/ (<run>/OUTPUT/<prefix>field.tec -> <run>/INPUT/<prefix>cut.txt), each cell
+    counts once: for the volume of the file's CELLS for a listed cell (a cut cell's open volume, the whole volume of a
+    merged pair's partner, 0 for a retired cell); a plane cell whose edges do not lie along x and y for the area of its
+    quadrilateral."""
     lines = open(path).read().split('\n')
+    zl = [q for q, l in enumerate(lines) if l.lstrip().startswith('ZONE')]
+    run, base = os.path.split(os.path.dirname(os.path.abspath(path)))[0], os.path.basename(path)
+    cutf = os.path.join(run, 'INPUT', base[:-len('field.tec')] + 'cut.txt') if base.endswith('field.tec') else ''
+    if len(zl) > 1 or (cutf and os.path.exists(cutf)):
+        return _zones_field(lines, zl, cutf if cutf and os.path.exists(cutf) else '')
     names = lines[0].split('=')[1].split()
     I, J, K = [int(re.search(r'\b%s=(\d+)' % c, lines[1]).group(1)) for c in 'IJK']
     vals = []
@@ -227,6 +238,63 @@ def field(path):
             for i in range(I - 1):
                 a = i + j * I + k * I * J
                 vol.append((X[0][a + 1] - X[0][a]) * (X[1][a + I] - X[1][a]) * (X[2][a + I * J] - X[2][a]))
+    return cols, vol
+
+
+def field_cells(path):
+    """(block, i, j, k) of each cell of a Tecplot field, in field()'s order (zone after zone, i fastest)."""
+    out, b = [], 0
+    for line in open(path):
+        if line.lstrip().startswith('ZONE'):
+            b += 1
+            I, J, K = [int(re.search(r'\b%s=(\d+)' % c, line).group(1)) for c in 'IJK']
+            out += [(b, i, j, k) for k in range(1, K) for j in range(1, J) for i in range(1, I)]
+    return out
+
+
+def cut_cells(path):
+    """{(block, i, j, k): (class, group, volume)} of the CELLS of a cut file (ATLAS BCB)."""
+    L = open(path).read().split('\n')
+    s = next(q for q, l in enumerate(L) if l.startswith('CELLS'))
+    out = {}
+    for l in L[s + 1:s + 1 + int(L[s].split()[1])]:
+        f = l.split()
+        out[tuple(int(x) for x in f[:4])] = (int(f[4]), int(f[5]), float(f[6]))
+    return out
+
+
+def _zones_field(lines, zl, cutf):
+    """field() of several zones, or of a cut-overlap mesh (cutf: its cut file)."""
+    names = lines[0].split('=')[1].split()
+    cells = cut_cells(cutf) if cutf else {}
+    cols, vol = {n: [] for n in names[3:]}, []
+    for b, z in enumerate(zl, 1):
+        I, J, K = [int(re.search(r'\b%s=(\d+)' % c, lines[z]).group(1)) for c in 'IJK']
+        nn, nc = I * J * K, (I - 1) * (J - 1) * (K - 1)
+        vals, q = [], z + 1
+        while len(vals) < 3 * nn + (len(names) - 3) * nc:
+            if not re.match(r'\s*[A-Za-z]', lines[q]):
+                vals += [float(x) for x in lines[q].split()]
+            q += 1
+        X = [vals[p * nn:(p + 1) * nn] for p in range(3)]
+        off = 3 * nn
+        for n in names[3:]:
+            cols[n] += vals[off:off + nc]
+            off += nc
+        for k in range(K - 1):
+            for j in range(J - 1):
+                for i in range(I - 1):
+                    if (b, i + 1, j + 1, k + 1) in cells:
+                        vol.append(cells[(b, i + 1, j + 1, k + 1)][2])
+                        continue
+                    a = i + j * I + k * I * J
+                    x, y, h = X[0], X[1], X[2][a + I * J] - X[2][a]
+                    if x[a + I] == x[a] and y[a + 1] == y[a]:
+                        vol.append((x[a + 1] - x[a]) * (y[a + I] - y[a]) * h)
+                        continue
+                    d1 = (x[a + I + 1] - x[a], y[a + I + 1] - y[a])
+                    d2 = (x[a + I] - x[a + 1], y[a + I] - y[a + 1])
+                    vol.append(0.5 * abs(d1[0] * d2[1] - d1[1] * d2[0]) * h)
     return cols, vol
 
 
