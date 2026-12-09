@@ -23,8 +23,9 @@
 #     |dp_x|; the gas's velocity over the cells not retired gains 0.05 u_p at least and stays uniform (1e-10); the
 #     rate of the gain equals the twin's (1e-12: with the frozen source the force of C1 again, read here from the
 #     gas's inventory over the cells counted once). The owner's 4 mm cells shorten the steps: 4.07e-4 s against the
-#     twin's 7.50e-4 s over the 200 steps. Measured: the gain against Fx t 4.1e-15, each step 3.4e-13, |dp_y| 2.2e-13
-#     |dp_x|, the velocity's spread 7.5e-12, the rate against the twin's 5.3e-15.
+#     twin's 7.50e-4 s over the 200 steps. Measured (ifx 2023.1; gfortran 13): the gain against Fx t 2.3e-15
+#     (3.2e-16), each step 3.4e-13 (3.2e-13), |dp_y| 8.9e-14 (2.7e-14) |dp_x|, the velocity's spread 6.3e-12
+#     (6.5e-12), the rate against the twin's 3.5e-15 (2.7e-16).
 #   evap (input.ini): water drops at rest in N2 at 600 K evaporate, MOSE and ICE advance stage by stage (RK3 in
 #     both). Every step's length is the twin's (1e-12); the run's balances (H2O, energy) close like the twin's
 #     (within 10 times the twin's, a closure below 1e-14 counted as 1e-14); the gas gains what the drops lose, from
@@ -40,8 +41,9 @@
 #     forward-Euler ICE step, 0.01 kg/m3 of steam in the gas and the channel cond = gas:H2O ICE:A constant
 #     rate=0.1; channel-off, the same without the channel: ICE takes R V dt more in its step (1e-9), every MOSE
 #     block hands the gas -R V and the channel reports moving R V (1e-12).
-# The bounds against the twin and evap: 1e-12, from the measured agreement of the first run (largest 8.2e-16 in
-# exchange, 1.1e-13 in evap's step lengths, 1.4e-13 in its drops), a factor of 7 at least; the others are
+# The bounds against the twin and evap: 1e-12, from the measured agreement of the first run (ifx 2023.1: largest
+# 8.2e-16 in exchange, 1.1e-13 in evap's step lengths, 1.4e-13 in its drops, a factor of 7 at least; gfortran 13, the
+# compiler of CI: largest 2.3e-13, evap's step lengths, a factor of 4.4); the others are
 # ice-exchange's, ice-evap's and ch-gas-ice's. The books print 9 digits: only closures are read from them.
 # On the parent of the commit that couples ICE here, every deck stops at the set-up (the refusal of ICE on a cut mesh).
 # With the coupler's every-cell loops (the base's reads, the refusal lifted) what fails depends on the regime: inside a
