@@ -800,6 +800,9 @@ interior cells):
 | `restricted block <b> <quantity>` | start on the coarse grids, at each rebuild of the coarse level's sources: the finest grid's total, the coarse level's, the sum of magnitudes |
 | `residual level <m> <routine> row <q>` | the same: what IGLOO's (`igloo-source`, `igloo-euler`) or ICE's (`ice`) per-stage routine subtracts from row q of the residual on copies of the finest grid and of level m, with the reaction guard off, and the sum of magnitudes on the finest grid |
 | `ice-time` | steady run: ICE's time at the start and end of its block |
+| `channel <name> moved [kg/s]` | `[MI2-Channels]`: the mass the channel moved over the block, its books summed over the cells |
+| `channel-short <name> [kg/s]` | the part one end could not move with the other (printed when there is one) |
+| `channel-igloo <name> [kg/s]` | a channel IGLOO takes into or gives up from its parcels: the mass IGLOO's last sweep moved through it, summed as IGLOO returns it, before any volume; with the short part, what the books moved |
 
 ---
 
