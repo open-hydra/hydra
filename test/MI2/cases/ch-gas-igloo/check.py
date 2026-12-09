@@ -13,6 +13,8 @@ IGLOO takes the offer in its next sweep and reports what its parcels absorbed; t
   A3  the gas's H2O: gained (with - without) = SUM channels-to-gas dt (seven figures of the H2O gained)
   A4  the books close: mass of every species (closed-domain balance); energy handed vs gained to MOSE's floor (4e-10
       of the gas's energy, igloo-al's), and the channel adds nothing to that gap
+  A5  IGLOO's own count: every block's channel-igloo line (what IGLOO's sweep returned, summed before any volume)
+      equals the books' moved plus short (TOL_IGLOO)
 """
 import os
 import sys
@@ -55,5 +57,12 @@ E_gas = abs(m.report(txt)[0]['E0'])
 m.judge('A4 energy', gained, handed, 1e-8, 'gas gained vs handed, of the gas\'s %.6e J' % E_gas, scale=E_gas)
 m.judge('A4 energy gap', gained - handed, gained0 - handed0, 1e-4, 'with vs without, of the channel\'s %.3e J'
         % (handed - handed0), scale=handed - handed0)
+
+TOL_IGLOO = 1e-12
+pairs = m.igloo_books(txt, 'cond')
+live = [(b, g) for b, g in pairs if g != 0.0]
+worst = max((abs(b - g) / abs(g) for b, g in live), default=float('inf'))
+m.claim(len(live) >= 3 and worst <= TOL_IGLOO, 'A5 IGLOO\'s count: %d of %d blocks with a channel-igloo line move mass; '
+        'moved + short vs channel-igloo, worst %.2e (tol %.0e)' % (len(live), len(pairs), worst, TOL_IGLOO))
 
 m.done('ch-gas-igloo')

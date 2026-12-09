@@ -1,1 +1,1 @@
-gas-bc.txt
+../../cut-ice/momentum/INPUT/gas-bc.txt

@@ -68,7 +68,8 @@ def read_log(path):
 
 def report(txt):
     """The [MI2-report] lines grouped per coupling step: cycle, step, t0, t1, p0, p1, E0, E1 and the rates a step
-    applies (F, Q, M of IGLOO; iceF, iceQ, iceM of ICE; chF, chQ, chM of the channels), channel moved {name: kg/s}."""
+    applies (F, Q, M of IGLOO; iceF, iceQ, iceM of ICE; chF, chQ, chM of the channels), channel moved {name: kg/s},
+    short {name: kg/s} (channel-short) and igloo {name: kg/s} (channel-igloo: IGLOO's own count)."""
     steps, cur = [], None
     for line in txt.split('\n'):
         if '[MI2-report]' not in line:
@@ -76,7 +77,8 @@ def report(txt):
         f = line.split()
         tag = f[1]
         if tag == 'cycle':
-            cur = {'cycle': int(f[2]), 'step': int(f[4]), 't0': float(f[6]), 't1': float(f[8]), 'moved': {}}
+            cur = {'cycle': int(f[2]), 'step': int(f[4]), 't0': float(f[6]), 't1': float(f[8]), 'moved': {}, 'short': {},
+                   'igloo': {}}
             steps.append(cur)
         elif cur is None:
             continue
@@ -94,7 +96,18 @@ def report(txt):
             cur['chF'], cur['chQ'], cur['chM'] = [float(x) for x in f[2:5]], float(f[5]), float(f[6])
         elif tag == 'channel':
             cur['moved'][f[2]] = float(f[-1])
+        elif tag == 'channel-short':
+            cur['short'][f[2]] = float(f[-1])
+        elif tag == 'channel-igloo':
+            cur['igloo'][f[2]] = float(f[-1])
     return steps
+
+
+def igloo_books(txt, name):
+    """Channel name's books against IGLOO's count, per coupling step with a channel-igloo line: [(moved + short,
+    igloo)] [kg/s]."""
+    return [(s['moved'][name] + s['short'].get(name, 0.0), s['igloo'][name]) for s in report(txt)
+            if name in s['igloo'] and name in s['moved']]
 
 
 def read_report(path):
