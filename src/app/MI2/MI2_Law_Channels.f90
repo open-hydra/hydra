@@ -69,13 +69,16 @@ module hydraMI2_Law_Channels
   !    got  with an IGLOO end: what IGLOO took or gave, [mass, momentum (3), energy] per unit volume and time
   !  kept: in this step, IGLOO already holds what the channel moves (it absorbs, or makes no sweep).
   !  short: the mass [kg/s] one end could not move with the other, this step; warned: said once.
+  !  igloo: where IGLOO reports what it took or gave (Lagged), the mass [kg/s] its last sweep moved through the channel:
+  !  the channel's share of exchange_rate's amounts summed over every cell, no volume taken (the report's count, beside
+  !  the books').
   type :: law_channel_t
     character(len=64) :: name = ''
     type(end_t)  :: from, to
     type(law_t)  :: law
     real(R8)     :: d = 0._R8
     integer      :: gas = 0
-    real(R8)     :: short = 0._R8
+    real(R8)     :: short = 0._R8, igloo = 0._R8
     logical      :: kept = .false., warned = .false.
     type(book_t), allocatable :: blk(:), ask(:), got(:)
   end type law_channel_t
@@ -575,6 +578,8 @@ contains
   !  absorbed and removed, the cell's [kg/s, N, W]). gas -> IGLOO: the gas loses it; ICE -> IGLOO: ICE gives up the same
   !  mass at its drops' state; IGLOO -> ICE: ICE takes in what IGLOO gave, at its state. Booked. On a cut-overlap mesh
   !  the cells the coupler counts, per unit of the volume each stands for (IGLOO reports a merged pair's at its holder).
+  !  Then the channel's mass of the sweep for the report (igloo): the same shares summed over every cell as IGLOO
+  !  returns them, before any volume.
   subroutine Law_After_IGLOO ( MOSE_domain, ICE_sim, IGLOO )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use ICE_Advanced_Types_m,  only: ICE_simulation_type
@@ -586,7 +591,7 @@ contains
     type(ICE_simulation_type), intent(inout) :: ICE_sim
     type(obj_IGLOO),           intent(in)    :: IGLOO
     type(exchange_t) :: x
-    real(R8) :: vol
+    real(R8) :: vol, a(5)
     integer  :: n, b, i, j, k
 
     do n = 1, size(ch)
@@ -613,6 +618,21 @@ contains
         enddo; enddo; enddo
       enddo
       call Warn_Short( c )
+      c%igloo = 0._R8
+      do b = 1, size(MOSE_domain%blk)
+        do k = 1, MOSE_domain%blk(b)%dim(3)
+        do j = 1, MOSE_domain%blk(b)%dim(2)
+        do i = 1, MOSE_domain%blk(b)%dim(1)
+          if (c%to%at == AT_IGLOO) then
+            x = exchange_rate( IGLOO, c%to%id, b, i, j, k )
+            a = Share_Of( n, b, i, j, k, x%absorbed )
+          else
+            x = exchange_rate( IGLOO, c%from%id, b, i, j, k )
+            a = Share_Of( n, b, i, j, k, x%removed )
+          endif
+          c%igloo = c%igloo + a(1)
+        enddo; enddo; enddo
+      enddo
       end associate
     enddo
 
@@ -1027,9 +1047,10 @@ contains
   end subroutine Laws_Handed
 
 
-  !> One report line per channel: the mass it moved over MOSE's block [kg/s], summed over the cells (on a cut-overlap
-  !  mesh each with the volume it stands for, cutVol); and one for what one end could not move with the other, when
-  !  there is any.
+  !> One report line per channel: the mass it moved over MOSE's block [kg/s], its books summed over the cells (on a
+  !  cut-overlap mesh each with the volume it stands for, cutVol); one for what one end could not move with the other,
+  !  when there is any; and, where IGLOO reports what it took or gave, the mass of its last sweep as IGLOO returned it
+  !  (igloo: no volume taken).
   subroutine Report_Channels ( MOSE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: np
@@ -1061,6 +1082,8 @@ contains
       write(*,'(A,ES24.16)') ' [MI2-report] channel '//trim(ch(n)%name)//' moved [kg/s] ', moved
       if (ch(n)%short > 0._R8) &
         write(*,'(A,ES24.16)') ' [MI2-report] channel-short '//trim(ch(n)%name)//' [kg/s] ', ch(n)%short
+      if (Lagged(ch(n))) &
+        write(*,'(A,ES24.16)') ' [MI2-report] channel-igloo '//trim(ch(n)%name)//' [kg/s] ', ch(n)%igloo
     enddo
 
   end subroutine Report_Channels
