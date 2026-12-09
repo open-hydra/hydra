@@ -1,14 +1,20 @@
 #!/bin/bash
 # check.sh <run-dir> <exe>
-# What hydra-MI2 refuses on a cut-overlap mesh (decks: variants of cut-gas). Each deck must stop at set-up with its
-# message, a non-zero exit and no iteration:
-#   igloo: IGLOO-iter = 1. This hydra-MI2 couples the gas alone on such a mesh: it stops before IGLOO's set-up reads
-#          the mesh (no gas field built for IGLOO).
-#   ice:   ICE-iter = 1, ice-exchange's ICE sections (phase = part) and schedule: the same stop, before ICE's set-up
-#          (no line of ICE's set-up).
-#   both:  IGLOO on the part phase and ICE on eul, a copy of it (phase = eul in the ICE sections): both lines, one stop
-#          (exit status 1), before either set-up.
-#   Which phase IGLOO and ICE run is known only after their set-up, which these stops precede: no deck shows it.
+# What hydra-MI2 refuses on a cut-overlap mesh (decks: variants of cut-gas and cut-ice). Each deck must stop at set-up
+# with its message, a non-zero exit and no iteration:
+#   igloo: IGLOO-iter = 1. This hydra-MI2 couples the gas and ICE on such a mesh, not IGLOO: it stops before IGLOO's
+#          set-up reads the mesh (no gas field built for IGLOO).
+#   both:  IGLOO on the part phase and ICE on eul, a copy of it (phase = eul in the ICE sections): the IGLOO line, one
+#          stop (exit status 1), before either set-up; ICE is not refused (no ICE line).
+#   Which phase IGLOO runs is known only after its set-up, which these stops precede: no deck shows it.
+#   agreement: cut-ice with the open volume of Block2's cut cell (1,4,1) in INPUT/part-cut.txt 1e-9 smaller than in
+#          INPUT/gas-cut.txt: the coupler stops after ICE's set-up, naming the cell, the pair's two volumes and the
+#          files (MOSE and ICE must hold the same cut cells, pairs and volumes).
+#   ice-levels: cut-ice with [ICE-Multigrid] levels = 2: ICE's own refusal of grid levels, at its set-up.
+#   restart: cut-ice run to its end (fields and ICE's hand-off on disk), then restarted (newrun = false in MOSE and
+#          ICE, time-threshold 6e-4): as it is, the hand-off is read and the run ends; with MI2_CUT_RETIRED of the
+#          hand-off changed (60 -> 59), the restart stops: the hand-off does not match the ICE set-up of this run,
+#          its cut-overlap cells (a time-accurate run cannot go on without it).
 #   mose-coarse, mose-cycle: [MOSE-Multigrid] levels = 2, a start on the coarse grid (level2-iter = 10) and the cycle
 #          (cycle = v, in pseudo-time), the deck without a level-2 boundary file: MOSE's own refusal of grid levels,
 #          before it opens that file (no "file not found for grid 2") and before the coupler's grid-level paths (no
@@ -25,23 +31,58 @@ stops() { [ "$2" != 0 ] && grep -qF -- "$3" "$1/run.log" && ! grep -q -e 'Iter =
 # --- igloo ----------------------------------------------------------------------------------------------------------
 d=$(variant igloo "$base"); sed -i '/^MOSE-iter /a IGLOO-iter    = 1' "$d/input.ini"
 RUN_TIMEOUT=300 runin "$d"; rc=$?
-t="$E IGLOO runs: this hydra-MI2 couples the gas alone on such a mesh. Remove IGLOO-iter from [HYDRA-Parameters]"
+t="$E IGLOO runs: this hydra-MI2 couples the gas and ICE on such a mesh, not IGLOO. Remove IGLOO-iter from [HYDRA-Parameters]"
 expect "igloo: refused at set-up (exit $rc): \"$t\"" stops "$d" $rc "$t"
 expect "igloo: before IGLOO's set-up (no gas field built for IGLOO)" \
   eval "! grep -q 'built gas field for IGLOO' $d/run.log"
 
-# --- ice ------------------------------------------------------------------------------------------------------------
-d=$(variant ice "$base")
-sed -i -e 's/^N-coupling *=.*/N-coupling    = 1 1/' -e 's/^MOSE-iter *=.*/MOSE-iter     = 0 1\nICE-iter      = 1 0/' \
-  "$d/input.ini"
-# the material's density and heat capacity come from this case's property table
-sed -n '/^\[ICE-Parameters\]/,/^ic-format/p' "$cases/ice-exchange/input.ini" | sed '/^density\|^specific-heat/d' \
-  >> "$d/input.ini"
+# --- agreement ------------------------------------------------------------------------------------------------------
+d=$(variant agreement "$cases/cut-ice")
+python3 - "$d/INPUT/part-cut.txt" <<'PY'
+import sys
+L = open(sys.argv[1]).read().split('\n')
+s = next(q for q, l in enumerate(L) if l.startswith('CELLS'))
+q = next(q for q in range(s + 1, len(L)) if L[q].split()[:5] == ['2', '1', '4', '1', '1'])
+f = L[q][:48], float(L[q][48:72]), L[q][72:]
+L[q] = '%s%24.16E%s' % (f[0], f[1] * (1.0 - 1e-9), f[2])
+open(sys.argv[1], 'w').write('\n'.join(L))
+PY
 RUN_TIMEOUT=300 runin "$d"; rc=$?
-t="$E ICE runs: this hydra-MI2 couples the gas alone on such a mesh. Remove ICE-iter from [HYDRA-Parameters]"
-expect "ice: refused at set-up (exit $rc): \"$t\"" stops "$d" $rc "$t"
-expect "ice: before ICE's set-up (no line of ICE's set-up)" \
-  eval "! grep -q -e '\[ICE\]' -e '\[ICE::' $d/run.log"
+t="[ERROR] MI2: MOSE and ICE hold different cut-overlap cells: block 2, cell 1 4 1, volume "
+expect "agreement: refused at set-up (exit $rc): \"$t...\"" stops "$d" $rc "$t"
+expect "agreement: the message names the two cut files" \
+  eval "grep -qF '(INPUT/gas-cut.txt, INPUT/part-cut.txt): the phases of one mesh must be cut alike' $d/run.log"
+
+# --- ice-levels -----------------------------------------------------------------------------------------------------
+d=$(variant ice-levels "$cases/cut-ice"); printf '\n[ICE-Multigrid]\nlevels = 2\n' >> "$d/input.ini"
+RUN_TIMEOUT=300 runin "$d"; rc=$?
+t='[ERROR] ICE: [ICE-Multigrid] levels = 2 with cut-overlap boundaries (105/106): a cut-overlap mesh runs on one grid level (set levels = 1)'
+expect "ice-levels: ICE refuses the grid levels at its set-up (exit $rc)" stops "$d" $rc "$t"
+
+# --- restart --------------------------------------------------------------------------------------------------------
+# part1: cut-ice to its end; read, cut: restarted from copies of it, as it is and with MI2_CUT_RETIRED changed
+p=$(variant restart-part1 "$cases/cut-ice"); RUN_TIMEOUT=300 runin "$p"; rc=$?
+expect "restart: part 1 ends (exit $rc) with ICE's hand-off on disk" \
+  eval "ended $p/run.log && grep -q 'DATASETAUXDATA MI2_CUT_RETIRED = ' $p/OUTPUT/part-coupling.tec"
+again() {  # again <name>: a copy of part 1 with its OUTPUT/, newrun = false in MOSE and ICE, run to 6e-4 s
+  local d=$run/restart-$1; rm -rf "$d"; cp -rp "$p" "$d"
+  sed -i -e '/^\[MOSE-Parameters\]/a newrun = false' -e '/^\[ICE-Parameters\]/a newrun = false' \
+    -e 's/^time-threshold *=.*/time-threshold = 6.0e-4/' "$d/input.ini"
+  echo "$d"
+}
+go() { (cd "$1" && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited && \
+        KMP_STACKSIZE=100M timeout 300 "$exe" > run.log 2>&1); }
+READ='ICE restarts with what its last coupling step handed the gas, from OUTPUT/part-coupling.tec'
+d=$(again read); go "$d"; rc=$?
+expect "restart read: the hand-off is read and the run ends (exit $rc)" \
+  eval "[ $rc = 0 ] && ended $d/run.log && grep -qF '$READ' $d/run.log"
+d=$(again cut)
+sed -i 's/^DATASETAUXDATA MI2_CUT_RETIRED = .*/DATASETAUXDATA MI2_CUT_RETIRED = "0.59000000000000000E+002"/' \
+  "$d/OUTPUT/part-coupling.tec"
+go "$d"; rc=$?
+t="ICE restarts ([ICE-Parameters] newrun = false) and its hand-off cannot be used: OUTPUT/part-coupling.tec does not match the ICE set-up of this run: its cut-overlap cells"
+expect "restart cut: stopped (exit $rc): \"$t\"" \
+  eval "[ $rc != 0 ] && grep -qF '$t' $d/run.log && ! grep -q 'GAME OVER' $d/run.log && ! grep -qF '$READ' $d/run.log"
 
 # --- both -----------------------------------------------------------------------------------------------------------
 # IGLOO on the part phase, ICE on eul (the part phase's files; no phase name may lie inside another),
@@ -53,10 +94,9 @@ sed -i -e 's/^N-coupling *=.*/N-coupling    = 1 1/' \
 sed -n '/^\[ICE-Parameters\]/,/^ic-format/p' "$cases/ice-exchange/input.ini" | sed '/^density\|^specific-heat/d' \
   | sed 's/^phase *= *part$/phase         = eul/' >> "$d/input.ini"
 RUN_TIMEOUT=300 runin "$d"; rc=$?
-ti="$E IGLOO runs: this hydra-MI2 couples the gas alone on such a mesh. Remove IGLOO-iter from [HYDRA-Parameters]"
-te="$E ICE runs: this hydra-MI2 couples the gas alone on such a mesh. Remove ICE-iter from [HYDRA-Parameters]"
+ti="$E IGLOO runs: this hydra-MI2 couples the gas and ICE on such a mesh, not IGLOO. Remove IGLOO-iter from [HYDRA-Parameters]"
 expect "both: refused at set-up (exit $rc), the IGLOO line" stops "$d" $rc "$ti"
-expect "both: refused at set-up (exit $rc), the ICE line" stops "$d" $rc "$te"
+expect "both: no refusal of ICE" eval "! grep -q 'ICE runs: this hydra-MI2' $d/run.log"
 expect "both: exit status 1" eval "[ $rc = 1 ]"
 expect "both: before IGLOO's and ICE's set-up" \
   eval "! grep -q -e 'built gas field for IGLOO' -e '\[ICE\]' -e '\[ICE::' $d/run.log"

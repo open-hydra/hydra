@@ -327,7 +327,9 @@ contains
   !    gas -> IGLOO   IGLOO is offered it, what it takes booked after its sweep; born: booked now, born after the block
   !    ICE -> IGLOO   IGLOO is offered it at the drops' state (or born now, ICE giving it up now: booked now)
   !    IGLOO -> ICE   IGLOO is asked to give it up; what it gives goes to ICE after its sweep
-  !  A cell whose receiver must hold drops to take a mass in (ICE absorption) and holds none moves nothing.
+  !  A cell whose receiver must hold drops to take a mass in (ICE absorption) and holds none moves nothing. On a
+  !  cut-overlap mesh only the cells the coupler counts move a mass, each for the volume it stands for (cutVol): a
+  !  merged pair at its holder, which ICE spreads over the pair per unit volume; a retired cell nothing.
   !  sweeps: IGLOO makes a sweep in this step; if not, the channels with an IGLOO end keep what its last one moved.
   !  Stops on an IGLOO-iter = 2 that input.ini, read again, sets where IGLOO absorbs or gives up mass.
   subroutine Law_Step_Start ( MOSE_domain, ICE_sim, IGLOO, sweeps )
@@ -340,7 +342,7 @@ contains
     use IGLOO_Mod_Exchange,      only: IGLOO_clear => clear_import_rates, add_absorption_rate, add_removal_rate, &
                                        add_birth_rate, absorption_packet
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
-    use hydraMI2_Mod_Coupling,   only: Gas_State_From_Prim
+    use hydraMI2_Mod_Coupling,   only: Gas_State_From_Prim, cutOn, cutVol
     use hydraMI2_Laws,           only: Law_Rate
     implicit none
     type(MOSE_domain_type),    intent(in)    :: MOSE_domain
@@ -388,9 +390,13 @@ contains
         do k = 1, MOSE_domain%blk(b)%dim(3)
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
+          vol = MOSE_domain%blk(b)%vol(i,j,k)
+          if (cutOn) then
+            vol = cutVol(b)%v(i,j,k)
+            if (vol == 0._R8) cycle
+          endif
           call Gas_State_From_Prim( MOSE_domain%blk(b)%P(:,i,j,k), rhoi, s%u, s%rho, R, gam, s%T, mu, kappa )
           s%p   = MOSE_domain%blk(b)%P(np,i,j,k)
-          vol   = MOSE_domain%blk(b)%vol(i,j,k)
           s%vol = vol
           s%donor = -1._R8; s%receiver = -1._R8
           if (c%from%at == AT_GAS) s%donor = rhoi(c%from%id)
@@ -872,13 +878,15 @@ contains
   ! ---------------------------------------------------------------------------------------------
 
   !> MOSE's callback: each channel's books, cut to what the gas can give, into the residual (R = R - S), times the cell
-  !  volume; on a coarse level (a start on MOSE's coarse grids) those of each coarse cell's sub-cells times their volume,
-  !  summed. The cut (Limit_Donors) is found at an iteration's first residual and kept over its stages, so that over the
-  !  iteration the gas gives the books times the cut times its step. asked (the report's probe): the books as they are.
+  !  volume (on a cut-overlap mesh the volume it stands for, cutVol); on a coarse level (a start on MOSE's coarse grids)
+  !  those of each coarse cell's sub-cells times their volume, summed. The cut (Limit_Donors) is found at an iteration's
+  !  first residual and kept over its stages, so that over the iteration the gas gives the books times the cut times its
+  !  step. asked (the report's probe): the books as they are.
   !  Inside MOSE's parallel region: orphaned !$OMP DO.
   subroutine LawxMOSE ( MOSE_domain, asked )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: np
+    use hydraMI2_Mod_Coupling, only: cutOn, cutVol
     implicit none
     type(MOSE_domain_type), intent(inout) :: MOSE_domain
     logical, optional,      intent(in)    :: asked
@@ -895,6 +903,26 @@ contains
       !$OMP SINGLE
       limited = .true.
       !$OMP END SINGLE
+    endif
+
+    ! a cut-overlap mesh (one grid level): the books are 0 where the coupler counts no cell
+    if (cutOn) then
+      do n = 1, size(ch)
+        do b = 1, size(MOSE_domain%blk)
+          !$OMP DO COLLAPSE(3) PRIVATE(i,j,k,f)
+          do k = 1, MOSE_domain%blk(b)%dim(3)
+          do j = 1, MOSE_domain%blk(b)%dim(2)
+          do i = 1, MOSE_domain%blk(b)%dim(1)
+            if (cutVol(b)%v(i,j,k) == 0._R8) cycle
+            f = 1._R8
+            if (cut) f = Part( ch(n), NOW, b, i, j, k )
+            MOSE_domain%blk(b)%R(1:np,i,j,k) = MOSE_domain%blk(b)%R(1:np,i,j,k) &
+                                               - ch(n)%blk(b)%g(1:np,i,j,k)*f*cutVol(b)%v(i,j,k)
+          enddo; enddo; enddo
+          !$OMP END DO
+        enddo
+      enddo
+      return
     endif
 
     do n = 1, size(ch)
@@ -938,10 +966,11 @@ contains
 
 
   !> What the channels handed the gas over MOSE's block, summed over the cells [per s]: the species' mass, momentum,
-  !  energy, datum part.
+  !  energy, datum part. On a cut-overlap mesh each cell with the volume it stands for (cutVol).
   subroutine Laws_Handed ( MOSE_domain, mass, mom, energy, datum )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: nsc, nu, np
+    use hydraMI2_Mod_Coupling, only: cutOn, cutVol
     implicit none
     type(MOSE_domain_type), intent(in)  :: MOSE_domain
     real(R8),               intent(out) :: mass(nsc), mom(3), energy, datum
@@ -954,7 +983,11 @@ contains
         do k = 1, MOSE_domain%blk(b)%dim(3)
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
-          vol = Part( ch(n), MEAN, b, i, j, k )*MOSE_domain%blk(b)%vol(i,j,k)
+          if (cutOn) then
+            vol = Part( ch(n), MEAN, b, i, j, k )*cutVol(b)%v(i,j,k)
+          else
+            vol = Part( ch(n), MEAN, b, i, j, k )*MOSE_domain%blk(b)%vol(i,j,k)
+          endif
           do s = 1, nsc
             mass(s) = mass(s) + ch(n)%blk(b)%g(s,i,j,k)*vol
           enddo
@@ -968,11 +1001,13 @@ contains
   end subroutine Laws_Handed
 
 
-  !> One report line per channel: the mass it moved over MOSE's block [kg/s], summed over the cells; and one for what
-  !  one end could not move with the other, when there is any.
+  !> One report line per channel: the mass it moved over MOSE's block [kg/s], summed over the cells (on a cut-overlap
+  !  mesh each with the volume it stands for, cutVol); and one for what one end could not move with the other, when
+  !  there is any.
   subroutine Report_Channels ( MOSE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: np
+    use hydraMI2_Mod_Coupling, only: cutOn, cutVol
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
     integer  :: n, b, d(3)
@@ -982,7 +1017,14 @@ contains
       moved = 0._R8
       do b = 1, size(MOSE_domain%blk)
         d = MOSE_domain%blk(b)%dim(1:3)
-        if (ch(n)%gas > 0) then
+        if (cutOn) then
+          if (ch(n)%gas > 0) then
+            moved = moved + sum(ch(n)%blk(b)%g(np+1,:,:,:) &
+                                *donor(ch(n)%gas)%blk(b)%g(MEAN + merge(0, KINDS, ch(n)%kept),:,:,:)*cutVol(b)%v)
+          else
+            moved = moved + sum(ch(n)%blk(b)%g(np+1,:,:,:)*cutVol(b)%v)
+          endif
+        elseif (ch(n)%gas > 0) then
           moved = moved + sum(ch(n)%blk(b)%g(np+1,:,:,:) &
                               *donor(ch(n)%gas)%blk(b)%g(MEAN + merge(0, KINDS, ch(n)%kept),:,:,:) &
                               *MOSE_domain%blk(b)%vol(1:d(1), 1:d(2), 1:d(3)))

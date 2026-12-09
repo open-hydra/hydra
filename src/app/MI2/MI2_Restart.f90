@@ -7,7 +7,9 @@
 !          cycle in which IGLOO iterates continues a time-accurate run (Check_IGLOO_Restart).
 !    ICE   leaves, with its fields, the hand-off file (ICE_Exchange_File): what its last coupling step handed the gas
 !          and left for its next, which its field file cannot give back. A restart reads it back, or is stopped
-!          when a time-accurate run cannot be continued without it (ICE_Handoff_Unused).
+!          when a time-accurate run cannot be continued without it (ICE_Handoff_Unused). On a cut-overlap mesh the
+!          file also holds ICE's counts of its cut cells, retired cells and merged pairs: a mesh cut otherwise, with
+!          the same nodes, is not this run's.
 !  The hand-off is written at the end of every coupling step that leaves both solvers' fields on disk, and at the
 !  end of a run with ICE.
 !    IGLOO's under-relaxation store (the source the gas last received, which a relaxed block blends IGLOO's new
@@ -52,6 +54,8 @@ module hydraMI2_Restart
   end type xvar_t
   integer, parameter :: XS = 1, XH = 2, XB = 3, XG = 4, XR = 5, XA = 6, XT = 7, XU = 8
   character(len=24), parameter :: XAUX(2) = [character(len=24) :: 'MI2_ICE_HAS_SOURCES', 'MI2_MOSE_ITERATION']
+  !> After XAUX on a cut-overlap mesh only: ICE's counts of its cut cells, retired cells and merged pairs (ICE_Cut_Counts).
+  character(len=24), parameter :: XCUT(3) = [character(len=24) :: 'MI2_CUT_CUT', 'MI2_CUT_RETIRED', 'MI2_CUT_GROUPS']
 
   !> What a restart that is a new start for a solver says of the run.
   character(len=*), parameter :: NOT_CONTINUED = 'No time-accurate run is continued here (a steady schedule, or '// &
@@ -642,9 +646,10 @@ contains
 
 
   !> The arrays ICExMOSE and Open_Removals read and those ICE's next step starts from, to ICE_Exchange_File, with ICE's
-  !  iteration (CYCLE), whether ICE has produced sources and MOSE's iteration. Tecplot ASCII through ORION: 17 digits,
-  !  read back exactly. quiet: no line in the log (the writes of the coupling steps). Written to <file>.part, then
-  !  renamed: a run killed during the write keeps the hand-off it had.
+  !  iteration (CYCLE), whether ICE has produced sources and MOSE's iteration, and on a cut-overlap mesh ICE's counts
+  !  of its cut cells (ICE_Cut_Counts). Tecplot ASCII through ORION: 17 digits, read back exactly. quiet: no line in the
+  !  log (the writes of the coupling steps). Written to <file>.part, then renamed: a run killed during the write keeps
+  !  the hand-off it had.
   subroutine Write_ICE_Exchange ( ICE_sim, hasSources, iterMOSE, quiet )
     use, intrinsic :: iso_c_binding, only: c_null_char
     use ICE_Advanced_Types_m, only: ICE_simulation_type
@@ -652,7 +657,7 @@ contains
     use ICE_Config_Types_m,   only: ice_sim_param => obj_sim_param
     use Lib_ORION_data,       only: orion_data, copyORION
     use Lib_Tecplot,          only: tec_write_structured_multiblock
-    use hydraMI2_Mod_Coupling, only: Removals_Timed
+    use hydraMI2_Mod_Coupling, only: Removals_Timed, cutOn
     implicit none
     type(ICE_simulation_type), intent(inout) :: ICE_sim
     logical,                   intent(in) :: hasSources
@@ -686,9 +691,16 @@ contains
       enddo; enddo; enddo
     enddo
     f = ICE_Exchange_File()
-    err = tec_write_structured_multiblock( orion=io, varnames=names, filename=f//'.part', &
-                                           cycle=int(ice_sim_param%iter_general, I4), fldnames=XAUX, &
-                                           fldvalues=[merge(1._R8, 0._R8, hasSources), real(iterMOSE, R8)] )
+    if (cutOn) then
+      err = tec_write_structured_multiblock( orion=io, varnames=names, filename=f//'.part', &
+                                             cycle=int(ice_sim_param%iter_general, I4), fldnames=[XAUX, XCUT], &
+                                             fldvalues=[merge(1._R8, 0._R8, hasSources), real(iterMOSE, R8), &
+                                                        real(ICE_Cut_Counts(ICE_sim%domain(1)), R8)] )
+    else
+      err = tec_write_structured_multiblock( orion=io, varnames=names, filename=f//'.part', &
+                                             cycle=int(ice_sim_param%iter_general, I4), fldnames=XAUX, &
+                                             fldvalues=[merge(1._R8, 0._R8, hasSources), real(iterMOSE, R8)] )
+    endif
     if (err /= 0) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: cannot write '//f//'.part (error ', err, ' of the writer)'
       error stop 1
@@ -708,16 +720,16 @@ contains
 
   !> An ICE restart whose solvers resumed their counters: the arrays of Write_ICE_Exchange read back from
   !  ICE_Exchange_File (used) when it was written at ICE's restored iteration and, when MOSE restarts too (checkMOSE), at
-  !  MOSE's (iterMOSE). Missing, incomplete (a file MI2 did not write in full), of another layout or mesh, or written at
-  !  another iteration (the run stopped between its outputs), it is not used and why says so: the caller decides from
-  !  the schedule.
+  !  MOSE's (iterMOSE). Missing, incomplete (a file MI2 did not write in full), of another layout, mesh or cut (ICE's
+  !  counts of its cut cells, held on a cut-overlap mesh only), or written at another iteration (the run stopped between
+  !  its outputs), it is not used and why says so: the caller decides from the schedule.
   subroutine Read_ICE_Exchange ( ICE_sim, iterMOSE, checkMOSE, used, hasSources, why )
     use ICE_Advanced_Types_m,  only: ICE_simulation_type
     use ICE_Global_m,          only: ngroups, ncond
     use ICE_Config_Types_m,    only: ice_sim_param => obj_sim_param
     use Lib_ORION_data,        only: orion_data
     use Lib_Tecplot,           only: tec_read_structured_multiblock
-    use hydraMI2_Mod_Coupling, only: Removed_Store_Setup
+    use hydraMI2_Mod_Coupling, only: Removed_Store_Setup, cutOn
     implicit none
     type(ICE_simulation_type), intent(inout) :: ICE_sim
     integer,                   intent(in)    :: iterMOSE
@@ -732,8 +744,8 @@ contains
     character(len=32) :: nm
     character(len=96) :: at
     integer(I4) :: cyc
-    real(R8)    :: aux(2)
-    logical     :: found(2), there, srate(ngroups), rate
+    real(R8)    :: aux(5)
+    logical     :: found(5), there, srate(ngroups), rate
     integer     :: b, g, v, i, j, k, err, nv, ndir
 
     used = .false.
@@ -745,8 +757,9 @@ contains
         'fields on disk and at the end of a run with ICE; an older binary did not)'
       return
     endif
-    err = tec_read_structured_multiblock( orion=io, filename=f, cycle=cyc, fldnames=XAUX, fldvalues=aux, fldfound=found )
-    if (err /= 0 .or. .not. all(found)) then
+    err = tec_read_structured_multiblock( orion=io, filename=f, cycle=cyc, fldnames=[XAUX, XCUT], fldvalues=aux, &
+                                          fldfound=found )
+    if (err /= 0 .or. .not. all(found(1:2))) then
       write(at,'(A,I0,A)') ' (read error ', err, ', or no records '
       why = f//' is not a file MI2 wrote in full'//trim(at)//' '//trim(XAUX(1))//' and '//trim(XAUX(2))//'): a run '// &
         'killed while it wrote it, or another file'
@@ -779,6 +792,20 @@ contains
         return
       endif
     enddo
+    ! the cut: ICE's counts of its cut cells on a cut-overlap mesh, none without one
+    if (cutOn) then
+      if (.not. all(found(3:5))) then
+        why = Refusal( 'its cut-overlap cells' )
+        return
+      endif
+      if (any(nint(aux(3:5)) /= ICE_Cut_Counts(ICE_sim%domain(1)))) then
+        why = Refusal( 'its cut-overlap cells' )
+        return
+      endif
+    elseif (any(found(3:5))) then
+      why = Refusal( 'its cut-overlap cells' )
+      return
+    endif
     nv   = size(io%block(1)%vars, 1)
     ndir = size(io%varnames) - nv
     rate = Column('GA1_p1') > 0
@@ -854,5 +881,34 @@ contains
     end function Refusal
 
   end subroutine Read_ICE_Exchange
+
+
+  !> ICE's counts of its cut-overlap cells over its interior cells: cut cells (class 1), retired cells (class 2), and
+  !  merged pairs (a cell of class 0 or 1 held by another cell: one per pair).
+  function ICE_Cut_Counts ( ICE_domain ) result( n )
+    use ICE_Advanced_Types_m, only: ICE_domain_type
+    use ICE_Mod_Exchange,     only: cut_class, holder_of
+    implicit none
+    type(ICE_domain_type), intent(in) :: ICE_domain
+    integer :: n(3)
+    integer :: b, i, j, k, c, h(3)
+
+    n = 0
+    do b = 1, ICE_domain%nb
+      do k = 1, ICE_domain%blk(b)%dim(3)
+      do j = 1, ICE_domain%blk(b)%dim(2)
+      do i = 1, ICE_domain%blk(b)%dim(1)
+        c = cut_class( ICE_domain%blk(b), i, j, k )
+        if (c == 1) n(1) = n(1) + 1
+        if (c == 2) then
+          n(2) = n(2) + 1
+          cycle
+        endif
+        call holder_of( ICE_domain%blk(b), i, j, k, h(1), h(2), h(3) )
+        if (any(h /= [i, j, k])) n(3) = n(3) + 1
+      enddo; enddo; enddo
+    enddo
+
+  end function ICE_Cut_Counts
 
 end module hydraMI2_Restart

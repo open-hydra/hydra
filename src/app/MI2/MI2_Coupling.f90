@@ -22,8 +22,10 @@
 !  each coarse cell's sub-cells (Before_MOSE_Iteration).
 !
 !  On a cut-overlap mesh (boundary codes 105/106) every point of the domain belongs to one of MOSE's cells: the cells
-!  the coupler counts, and the volume each stands for, come from MOSE's cut cells (Setup_Cut_Map). The gas is coupled
-!  alone there (Check_Cut_Support).
+!  the coupler counts, and the volume each stands for, come from MOSE's cut cells (Setup_Cut_Map). ICE must hold the
+!  same cut cells (Check_Cut_Agreement); what it hands the gas and what the gas hands it are read and written at the
+!  cell that holds a merged pair, per unit volume of the pair, and never at a retired cell. IGLOO is not coupled there
+!  (Check_Cut_Support).
 module hydraMI2_Mod_Coupling
   use iso_fortran_env,   only: R8 => real64
   use hydraMI2_Channels, only: channel_t
@@ -34,6 +36,7 @@ module hydraMI2_Mod_Coupling
 
   public :: source_state_t, handed_t, removals_t, gen_t, restricted_t, vol_t
   public :: Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches, Setup_Cut_Map, Check_Cut_Support
+  public :: Check_Cut_Agreement
   public :: Gas_State_From_Prim, Gas_Field_For_IGLOO, MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE
   public :: Check_IGLOO_Sources, Check_ICE_Sources, Check_Shortage
   public :: IGLOO_Handed, ICE_Handed, Removals_Handed
@@ -128,11 +131,11 @@ module hydraMI2_Mod_Coupling
   end type cells_t
 
   !> On a cut-overlap mesh (cutOn; Setup_Cut_Map), the volume each interior cell of MOSE stands for in a sum over the
-  !  domain: MOSE's vol (a cut cell's open volume); at the cell MOSE holds a merged pair on, the pair's volume, and 0 at
-  !  the pair's other cell; 0 at a retired cell (inside the block that owns the overlap: filled from it, never
-  !  stepped). So every point is counted once. The counts and the total of the set-up's notice: cut cells, those of
-  !  them merged in pairs, retired cells, the sum of cutVol. Not allocated without a cut: every sum then runs over every
-  !  cell with MOSE's vol.
+  !  domain and in what ICE and the gas hand each other: MOSE's vol (a cut cell's open volume); at the cell MOSE holds a
+  !  merged pair on, the pair's volume, and 0 at the pair's other cell; 0 at a retired cell (inside the block that owns
+  !  the overlap: filled from it, never stepped). So every point is counted once. The counts and the total of the
+  !  set-up's notice: cut cells, those of them merged in pairs, retired cells, the sum of cutVol. Not allocated without
+  !  a cut: every sum then runs over every cell with MOSE's vol.
   logical,                  protected, public :: cutOn = .false.
   type(vol_t), allocatable, protected, public :: cutVol(:)
   integer,                  protected, public :: nCutCells = 0, nCutMerged = 0, nCutRetired = 0
@@ -655,20 +658,88 @@ contains
   end subroutine Setup_Cut_Map
 
 
-  !> On a cut-overlap mesh this hydra-MI2 couples the gas alone: IGLOO or ICE in the schedule stops the run here, after
-  !  MOSE's set-up and before theirs, so that neither reads such a mesh.
+  !> On a cut-overlap mesh this hydra-MI2 couples the gas and ICE, not IGLOO: IGLOO in the schedule stops the run here,
+  !  after MOSE's set-up and before IGLOO's, so that it does not read such a mesh.
   subroutine Check_Cut_Support ()
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     implicit none
-    character(len=*), parameter :: MESH_ = 'a cut-overlap mesh (MOSE holds 105/106 records), and ', &
-                                   ALONE_ = ' runs: this hydra-MI2 couples the gas alone on such a mesh. Remove '
 
     if ( .not. cutOn ) return
-    if ( hydra_MI2_obj%run_IGLOO ) write(*,'(A)') E_//MESH_//'IGLOO'//ALONE_//'IGLOO-iter from [HYDRA-Parameters]'
-    if ( hydra_MI2_obj%run_ICE )   write(*,'(A)') E_//MESH_//'ICE'//ALONE_//'ICE-iter from [HYDRA-Parameters]'
-    if ( hydra_MI2_obj%run_IGLOO .or. hydra_MI2_obj%run_ICE ) error stop 1
+    if ( .not. hydra_MI2_obj%run_IGLOO ) return
+    write(*,'(A)') E_//'a cut-overlap mesh (MOSE holds 105/106 records), and IGLOO runs: this hydra-MI2 couples the '// &
+      'gas and ICE on such a mesh, not IGLOO. Remove IGLOO-iter from [HYDRA-Parameters]'
+    error stop 1
 
   end subroutine Check_Cut_Support
+
+
+  !> After ICE's set-up: ICE holds MOSE's cut-overlap cells, each solver having read its own phase's cut file. Cell by
+  !  cell over the interior cells, ICE's class (0 active, 1 cut, 2 retired) is MOSE's and the cell that holds it is the
+  !  same (itself; the holder of its merged pair; none for a retired cell); at the holder of a pair and at a cut cell in
+  !  no pair, the volume ICE refers its amounts to is MOSE's to 1e-12 of the larger of the two and of MOSE's vol of the
+  !  cell. Without a cut on MOSE's side every class of ICE is 0. Stops at the first difference.
+  subroutine Check_Cut_Agreement ( MOSE_domain, ICE_domain )
+    use MOSE_Advanced_Types_m, only: MOSE_domain_type
+    use MOSE_Global_m,         only: MOSE_phase_prefix
+    use MOSE_Lib_Cut,          only: Cut_Holder, Cut_Group_Volume
+    use ICE_Advanced_Types_m,  only: ICE_domain_type
+    use ICE_Global_m,          only: ICE_phase_prefix
+    use ICE_Mod_Exchange,      only: cut_class, holder_of, cell_volume
+    implicit none
+    type(MOSE_domain_type), intent(in) :: MOSE_domain
+    type(ICE_domain_type),  intent(in) :: ICE_domain
+    integer  :: b, i, j, k, cm, ci, hm(4), hi(4)
+    real(R8) :: vm, vi
+    character(len=64) :: a, c
+
+    do b = 1, size(MOSE_domain%blk)
+      do k = 1, MOSE_domain%blk(b)%dim(3)
+      do j = 1, MOSE_domain%blk(b)%dim(2)
+      do i = 1, MOSE_domain%blk(b)%dim(1)
+        cm = 0
+        if ( cutOn ) then
+          if ( allocated(MOSE_domain%blk(b)%cut_class) ) cm = int(MOSE_domain%blk(b)%cut_class(i,j,k))
+        endif
+        ci = cut_class( ICE_domain%blk(b), i, j, k )
+        if ( ci /= cm ) then
+          write(a,'(I0)') cm; write(c,'(I0)') ci
+          call Differ( 'class', a, c )
+        endif
+        if ( .not. cutOn ) cycle
+        call Cut_Holder( MOSE_domain, b, i, j, k, hm(1), hm(2), hm(3), hm(4) )
+        ! ICE's holder lies in the cell's block; none for a retired cell
+        call holder_of( ICE_domain%blk(b), i, j, k, hi(2), hi(3), hi(4) )
+        hi(1) = b
+        if ( all(hi(2:4) == 0) ) hi(1) = 0
+        if ( any(hm /= hi) ) then
+          write(a,'(I0,3(1X,I0))') hm; write(c,'(I0,3(1X,I0))') hi
+          call Differ( 'holder', a, c )
+        endif
+        ! the volumes: at the holder of a pair, and at a cut cell in no pair
+        if ( any(hm /= [b, i, j, k]) ) cycle
+        if ( .not. allocated(MOSE_domain%blk(b)%cut_group) ) cycle
+        if ( MOSE_domain%blk(b)%cut_group(i,j,k) == 0 .and. cm /= 1 ) cycle
+        vm = Cut_Group_Volume( MOSE_domain, b, i, j, k )
+        vi = cell_volume( ICE_domain%blk(b), i, j, k )
+        if ( abs(vm - vi) > 1.e-12_R8*max(abs(vm), abs(vi), MOSE_domain%blk(b)%vol(i,j,k)) ) then
+          write(a,'(ES24.16)') vm; write(c,'(ES24.16)') vi
+          call Differ( 'volume', adjustl(a), adjustl(c) )
+        endif
+      enddo; enddo; enddo
+    enddo
+
+  contains
+
+    subroutine Differ ( what, mose, ice )
+      character(len=*), intent(in) :: what, mose, ice
+      write(*,'(A,I0,A,3(1X,I0),A)') E_//'MOSE and ICE hold different cut-overlap cells: block ', b, ', cell', i, j, k, &
+        ', '//what//' '//trim(mose)//' against '//trim(ice)//'. Each solver reads its phase''s cut file (INPUT/'// &
+        trim(MOSE_phase_prefix)//'cut.txt, INPUT/'//trim(ICE_phase_prefix)//'cut.txt): the phases of one mesh must '// &
+        'be cut alike; run ATLAS BCB again on this case'
+      error stop 1
+    end subroutine Differ
+
+  end subroutine Check_Cut_Agreement
 
 
   ! ---------------------------------------------------------------------------------------------
@@ -1012,7 +1083,10 @@ contains
   !> Inject ICE's reaction on the gas into MOSE's residual: what each family gives the gas over its last step
   !  (ICE_Cell) and the removals ICE's burn-out made (Removal_Cell: a steady run, the rate of the store; a
   !  time-accurate one, this MOSE iteration's share of it as a rate over its step), under the consumed-species floor
-  !  guard, times the cell volume. On a coarser level than the finest grid, the same restricted to it (coarse).
+  !  guard, times the cell volume. On a coarser level than the finest grid, the same restricted to it (coarse). On a
+  !  cut-overlap mesh the cells the coupler counts, each times the volume it stands for (cutVol): a merged pair at its
+  !  holder, whose rate per unit volume is the pair's (within ICE's step its other member holds a copy of it, after the
+  !  step 0), and MOSE sums the residuals of the pair's two cells.
   subroutine ICExMOSE ( MOSE_domain, ICE_domain )
     use MOSE_Advanced_Types_m,  only: MOSE_domain_type
     use MOSE_Global_m,          only: nsc, nprim, np
@@ -1031,6 +1105,36 @@ contains
 
     ! the families whose material consumes a gas species share what a cell holds of it
     nshare = count([(Consumes_Gas(mat_of(g)), g = 1, ngroups)])
+
+    ! a cut-overlap mesh (one grid level): the cells the coupler counts, with the volume each stands for
+    if (cutOn) then
+      do b = 1, size(MOSE_domain%blk)
+        do g = 1, ngroups
+          imat     = mat_of(g)
+          mapped   = Converts(imat)
+          consumes = Consumes_Gas(imat)
+          !$OMP DO COLLAPSE(3) PRIVATE(x,r,i,j,k,datum,dgas,f)
+          do k = 1, MOSE_domain%blk(b)%dim(3)
+          do j = 1, MOSE_domain%blk(b)%dim(2)
+          do i = 1, MOSE_domain%blk(b)%dim(1)
+            if (cutVol(b)%v(i,j,k) == 0._R8) cycle
+            r = 0._R8
+            dgas = 0._R8
+            x = exchange_rate( ICE_domain%blk(b), g, i, j, k )
+            call ICE_Cell ( imat, mapped, x, r, datum, dgas )
+            if (mapped) call Removal_Rate ( g, b, i, j, k, imat, MOSE_domain%blk(b)%dtlocal(i,j,k), r, datum, dgas )
+            if (mapped .and. consumes) then
+              call Reaction_Guard ( r(1:nsc), MOSE_domain%blk(b)%P(1:nsc,i,j,k), 1._R8,          &
+                                    MOSE_domain%blk(b)%dtlocal(i,j,k) * obj_chemistry%strangcoeff * real(nshare, R8), f )
+              r(np) = r(np) - (1._R8 - f)*dgas
+            endif
+            MOSE_domain%blk(b)%R(:,i,j,k) = MOSE_domain%blk(b)%R(:,i,j,k) - r * cutVol(b)%v(i,j,k)
+          enddo ; enddo ; enddo
+          !$OMP END DO
+        enddo
+      enddo
+      return
+    endif
 
     do b = 1, size(MOSE_domain%blk)
       do g = 1, ngroups
@@ -1626,7 +1730,8 @@ contains
   end function IGLOO_Handed
 
 
-  !> ICE's sources of every family, as ICExMOSE applies them without the removals and the floor guard [per s].
+  !> ICE's sources of every family, as ICExMOSE applies them without the removals and the floor guard [per s]. On a
+  !  cut-overlap mesh over the cells the coupler counts, each with the volume it stands for (cutVol).
   function ICE_Handed ( MOSE_domain, ICE_domain ) result( h )
     use MOSE_Advanced_Types_m,  only: MOSE_domain_type
     use MOSE_Global_m,          only: nsc, np, nprim
@@ -1643,6 +1748,24 @@ contains
     real(R8) :: r(nprim), datum, vol
 
     if (chemICE%active) allocate(h%mass(nsc), source=0._R8)
+    if (cutOn) then
+      do b = 1, size(MOSE_domain%blk)
+        call Cells( MOSE_domain%blk(b)%dim, w )
+        do g = 1, ngroups
+          do k = 1, MOSE_domain%blk(b)%dim(3)
+          do j = 1, MOSE_domain%blk(b)%dim(2)
+          do i = 1, MOSE_domain%blk(b)%dim(1)
+            vol = cutVol(b)%v(i,j,k)
+            if (vol == 0._R8) cycle
+            r = 0._R8
+            call ICE_Cell( mat_of(g), Converts(mat_of(g)), exchange_rate(ICE_domain%blk(b), g, i, j, k), r, datum )
+            w(:,i,j,k) = w(:,i,j,k) + [datum, r(1:np)]*vol
+          enddo; enddo; enddo
+        enddo
+        call Add_Cells( h, w )
+      enddo
+      return
+    endif
     do b = 1, size(MOSE_domain%blk)
       call Cells( MOSE_domain%blk(b)%dim, w )
       do g = 1, ngroups
@@ -1662,7 +1785,8 @@ contains
 
 
   !> What the removals' stores times share (1: what they still hold), or (rate) the rates in force, hand the gas:
-  !  Removal_Cell times the cell volume.
+  !  Removal_Cell times the cell volume (on a cut-overlap mesh, over the cells the coupler counts, each with the volume
+  !  it stands for: ICE's burn-out keeps a merged pair's store at its holder, per unit volume of the pair).
   function Removals_Handed ( MOSE_domain, share, rate ) result( h )
     use MOSE_Advanced_Types_m,  only: MOSE_domain_type
     use MOSE_Global_m,          only: nsc, np, nprim
@@ -1682,6 +1806,30 @@ contains
     asRate = .false.
     if (present(rate)) asRate = rate
     allocate(h%mass(nsc), source=0._R8)
+    if (cutOn) then
+      do b = 1, size(MOSE_domain%blk)
+        call Cells( MOSE_domain%blk(b)%dim, w )
+        do g = 1, ngroups
+          if (.not. Converts(mat_of(g))) cycle
+          do k = 1, MOSE_domain%blk(b)%dim(3)
+          do j = 1, MOSE_domain%blk(b)%dim(2)
+          do i = 1, MOSE_domain%blk(b)%dim(1)
+            vol = cutVol(b)%v(i,j,k)
+            if (vol == 0._R8) cycle
+            if (asRate) then
+              gr = removed(g)%blk(b)%r(:,i,j,k)*vol
+            else
+              gr = removed(g)%blk(b)%a(:,i,j,k)*share*vol
+            endif
+            r = 0._R8; datum = 0._R8
+            call Removal_Cell( mat_of(g), gr, r, datum )
+            w(:,i,j,k) = w(:,i,j,k) + [datum, r(1:np)]
+          enddo; enddo; enddo
+        enddo
+        call Add_Cells( h, w )
+      enddo
+      return
+    endif
     do b = 1, size(MOSE_domain%blk)
       call Cells( MOSE_domain%blk(b)%dim, w )
       do g = 1, ngroups

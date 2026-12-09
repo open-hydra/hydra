@@ -236,7 +236,7 @@ contains
     use hydraMI2_Law_Channels,   only: lawsOn, Laws_Handed, Report_Channels
     use MOSE_Global_m,           only: nsc
     use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, &
-                                       IGLOO_Handed, ICE_Handed, Removals_Handed
+                                       IGLOO_Handed, ICE_Handed, Removals_Handed, cutOn, cutVol
     implicit none
     type(MOSE_domain_type),    intent(in) :: MOSE_domain
     type(ICE_simulation_type), intent(in) :: ICE_simulation
@@ -296,16 +296,28 @@ contains
     call Report_Values( 'gas-momentum', [momBlock0, mom1] )
     call Report_Values( 'gas-energy',   [enBlock0, en1] )
     if ( ICE_src%ready ) then
-      ! the range of ICE's relaxation time over the interior cells and the families
+      ! the range of ICE's relaxation time over the interior cells and the families (on a cut-overlap mesh over the
+      ! cells the coupler counts: a retired cell has none)
       tau = [huge(1._R8), -huge(1._R8)]
-      do b = 1, size(MOSE_domain%blk)
-        n = MOSE_domain%blk(b)%dim(1:3)
-        do g = 1, ngroups
-          associate ( t => ICE_simulation%domain(1)%blk(b)%cond_phase(g)%tau(1:n(1),1:n(2),1:n(3)) )
-          tau = [min(tau(1), minval(t)), max(tau(2), maxval(t))]
-          end associate
+      if ( cutOn ) then
+        do b = 1, size(MOSE_domain%blk)
+          n = MOSE_domain%blk(b)%dim(1:3)
+          do g = 1, ngroups
+            associate ( t => ICE_simulation%domain(1)%blk(b)%cond_phase(g)%tau(1:n(1),1:n(2),1:n(3)) )
+            tau = [min(tau(1), minval(t, mask=cutVol(b)%v > 0._R8)), max(tau(2), maxval(t, mask=cutVol(b)%v > 0._R8))]
+            end associate
+          enddo
         enddo
-      enddo
+      else
+        do b = 1, size(MOSE_domain%blk)
+          n = MOSE_domain%blk(b)%dim(1:3)
+          do g = 1, ngroups
+            associate ( t => ICE_simulation%domain(1)%blk(b)%cond_phase(g)%tau(1:n(1),1:n(2),1:n(3)) )
+            tau = [min(tau(1), minval(t)), max(tau(2), maxval(t))]
+            end associate
+          enddo
+        enddo
+      endif
       call Report_Values( 'ice-to-gas', [hICE%mom, hICE%energy, tau] )
       if ( chemICE%active ) then
         call Report_Values( 'ice-to-gas-mass', [Mass_Of(hICE)] )
