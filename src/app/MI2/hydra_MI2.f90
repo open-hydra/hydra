@@ -11,7 +11,7 @@
 !> Where MOSE and ICE run together in physical time, a coupling step is one time step that both take, ICE first;
 !> with RK2 or RK3, stage by stage (hydraMI2_Shared_Step).
 !> When MOSE starts on its coarse grids, IGLOO and ICE see the finest grid filled from the level MOSE steps.
-!> On a cut-overlap mesh (boundary codes 105/106) MOSE runs with ICE, IGLOO is refused.
+!> On a cut-overlap mesh (boundary codes 105/106) MOSE runs with ICE and IGLOO, each holding MOSE's cut cells.
 !>
 !> This file is the schedule. The input and its refusals are in hydraMI2_Read_Ini; the exchange, and what lands
 !> between solver steps (ICE's removals, IGLOO's generated mass), in hydraMI2_Mod_Coupling; the restart rules and ICE's
@@ -38,7 +38,7 @@ program hydra_MI2_program
                                      Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean,                   &
                                      Take_ICE_Removals, Add_ICE_Means,                                                &
                                      IGLOO_Gen_Accumulate, IGLOO_Gen_Deliver, Before_MOSE_Iteration, Fill_Finest_Grid, &
-                                     Evaluate_Gas_Once, Setup_Cut_Map, Check_Cut_Support, Check_Cut_Agreement
+                                     Evaluate_Gas_Once, Setup_Cut_Map, Check_Cut_Agreement, Check_Cut_Agreement_IGLOO
   use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_Iteration, Law_After_MOSE,       &
                                      Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
@@ -185,9 +185,8 @@ contains
 
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
-    ! on a cut-overlap mesh, the cells the coupler counts; IGLOO does not run on one
+    ! on a cut-overlap mesh, the cells the coupler counts
     call Setup_Cut_Map( MOSE_simulation%domain(1) )
-    call Check_Cut_Support()
 
     if ( hydra_MI2_obj%run_ICE ) then
       call ICE%setup( ICE_simulation, MOSE_simulation%IOfield(1) )
@@ -206,6 +205,8 @@ contains
       call Gas_Field_For_IGLOO( MOSE_simulation%domain(1), MOSE_simulation%IOfield(1), gas_for_igloo )
       call IGLOO%setup( gas_for_igloo )
       call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
+      ! IGLOO's cut-overlap cells are MOSE's
+      call Check_Cut_Agreement_IGLOO( MOSE_simulation%domain(1), IGLOO )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )
       ! a MOSE restart: the under-relaxation store of its gas field, or the first source taken whole
       call Restore_Relaxation()
