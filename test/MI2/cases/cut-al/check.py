@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""cut-al: igloo-al on a cut-overlap mesh (igloo-al's box, periodic in x and y, around an interior owner).
+"""cut-al: igloo-al on a cut-overlap mesh (igloo-al's box, periodic in x, around an interior owner).
 
   check.py <run>   (run directory: input.ini, INPUT/, MESH/, OUTPUT/, run.log)
 
   C3  the set-up counts 45 cut cells (30 merged in pairs) and 55 retired over the bounding box's volume (1e-12)
-  A1  each stream is born in a cell of Block2 (5 mm cells from the origin) that is a member of a merged pair
-      (INPUT/partL-cut.txt, IGLOO's phase)
+  A1  each stream is born in a cell of Block2 (5 mm cells from the origin) that holds a merged pair: of the pair's two
+      cells the one of the lower (k, j, i), MOSE's holder (INPUT/partL-cut.txt, IGLOO's phase)
   A2  ICE's alumina (family 1 of OUTPUT/partE-field.tec, each cell counted once): IN_PAIRS of it at least lies in the
       members of merged pairs (IGLOO's mollifier, 8 binomial passes, spreads what the drops generate over the cells
       around them; measured 0.238 with ifx 2023.1 and gfortran 13; the bound is half of it), so that K1 and K6 judge
@@ -48,8 +48,10 @@ def main(run):
     for x, y in zip(xs, ys):
         c = (2, int(x / H_CUT) + 1, int(y / H_CUT) + 1, 1)
         cls, g, _ = cells.get(c, (None, 0, 0.0))
-        m.claim(g > 0, 'A1 the stream at (%g, %g) is born in Block2\'s cell (%d,%d): class %s, merged pair %d'
-                % (x, y, c[1], c[2], cls, g))
+        pair = sorted((q for q, v in cells.items() if g > 0 and v[1] == g), key=lambda q: (q[3], q[2], q[1]))
+        m.claim(len(pair) == 2 and pair[0] == c,
+                'A1 the stream at (%g, %g) is born in Block2\'s cell (%d,%d): class %s, the holder of merged pair %d %s'
+                % (x, y, c[1], c[2], cls, g, [q[1:3] for q in pair]))
     members = [c for c, v in cells.items() if v[1] > 0]
 
     path = run + '/OUTPUT/partE-field.tec'
