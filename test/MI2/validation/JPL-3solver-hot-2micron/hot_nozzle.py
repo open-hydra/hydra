@@ -3,6 +3,7 @@
 JPL-3solver-hot-20micron); the comparison of ICE and IGLOO is JPL-3solver-hot-2micron/compare_freezing.py.
 usage: hot_nozzle.py g1 <case-dir> 2um|20um       (alone: needs only the case's INPUT/ and input.ini)
        hot_nozzle.py g2 <run-dir> <log> 2um|20um
+       hot_nozzle.py refute-w3 <run-dir> <log> <scratch> 2um|20um   (W3's refutation, below)
        hot_nozzle.py inject <input.ini>            (the exit probes of W1b, appended to a scratch copy)
 G1: (a) line 1 of part{E,L}-phase.txt 'condensed-dispersed', line 2 identical in both = 'A 1' + {T-melt=2327,
    h-fus=1090000, T-nuc=1861.6 (2um) | 2227 (20um), cp-solid=1360} and no other constant (0: not given); (b) both
@@ -26,16 +27,32 @@ G2 (a run): hygiene (exit 0, GAME OVER, no failure signature, one 'All particles
        trajectory row that shows the event (the first plateau row; the first row after the plateau: events()); 20um: the
        wall records' (bc 301) T too.
 A witness that cannot be evaluated (a file missing or unreadable, too few fields or sweeps) is a FAIL line.
-Each check prints PASS / FAIL; '== G<n> n passed, m failed'; exit 1 on a failure."""
+Each check prints PASS / FAIL; '== G<n> n passed, m failed'; exit 1 on a failure.
+refute-w3: g2 on copies of a run in <scratch> (OUTPUT/ linked file by file, sweep N's trajectory file doctored for one
+   exit-plane parcel that carries no row at its nucleation instant), against the untouched copy, whose W3 lines must pass:
+   W3-nucleation  its last liquid row put on the plateau (T_melt, the f of its first plateau row), in another cell than
+                  that row: both W3 lines FAIL with one parcel moved, no other verdict changes;
+   W3-plateau-end (2um) the first row after its plateau put on the plateau (T_melt, f 1), the row after it in another
+                  cell: the same;
+   W3-capped-row  a row at its nucleation instant, 1e-6 m (the printed digit) upstream of its first plateau row in the
+                  same cell, f = c_l (T_melt - T_nuc) / h_fus, as IGLOO writes one in some sweeps since 2.0.0: no verdict
+                  changes. The parcel is the first one whose midpoint of the two rows around its nucleation that row
+                  moves into another cell, else the first one in scope ('the midpoint would not move either').
+   Every row an event is moved from or to lies CLEAR (1e-5 m) or more from each face of its cell: a parcel of the axis
+   cell row, which gets a row at every primary face too, is not doctored on such a row.
+   '== refute_W3 n passed, m failed'; exit 1 on a failure."""
 import glob
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DESIGN = {'2um': dict(TN=1861.6, T0=2500.0, RAD=1e-6, W3F=1e-6, wall=False, judge_gas=False),
-          '20um': dict(TN=2227.0, T0=2400.0, RAD=1e-5, W3F=1e-5, wall=True, judge_gas=True)}
+DESIGN = {'2um': dict(TN=1861.6, T0=2500.0, RAD=1e-6, W3F=1e-6, wall=False, judge_gas=False, ends=True),
+          '20um': dict(TN=2227.0, T0=2400.0, RAD=1e-5, W3F=1e-5, wall=True, judge_gas=True, ends=False)}
 W1_TOL, W1B_TOL, W2_T, W2_F, W2_REL, W3_T = 1e-8, 1e-7, 1e-3, 1e-6, 1e-4, 0.01
+CLEAR = 1e-5          # refute-w3: every row it moves an event from or to lies 10 printed digits or more from each face
 COLD = dict(W1=3.550e-9, W1b=2.505e-9)    # JPL-3solver-20micron with p14's output settings, one thread, hydra 2afbfc8
 EXTRA_SIGNS = ('no net progress', 'stuck in cell', 'Inner loop', 'marking gone')
 DECISION = "the user's decision of 2026-11-19"
@@ -374,6 +391,183 @@ def g2(run, log, design):
     return ok.done()
 
 
+# ------------------------------------------------------------------------------------------------ W3's refutation
+G2_LINE = re.compile(r'^(PASS|FAIL)\s+G2 (\S+)(?: IGLOO sweep (\d+) against (\d+))?')
+
+
+def g2_verdicts(run, log, design):
+    """{check: (PASS|FAIL, line)} of g2 on a run; W3's two lines keyed 'W3 N/M'."""
+    p = subprocess.run([sys.executable, '-B', os.path.abspath(__file__), 'g2', run, log, design],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    v = {}
+    for line in p.stdout.splitlines():
+        m = G2_LINE.match(line)
+        if m:
+            v[m.group(2) + (' %s/%s' % (m.group(3), m.group(4)) if m.group(3) else '')] = (m.group(1), line)
+    return v
+
+
+def w3_copy(run, scratch, name, skip=None):
+    """scratch/name: input.ini copied, INPUT linked, every file of OUTPUT linked but skip."""
+    d = os.path.join(scratch, name)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(os.path.join(d, 'OUTPUT'))
+    shutil.copy2(os.path.join(run, 'input.ini'), d)
+    os.symlink(os.path.join(run, 'INPUT'), os.path.join(d, 'INPUT'))
+    for f in sorted(os.listdir(os.path.join(run, 'OUTPUT'))):
+        if f != skip:
+            os.symlink(os.path.join(run, 'OUTPUT', f), os.path.join(d, 'OUTPUT', f))
+    return d
+
+
+def rewrite_parcel(src, dst, pid, fn):
+    """Copy an IGLOO trajectory file with parcel pid's data lines (one block) replaced by fn(cols, rows) (rows: token
+    lists, cols: name -> index); its zone's I= follows the new row count; every other line verbatim."""
+    lines = open(src).read().splitlines(True)
+    cols, zone, own, head = None, None, [], None
+    for n, line in enumerate(lines):
+        low = line.lstrip().lower()
+        if low.startswith('variables'):
+            cols = {c: i for i, c in enumerate(re.findall(r'"([^"]*)"', line))}
+        elif low.startswith('zone'):
+            zone = n
+        elif cols is not None:
+            t = line.split()
+            try:
+                if len(t) >= len(cols) and int(t[cols['ID']]) == pid:
+                    own.append(n)
+                    head = zone
+            except ValueError:
+                pass
+    if not own or own != list(range(own[0], own[-1] + 1)):
+        raise ValueError('parcel %d: no rows, or rows in more than one block, in %s' % (pid, src))
+    new = fn(cols, [lines[n].split() for n in own])
+    out = lines[:own[0]] + [' ' + ' '.join(t) + '\n' for t in new] + lines[own[-1] + 1:]
+    if head is not None:
+        out[head] = re.sub(r'\bI=\s*\d+', 'I=%d' % len(new), out[head])
+    open(dst, 'w').write(''.join(out))
+
+
+def refute_w3(run, log, scratch, design):
+    np, cf, _, read_cc = libs()
+    D = DESIGN[design]
+    run, log, scratch = (os.path.abspath(x) for x in (run, log, scratch))
+    os.makedirs(scratch, exist_ok=True)
+    ok = Count('refute_W3')
+    sweep, F = cf.igloo_files(run)
+    E = read_cc(cf.ice_field(run)[1])
+    mesh = cf.Mesh(E['x'][0], E['y'][0])
+    mat = cf.material(run)
+    Tm, frec = mat['Tm'], mat['cl'] * (mat['Tm'] - mat['Tn']) / mat['hf']
+    traj, name = F['traj'], os.path.basename(F['traj'])
+    rows = cf.load_rows(traj, 'X', 'Y', 'T', 'f')
+    exitp = sorted(p for p, r in cf.load_rows(F['exit'], 'bc').items() if int(r[0][0]) == 400 and p in rows)
+
+    def cell(p):
+        ii, jj = mesh.locate(np.array([p[0]]), np.array([p[1]]))
+        return int(ii[0]), int(jj[0])
+
+    def clear(p):
+        """p's cell when p lies CLEAR or more from each of its four faces, else None."""
+        i, j = cell(p)
+        if i < 0:
+            return None
+        q = [np.array((mesh.x[jj, ii], mesh.y[jj, ii])) for jj, ii in ((j, i), (j, i + 1), (j + 1, i + 1), (j + 1, i))]
+        for e in range(4):
+            a, b = q[e], q[(e + 1) % 4]
+            t = min(max(np.dot(p - a, b - a) / np.dot(b - a, b - a), 0.0), 1.0)
+            if np.hypot(*(p - a - t * (b - a))) < CLEAR:
+                return None
+        return i, j
+
+    def moves(p, q):
+        """p and q each clear of the faces, in two different cells."""
+        cp, cq = clear(p), clear(q)
+        return cp is not None and cq is not None and cp != cq
+
+    cand = []                       # exit-plane parcels with a plateau of 3 rows or more and no nucleation-instant row
+    for pid in exitp:
+        a = np.array([r[:4] for r in rows[pid]], float)
+        k = np.flatnonzero((np.abs(a[:, 2] - Tm) <= cf.HALF_ULP) & (a[:, 3] > 0))
+        if len(k) >= 3 and k[0] >= 2 and abs(a[k[0], 3] - frec) > cf.HALF_ULP:
+            cand.append((pid, a, k))
+
+    base = g2_verdicts(w3_copy(run, scratch, 'untouched'), log, design)
+    w3 = sorted(key for key in base if key.startswith('W3 '))
+    judged = len(w3) == 2 and all(base[key][0] == 'PASS' for key in w3)
+    ok(judged, 'untouched copy (sweep %d): %s'
+       % (sweep, ', '.join('%s %s' % (key, base[key][0]) for key in sorted(base))))
+    if not judged:
+        print('      W3 must pass on the untouched copy for the doctored ones to be judged')
+        return ok.done()
+
+    def judge(tag, pid, fn, what, expect):
+        d = w3_copy(run, scratch, tag, skip=name)
+        rewrite_parcel(traj, os.path.join(d, 'OUTPUT', name), pid, fn)
+        v = g2_verdicts(d, log, design)
+        changed = sorted(key for key in set(base) | set(v) if base.get(key, ('-',))[0] != v.get(key, ('-',))[0])
+        good = changed == expect and all(key in v and v[key][0] == 'FAIL'
+                                         and re.search(r'cell moved 1(?!\d)', v[key][1]) for key in changed)
+        ok(good, '%s (%s): verdicts changed %s, expected %s' % (tag, what, changed or 'none', expect or 'none'))
+        for key in changed if not good else ():
+            print('      %s' % (v[key][1] if key in v else '%s: no verdict on the doctored copy' % key))
+
+    def put_on_plateau(r, f):
+        def fn(cols, t):
+            t[r] = list(t[r])
+            t[r][cols['T']], t[r][cols['f']] = '%.6f' % Tm, f
+            return t
+        return fn
+
+    pick = next(((pid, a, k) for pid, a, k in cand if moves(a[k[0], :2], a[k[0] - 1, :2])), None)
+    if pick is None:
+        ok(False, 'W3-nucleation: no exit-plane parcel whose last liquid row lies in another cell than its first '
+           'plateau row, both clear of the faces')
+    else:
+        pid, a, k = pick
+        judge('W3-nucleation', pid, put_on_plateau(k[0] - 1, '%.6f' % a[k[0], 3]),
+              'parcel %d: row %d of %d put on the plateau, nucleation cell %s -> %s'
+              % (pid, k[0] - 1, len(a), cell(a[k[0], :2]), cell(a[k[0] - 1, :2])), w3)
+    if D['ends']:
+        pick = next(((pid, a, k) for pid, a, k in cand
+                     if k[-1] + 2 < len(a) and moves(a[k[-1] + 1, :2], a[k[-1] + 2, :2])), None)
+        if pick is None:
+            ok(False, 'W3-plateau-end: no exit-plane parcel whose second row after the plateau lies in another cell, '
+               'both clear of the faces')
+        else:
+            pid, a, k = pick
+            judge('W3-plateau-end', pid, put_on_plateau(k[-1] + 1, '%.6f' % 1.0),
+                  'parcel %d: row %d of %d put on the plateau, plateau-end cell %s -> %s'
+                  % (pid, k[-1] + 1, len(a), cell(a[k[-1] + 1, :2]), cell(a[k[-1] + 2, :2])), w3)
+
+    def capped(a, k):
+        return np.array([float('%.6f' % (a[k[0], 0] - 1e-6)), a[k[0], 1]])
+
+    scope = [(pid, a, k) for pid, a, k in cand if clear(capped(a, k)) is not None
+             and clear(capped(a, k)) == cell(a[k[0], :2])]
+    pick = next(((pid, a, k) for pid, a, k in scope
+                 if cell(0.5 * (a[k[0] - 1, :2] + capped(a, k))) != cell(0.5 * (a[k[0] - 1, :2] + a[k[0], :2]))), None)
+    note = ''
+    if pick is None and scope:
+        pick, note = scope[0], '; the midpoint would not move either'
+    if pick is None:
+        ok(False, 'W3-capped-row: no exit-plane parcel to doctor')
+    else:
+        pid, a, k = pick
+        x = capped(a, k)
+
+        def fn(cols, t):
+            c = list(t[k[0]])
+            c[cols['X']], c[cols['f']] = '%.6f' % x[0], '%.6f' % frec
+            return t[:k[0]] + [c] + t[k[0]:]
+        mo, mn = cell(0.5 * (a[k[0] - 1, :2] + a[k[0], :2])), cell(0.5 * (a[k[0] - 1, :2] + x))
+        judge('W3-capped-row', pid, fn,
+              'parcel %d: a row at X %.6f before its first plateau row (row %d of %d, X %.6f, cell %s), f %.6f; the '
+              'midpoint of the rows around nucleation %s -> %s%s'
+              % (pid, x[0], k[0], len(a), a[k[0], 0], cell(a[k[0], :2]), frec, mo, mn, note), [])
+    return ok.done()
+
+
 def inject(ini):
     """p18's two exit probes (jpl_chang_gate.PROBE_CELLS: the Mach number of the last cell column, axis and wall rows)
     appended to a scratch input.ini, PROBE_PER_BLOCK rows per MOSE block, else 10 (a block of 250 iterations: every 25)."""
@@ -400,6 +594,8 @@ def main():
         sys.exit(g1(a[1], a[2]))
     if len(a) == 4 and a[0] == 'g2' and a[3] in DESIGN:
         sys.exit(g2(a[1], a[2], a[3]))
+    if len(a) == 5 and a[0] == 'refute-w3' and a[4] in DESIGN:
+        sys.exit(refute_w3(a[1], a[2], a[3], a[4]))
     sys.exit(__doc__)
 
 

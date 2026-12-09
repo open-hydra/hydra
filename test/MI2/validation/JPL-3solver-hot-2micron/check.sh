@@ -4,8 +4,11 @@
 # (hot_nozzle.py g1), a scratch copy with p18's two exit probes of the gas Mach number (hot_nozzle.py inject),
 # run_case.sh at P14_THREADS threads (default 1: the witnesses' floors are one-thread numbers), G2 the run witnesses
 # (hot_nozzle.py g2: hygiene, solidification active, W1 MOSE residual, W1b exit-probe range, W2 ICE's last two
-# fields, W3 IGLOO's last sweeps), the comparison (JPL-3solver-hot-2micron/compare_freezing.py) and its refutation
-# (refute_compare.py: every check fails on a copy doctored against it, and only that one).
+# fields, W3 IGLOO's last sweeps), W3's refutation (hot_nozzle.py refute-w3: a copy whose last sweep moves one parcel's
+# nucleation or plateau end by one row into another cell fails both W3 lines and nothing else; one with an extra row at
+# a parcel's nucleation instant in its first plateau row's cell changes no verdict), the comparison
+# (JPL-3solver-hot-2micron/compare_freezing.py) and its refutation (refute_compare.py: every check fails on a copy
+# doctored against it, and only that one).
 # W1 and W1b are printed for the 2 um case with the cold case's values and their bounds, not judged: the user's decision
 # of 2026-11-19 ("print the steadiness figures for 2 um without judging them, and accept the ICE-against-IGLOO
 # comparison on a gas that still moves slightly"). At one thread the 2 um gas still moves (W1 4.9e-8 of the first
@@ -43,6 +46,10 @@
 # refute_compare stops without a verdict: 12 passed, 7 failed); a run without gas-residual-history.dat and a run read
 # while it was written (each fails, rc 1; before, the 20 um run without the residual history passed with rc 0 and the
 # mid-write run's three tracebacks went uncounted).
+# Measured 2026-12-09 (hydra eaf6efc's releases, ifx 2023.1.0, one thread, pcprop3): the run 48 min; G1 6, G2 5 (W3
+# moved 0 at 49/48 and 49/44, max |dT| 3.0e-5 / 5.6e-5 K), refute_W3 4, compare 9, refute 13: 37 passed. RED: the
+# midpoint definition fails both W3 lines on that run (parcel 160); refute_W3 fails with W3's event part disabled
+# (W3-nucleation, W3-plateau-end) and with the midpoint definition (W3-capped-row, on the 2026-11-19 reference).
 #   usage: check.sh [scratch-root] [exe]
 #   P14_VARIANT=2micron|20micron (default 2micron); P14_CASE=<dir> judges a copy of the case (a mutated input) instead
 #   of test/MI2/validation/JPL-3solver-hot-<variant>; P14_RUN=<dir> judges a stored run (input.ini, INPUT/, OUTPUT/ and run.log, or
@@ -95,9 +102,10 @@ for v in $VARIANTS; do
     echo "  run $(( $(date +%s) - t0 )) s"
   fi
   if [ ! -d "$run/OUTPUT" ]; then
-    echo "FAIL  no OUTPUT/ in $run: G2, the comparison and its refutation cannot be judged"; F=$(( F + 1 )); continue
+    echo "FAIL  no OUTPUT/ in $run: G2, its W3 refutation, the comparison and its refutation cannot be judged"; F=$(( F + 1 )); continue
   fi
   step G2 "$T/$v.g2" "$CMP/hot_nozzle.py" g2 "$run" "$log" "$d"
+  step refute_W3 "$T/$v.rw3" "$CMP/hot_nozzle.py" refute-w3 "$run" "$log" "$T/refute-w3-$v" "$d"
   step compare_freezing "$T/$v.cmp" "$CMP/compare_freezing.py" "$run" --design "$design" --log "$log"
   step refute_compare "$T/$v.ref" "$CMP/refute_compare.py" "$run" "$T/refute-$v" --design "$design"
   if [ -z "${P14_RUN:-}" ]; then   # keep the last three ICE fields of the scratch run (each ~3 MB, 100 of them)

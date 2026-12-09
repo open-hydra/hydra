@@ -35,7 +35,9 @@ extra row itself, the first plateau row when it is written, which across a prima
 would move a nucleation cell by one; and the parcels of the axis cell row (IDs 1-8), which also get a row at every
 primary face they cross: an event first shown on one of those rows would sit on the face (in sweep 49 all their event
 rows are at mid-cell). `compare_freezing.py`'s T2 and T4 keep the midpoint: they judge it against ICE within N_front and
-N_front + 1 cells.
+N_front + 1 cells. `hot_nozzle.py refute-w3`, a step of the gate, runs G2 on copies of
+the run: W3 must fail on one whose last sweep moves a parcel's nucleation, or its plateau end, by one row into another
+cell, and must not on one with an extra row at a parcel's nucleation instant inside its first plateau row's cell.
 
 IGLOO's Eulerian field is mollified over +-`mollify-passes` cells (`[IGLOO-Numerics]`, 8 by default; +-1 more with
 `gas-order` 2), ICE's is not: `compare_freezing.py` leaves out max(3, passes) cells upstream of IGLOO's first plateau
