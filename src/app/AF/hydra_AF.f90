@@ -13,6 +13,7 @@ program hydra_program
   use hydraAF_Lib_Coupling_Segments, only: Setup_Coupling_Segments
   use hydraAF_Mod_dt,                only: Fix_Global_dt
   use hydraAF_Mod_BC_Coupled_Fluxes, only: BC_Coupled_Fluxes
+  use hydraAF_Mod_Stages,            only: Stages_Shared, Check_Shared_Stages, Advance_Stages
   use FUSS_Advanced_Types_m, only: FUSS_simulation_type
   use FUSS_Config_Types_m,   only: FUSS_obj_sim_param => obj_sim_param
   use FUSS_Procedures_m,     only: FUSS_type
@@ -95,6 +96,7 @@ program hydra_program
   call Assign_Phases()
   call FUSS%setup( FUSS_simulation )
   call ARES%setup( ARES_simulation )
+  call Check_Shared_Stages()
 
   ! Coupling Initializations
   if (hydra_obj_io%coupling_wall) then
@@ -186,6 +188,19 @@ program hydra_program
       else
         call Fix_Global_dt ( FUSS_simulation, ARES_simulation, hydra_time )
       endif
+    endif
+
+    if ( Stages_Shared() ) then
+      ! Time-accurate with RK2/RK3: the two advance together stage by stage (hydraAF_Mod_Stages). Each solver
+      ! re-reads its own input: the schemes are checked at every step
+      call Check_Shared_Stages()
+      if ( FUSS_obj_sim_param%TODO <= 2 .and. ARES_obj_sim_param%TODO <= 2 ) then
+        call Advance_Stages ( FUSS_simulation, ARES_simulation, hydra_obj_io%coupling_wall )
+        if ( FUSS_obj_sim_param%TODO <= 2 ) call FUSS%postprocess( FUSS_simulation )
+        if ( ARES_obj_sim_param%TODO <= 2 ) call ARES%postprocess( ARES_simulation )
+      endif
+      FUSS_iter = 0
+      ARES_iter = 0
     endif
 
     ! Solve FUSS

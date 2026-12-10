@@ -321,6 +321,15 @@ before each stage. MOSE's reconstruction is first order in these runs: the minmo
 smooth, and with it the RK3 ratio falls to about 3.3 once the differences reach $10^{-9}$ K, as for any Runge-Kutta
 scheme with that limiter.
 
+The same test with `hydra-AF` (ARES + FUSS, the real-fluid plate; ARES first order in space, CFL 0.4 and VNN 0.4,
+FUSS VNN 0.2, no IRS):
+
+| Scheme | Differences (max over the wall) [K] | Ratios | Order |
+|---|---|---|---|
+| euler | $1.07\times10^{-3}$, $5.36\times10^{-4}$, $2.68\times10^{-4}$ | 2.00, 2.00 | 1 |
+| RK2 | $2.12\times10^{-6}$, $5.31\times10^{-7}$, $1.33\times10^{-7}$ | 3.98, 3.99 | 2 |
+| RK3 | $1.42\times10^{-8}$, $1.79\times10^{-9}$, $2.53\times10^{-10}$ | 7.91, 7.07 | 3 |
+
 ## What this verifies
 
 - The **fluid–solid interface exchange** transports the correct temperature and flux: the conjugate response follows an independent analytical solution across three decades of conductivity ratio.
@@ -359,4 +368,5 @@ Every figure and number on this page is derived from the frozen wall solutions i
 ```bash
 python3 test/make-vv-figures.py     # regenerates docs/vv/images/*.svg and prints the tables
 test/MF/flatplate-Tw/time-order/time-order.sh <hydra_MF> <run-dir>   # the order in time, about 15 min at 8 threads
+test/AF/flatplate-Tw/time-order/time-order.sh <hydra_AF> <run-dir>   # the same with ARES, about 15 min at 4 threads
 ```

@@ -84,6 +84,11 @@ the error by 4 or 8). With `euler`, or different schemes, FUSS takes its whole s
 first order. Stage by stage needs one grid level, no multigrid cycle, no multirate stepping and no Strang splitting
 of MOSE's chemistry: a run with one of them stops with a message.
 
+In `hydra-AF` it is the same with ARES in place of MOSE: one common time step, cut at `time-threshold`, and with the
+same RK2 or RK3 in `[ARES-Numerics]` and `[FUSS-Numerics]` the step is taken stage by stage. Stage by stage needs one
+grid level and no multigrid cycle. ARES refuses, in any time-accurate coupling, IRS (`irs-beta > 0`), the FAS cycle
+and the low-Mach preconditioning (`integration-variables = prec`): each changes the transient.
+
 ### `[HYDRA-IO]`
 
 Coupling-output and runtime reload settings.
