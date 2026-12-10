@@ -15,10 +15,10 @@ program hydra_program
   use hydraAF_Mod_BC_Coupled_Fluxes, only: BC_Coupled_Fluxes
   use hydraAF_Mod_Stages,            only: Stages_Shared, Check_Shared_Stages, Advance_Stages
   use FUSS_Advanced_Types_m, only: FUSS_simulation_type
-  use FUSS_Config_Types_m,   only: FUSS_obj_sim_param => obj_sim_param
+  use FUSS_Config_Types_m,   only: FUSS_obj_sim_param => obj_sim_param, FUSS_obj_multigrid => obj_multigrid
   use FUSS_Procedures_m,     only: FUSS_type
   use ARES_Advanced_Types_m, only: ARES_simulation_type
-  use ARES_Config_Types_m,   only: ARES_obj_sim_param => obj_sim_param
+  use ARES_Config_Types_m,   only: ARES_obj_sim_param => obj_sim_param, ARES_obj_multigrid => obj_multigrid
   use ARES_Procedures_m,     only: ARES_type
   use FUSS_Mod_MPI,          only: FUSS_mpi_init => mpi_init_env, FUSS_mpi_finalize => mpi_finalize_env, &
                                    mpi_is_root, mpi_size_
@@ -50,7 +50,7 @@ program hydra_program
   integer  :: n_couple, n_wall, n, nmin, nmax
   integer  :: TODO, ex_FUSS_TODO, ex_ARES_TODO
   integer  :: i_FUSS, i_ARES, FUSS_iter, ARES_iter
-  integer  :: mgl, m
+  integer  :: mgl, m, n_above
   real(R8) :: hydra_time, pp_time
 
   ! Initialize MPI (first call does MPI_INIT_THREAD; second just populates module state)
@@ -129,7 +129,20 @@ program hydra_program
   ARES_obj_sim_param%TODO = TODO
   n_couple = 0
   n_wall = 0
+  ! The running level: the coarsest of a new run, or the level that both solvers took from the counters of their
+  ! restart solutions (a run that ended on level 1 goes on there). n_above: the coupling steps of the coarser levels,
+  ! not run here, so that the level starts with its whole level<m>-iter, as each solver counts it from the restart
   mgl = hydra_obj_multigrid%MGL
+  n_above = 0
+  if ( hydra_obj_multigrid%MGL > 1 ) then
+    if ( ARES_obj_multigrid%MG_level /= FUSS_obj_multigrid%MG_level ) &
+      call ARES_mpi_stop_all ( 'Restart: ARES and FUSS start on different grid levels ('// &
+                               trim(str(.true.,ARES_obj_multigrid%MG_level))//' and '// &
+                               trim(str(.true.,FUSS_obj_multigrid%MG_level))//'): restart both from solutions '// &
+                               'of the same run, or both as new runs' )
+    mgl = ARES_obj_multigrid%MG_level
+    if ( mgl < hydra_obj_multigrid%MGL ) n_above = sum(hydra_obj_multigrid%iter_threshold(mgl+1:))
+  endif
 
   if (mpi_is_root) call Report_Coupling()
 
@@ -236,7 +249,7 @@ program hydra_program
     n_couple = n_couple + 1
     
     ! Intermediate Postprocess
-    if (hydra_obj_multigrid%MGL > 1 .and. n_couple == sum(hydra_obj_multigrid%iter_threshold(mgl:))) then
+    if (hydra_obj_multigrid%MGL > 1 .and. n_above + n_couple == sum(hydra_obj_multigrid%iter_threshold(mgl:))) then
       if (mpi_is_root) &
         call Print_Marker( 'Grid level done at coupling step '//trim(str(.true.,n_couple))//': output' )
       if (hydra_obj_io%coupling_wall) then
@@ -349,6 +362,8 @@ contains
     call Print_Item( 'Iterations per step', 'FUSS '//Ints(hydra_obj_sim_param%FUSS_iter)//', ARES '// &
                      Ints(hydra_obj_sim_param%ARES_iter) )
     if ( hydra_obj_multigrid%MGL > 1 ) call Print_Item( 'Grid levels', Ints([hydra_obj_multigrid%MGL]) )
+    if ( hydra_obj_multigrid%MGL > 1 .and. mgl < hydra_obj_multigrid%MGL ) &
+      call Print_Item( 'Starting level', Ints([mgl])//', restored with the restart' )
     if ( hydra_obj_sim_param%time_accurate ) then
       if ( FUSS_time_scheme%n_RK > 1 .and. FUSS_time_scheme%n_RK == ARES_time_scheme%n_RK ) then
         call Print_Item( 'Time', 'one step shared, stage by stage (RK'//Ints([FUSS_time_scheme%n_RK])//')' )

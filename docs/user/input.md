@@ -110,6 +110,11 @@ Per-level coupling thresholds in multigrid mode.
 |-------------------|---------|
 | `level1-iter`, `level2-iter`, ... | Iteration thresholds for each multigrid level |
 
+A restart of `hydra-AF` goes on at the grid level that ARES and FUSS take from their restart solutions (the level
+of the run that wrote them: level 1 when it ended there), with that level's whole `level<m>-iter`, counted from the
+restart as each solver counts it; the coarser levels are not run again. The two solvers must start on the same level:
+set-up stops otherwise.
+
 `hydra-MI2` runs on one level: `levels` above 1 stops it.
 
 ### `[MI2-Coupling]`
