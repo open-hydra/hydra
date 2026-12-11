@@ -9,7 +9,7 @@
 !  so both evaluate their right-hand side at the same coupled state, and each combines its stages with the same
 !  Shu-Osher weights. The heat the gas gives the wall is then the heat the wall receives at every stage, and the step
 !  is of the scheme's order for the coupled system. With euler, or schemes that differ, the coupling step stays the
-!  sequence of hydra_AF: each solver takes its own stages, and the coupling is first order. As hydraMF_Mod_Stages.
+!  sequence of hydra_AF: each solver takes its own stages, and the coupling is first order.
 module hydraAF_Mod_Stages
   use iso_fortran_env, only: R8 => real64
 
@@ -33,8 +33,7 @@ contains
 
 
   !> At every step of a run advanced stage by stage: what it needs. Every rank reads the same input: they stop
-  !  together. Once, a note when the time-schemes differ. ARES itself refuses IRS, the FAS cycle and the low-Mach
-  !  preconditioning in a time-accurate coupling (its set-up).
+  !  together. Once, a note when the time-schemes differ.
   subroutine Check_Shared_Stages ()
     use hydra_Config_Types_m, only: hydra_obj_multigrid, hydra_obj_sim_param
     use ARES_Config_Types_m,  only: ARES_time_scheme => obj_time_scheme, ARES_multigrid => obj_multigrid

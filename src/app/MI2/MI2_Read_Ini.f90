@@ -50,6 +50,10 @@ contains
                           hydra_obj_multigrid%MGL, '). IGLOO has no multigrid levels. Use levels = 1.'
       error stop 1
     endif
+    if (trim(hydra_obj_multigrid%cycle) /= 'none') then
+      write(*,'(A)') '[ERROR] [HYDRA-Multigrid] cycle is available in hydra-AF and hydra-MF only: use cycle = none.'
+      error stop 1
+    endif
 
   end subroutine Read_Inifile_MI2
 

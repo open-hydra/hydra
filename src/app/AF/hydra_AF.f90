@@ -14,6 +14,7 @@ program hydra_program
   use hydraAF_Mod_dt,                only: Fix_Global_dt
   use hydraAF_Mod_BC_Coupled_Fluxes, only: BC_Coupled_Fluxes
   use hydraAF_Mod_Stages,            only: Stages_Shared, Check_Shared_Stages, Advance_Stages
+  use hydraAF_Mod_FAS,               only: FAS_Setup_Flags, Cycle_Due, Coupled_Cycle
   use FUSS_Advanced_Types_m, only: FUSS_simulation_type
   use FUSS_Config_Types_m,   only: FUSS_obj_sim_param => obj_sim_param, FUSS_obj_multigrid => obj_multigrid
   use FUSS_Procedures_m,     only: FUSS_type
@@ -91,6 +92,8 @@ program hydra_program
     FUSS_obj_sim_param%HYDRA_MG = .true.
     ARES_obj_sim_param%HYDRA_MG = .true.
   endif
+  ! Coupled FAS cycle ([HYDRA-Multigrid] cycle)
+  call FAS_Setup_Flags()
 
   ! Setup Solvers
   call Assign_Phases()
@@ -129,9 +132,8 @@ program hydra_program
   ARES_obj_sim_param%TODO = TODO
   n_couple = 0
   n_wall = 0
-  ! The running level: the coarsest of a new run, or the level that both solvers took from the counters of their
-  ! restart solutions (a run that ended on level 1 goes on there). n_above: the coupling steps of the coarser levels,
-  ! not run here, so that the level starts with its whole level<m>-iter, as each solver counts it from the restart
+  ! The running level: the coarsest of a new run, or the one both solvers restored from their restart. n_above: the
+  ! steps of the coarser levels, not run, so that the level gets its whole level<m>-iter, as the solvers count it
   mgl = hydra_obj_multigrid%MGL
   n_above = 0
   if ( hydra_obj_multigrid%MGL > 1 ) then
@@ -245,6 +247,10 @@ program hydra_program
         call timer_fluid_end()
       endif
     enddo
+
+    ! Coupled FAS cycle on the levels below mgl (hydraAF_Mod_FAS)
+    if ( Cycle_Due( ARES_simulation, mgl ) ) &
+      call Coupled_Cycle( FUSS_simulation, ARES_simulation, mgl, hydra_obj_io%coupling_wall )
     
     n_couple = n_couple + 1
     
@@ -364,6 +370,10 @@ contains
     if ( hydra_obj_multigrid%MGL > 1 ) call Print_Item( 'Grid levels', Ints([hydra_obj_multigrid%MGL]) )
     if ( hydra_obj_multigrid%MGL > 1 .and. mgl < hydra_obj_multigrid%MGL ) &
       call Print_Item( 'Starting level', Ints([mgl])//', restored with the restart' )
+    if ( trim(hydra_obj_multigrid%cycle) /= 'none' ) &
+      call Print_Item( 'Multigrid cycle', trim(hydra_obj_multigrid%cycle)//'-cycle of ARES and FUSS together, pre '// &
+                       Ints([hydra_obj_multigrid%pre_iter])//', post '//Ints([hydra_obj_multigrid%post_iter])// &
+                       ', coarse '//Ints([hydra_obj_multigrid%coarse_iter]) )
     if ( hydra_obj_sim_param%time_accurate ) then
       if ( FUSS_time_scheme%n_RK > 1 .and. FUSS_time_scheme%n_RK == ARES_time_scheme%n_RK ) then
         call Print_Item( 'Time', 'one step shared, stage by stage (RK'//Ints([FUSS_time_scheme%n_RK])//')' )

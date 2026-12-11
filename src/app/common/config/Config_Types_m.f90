@@ -53,6 +53,12 @@ module hydra_Config_Types_m
     ! USER-DEFINED INPUTS
     integer              :: MGL                ! Number of multigrid levels
     integer, allocatable :: iter_threshold(:)  ! Number of iterations for each level
+    ! Coupled FAS cycle of the two solvers (hydra-AF, hydra-MF)
+    character(len=llen_) :: cycle = 'none'     ! none (grid sequencing only), v, w
+    integer              :: pre_iter    = 2    ! smoothing steps on a coarse level before its coarse-grid visit
+    integer              :: post_iter   = 0    ! smoothing steps on a coarse level after the correction
+    integer              :: coarse_iter = 1    ! smoothing steps on the coarsest level of a cycle
+    integer              :: cycle_start = 0    ! iteration of the running level from which the cycle acts
   end type hydra_multigrid_t
   !! ------------------------------------------------------
   !! ------------------------------------------------------
