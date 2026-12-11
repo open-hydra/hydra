@@ -321,6 +321,40 @@ before each stage. MOSE's reconstruction is first order in these runs: the minmo
 smooth, and with it the RK3 ratio falls to about 3.3 once the differences reach $10^{-9}$ K, as for any Runge-Kutta
 scheme with that limiter.
 
+The same test with `hydra-AF` (ARES + FUSS, the real-fluid plate; ARES first order in space, CFL 0.4 and VNN 0.4,
+FUSS VNN 0.2, no IRS):
+
+| Scheme | Differences (max over the wall) [K] | Ratios | Order |
+|---|---|---|---|
+| euler | $1.07\times10^{-3}$, $5.36\times10^{-4}$, $2.68\times10^{-4}$ | 2.00, 2.00 | 1 |
+| RK2 | $2.12\times10^{-6}$, $5.31\times10^{-7}$, $1.33\times10^{-7}$ | 3.98, 3.99 | 2 |
+| RK3 | $1.42\times10^{-8}$, $1.79\times10^{-9}$, $2.53\times10^{-10}$ | 7.91, 7.07 | 3 |
+
+---
+
+### Coupled FAS cycle
+
+The three `hydra-AF` plates on 2 grid levels with the FAS cycle of ARES and FUSS together (`[HYDRA-Multigrid]
+cycle = w`, pre 2, post 0, coarse 1; [Input](../user/input.md#hydra-multigrid)), FUSS on conservative variables, every
+other key as in the steady decks, run to the same `res-threshold` from the same initial fields. The level-2 boundary
+files are ATLAS's (`MG-levels = 2`) in `common/`; the script is `test/AF/flatplate-Tw/fas/fas.sh`.
+
+| $k_s/k_f$ | Steps, one level | Steps, W cycle | Ratio | max $\lvert T_w - T_{w,\text{ref}} \rvert$ |
+|---:|---:|---:|---:|---:|
+| 40 | 201 311 | 64 769 | 3.1 | $2.7\times10^{-3}$ K |
+| 400 | 169 882 | 58 967 | 2.9 | $3.2\times10^{-4}$ K |
+| 4000 | 170 353 | 59 260 | 2.9 | $3.6\times10^{-5}$ K |
+
+The cycle reaches the steady state of one level (the frozen references) in about a third of the coupling steps; the
+differences are those of two runs stopped by the same residual criterion, and the errors against the correlation are
+those of the single-level runs. A step with the cycle costs more than a plain one, by a factor that depends on the case
+and the load of the host (about 2.8 on the 2-D wang2021 element): the wall time gained is the ratio of steps divided
+by that factor. The cycle pays most where a slow mode spans the coupled domain, as the heat stored in a thick solid.
+
+The same cycle with MPI: `ks_kf_400` split by ATLAS MDB (fluid in 2 blocks, plate in 3, so that half of the interface
+cells have their partner on the other rank) gives on 2 ranks the same bytes as on 1, with `cycle = w` and with
+`cycle = none` (2000 steps; residual histories and every output file, the coarse level's included).
+
 ## What this verifies
 
 - The **fluid–solid interface exchange** transports the correct temperature and flux: the conjugate response follows an independent analytical solution across three decades of conductivity ratio.
@@ -328,6 +362,7 @@ scheme with that limiter.
 - The **coupling is solver-agnostic**: `src/app/MF` and `src/app/AF` reproduce the same conjugate solution to within 0.7 % of the driving temperature difference.
 - The **real-fluid path survives coupling** — tabulated EOS inversion at the interface does not degrade the solution relative to the correlation.
 - The **limiting behaviour** is right: increasing $k_s$ drives $T_w \to T_B$, decreasing it drives $T_w \to T_\infty$.
+- The **coupled FAS cycle** of `hydra-AF` keeps the steady state of one grid level and reaches it in about a third of the steps, with the same bytes on 1 and 2 MPI ranks.
 
 ## Acceptance criteria
 
@@ -350,7 +385,7 @@ These are the observed margins rounded up, not tolerances derived from a formal 
   step, not a transient against a reference.
 - The case is **laminar by construction** ($Re_L < 5\times10^5$). Turbulent conjugate heat transfer is exercised in the solver-level suites.
 - The real-fluid table is deliberately **flattened to constant properties**, so this case does not test conjugate heat transfer with strong real-fluid property variation. For that regime see the [ARES HTD case](https://open-hydra.github.io/ARES/vv/htd/), which is uncoupled but uses the full table.
-- The runs are **serial-equivalent**: the wall output is assembled on rank 0, and the case is small enough that the MPI decomposition of the interface is not stressed. Parallel coupling behaviour is covered in [Parallel Execution](../user/parallel.md).
+- The runs are **serial-equivalent**: the wall output is assembled on rank 0, and the case is small enough that the MPI decomposition of the interface is not stressed (except by the MPI check of the coupled FAS cycle above, a split made for it). Parallel coupling behaviour is covered in [Parallel Execution](../user/parallel.md).
 
 ## Reproducing the figures
 
@@ -359,4 +394,6 @@ Every figure and number on this page is derived from the frozen wall solutions i
 ```bash
 python3 test/make-vv-figures.py     # regenerates docs/vv/images/*.svg and prints the tables
 test/MF/flatplate-Tw/time-order/time-order.sh <hydra_MF> <run-dir>   # the order in time, about 15 min at 8 threads
+test/AF/flatplate-Tw/time-order/time-order.sh <hydra_AF> <run-dir>   # the same with ARES, about 15 min at 4 threads
+test/AF/flatplate-Tw/fas/fas.sh <hydra_AF> <run-dir> [40 400 4000]  # the coupled FAS cycle, 1-2 h per plate at 3 threads
 ```

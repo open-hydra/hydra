@@ -13,11 +13,13 @@ program hydra_program
   use hydraAF_Lib_Coupling_Segments, only: Setup_Coupling_Segments
   use hydraAF_Mod_dt,                only: Fix_Global_dt
   use hydraAF_Mod_BC_Coupled_Fluxes, only: BC_Coupled_Fluxes
+  use hydraAF_Mod_Stages,            only: Stages_Shared, Check_Shared_Stages, Advance_Stages
+  use hydraAF_Mod_FAS,               only: FAS_Setup_Flags, Cycle_Due, Coupled_Cycle
   use FUSS_Advanced_Types_m, only: FUSS_simulation_type
-  use FUSS_Config_Types_m,   only: FUSS_obj_sim_param => obj_sim_param
+  use FUSS_Config_Types_m,   only: FUSS_obj_sim_param => obj_sim_param, FUSS_obj_multigrid => obj_multigrid
   use FUSS_Procedures_m,     only: FUSS_type
   use ARES_Advanced_Types_m, only: ARES_simulation_type
-  use ARES_Config_Types_m,   only: ARES_obj_sim_param => obj_sim_param
+  use ARES_Config_Types_m,   only: ARES_obj_sim_param => obj_sim_param, ARES_obj_multigrid => obj_multigrid
   use ARES_Procedures_m,     only: ARES_type
   use FUSS_Mod_MPI,          only: FUSS_mpi_init => mpi_init_env, FUSS_mpi_finalize => mpi_finalize_env, &
                                    mpi_is_root, mpi_size_
@@ -49,7 +51,7 @@ program hydra_program
   integer  :: n_couple, n_wall, n, nmin, nmax
   integer  :: TODO, ex_FUSS_TODO, ex_ARES_TODO
   integer  :: i_FUSS, i_ARES, FUSS_iter, ARES_iter
-  integer  :: mgl, m
+  integer  :: mgl, m, n_above
   real(R8) :: hydra_time, pp_time
 
   ! Initialize MPI (first call does MPI_INIT_THREAD; second just populates module state)
@@ -90,11 +92,14 @@ program hydra_program
     FUSS_obj_sim_param%HYDRA_MG = .true.
     ARES_obj_sim_param%HYDRA_MG = .true.
   endif
+  ! Coupled FAS cycle ([HYDRA-Multigrid] cycle)
+  call FAS_Setup_Flags()
 
   ! Setup Solvers
   call Assign_Phases()
   call FUSS%setup( FUSS_simulation )
   call ARES%setup( ARES_simulation )
+  call Check_Shared_Stages()
 
   ! Coupling Initializations
   if (hydra_obj_io%coupling_wall) then
@@ -127,7 +132,19 @@ program hydra_program
   ARES_obj_sim_param%TODO = TODO
   n_couple = 0
   n_wall = 0
+  ! The running level: the coarsest of a new run, or the one both solvers restored from their restart. n_above: the
+  ! steps of the coarser levels, not run, so that the level gets its whole level<m>-iter, as the solvers count it
   mgl = hydra_obj_multigrid%MGL
+  n_above = 0
+  if ( hydra_obj_multigrid%MGL > 1 ) then
+    if ( ARES_obj_multigrid%MG_level /= FUSS_obj_multigrid%MG_level ) &
+      call ARES_mpi_stop_all ( 'Restart: ARES and FUSS start on different grid levels ('// &
+                               trim(str(.true.,ARES_obj_multigrid%MG_level))//' and '// &
+                               trim(str(.true.,FUSS_obj_multigrid%MG_level))//'): restart both from solutions '// &
+                               'of the same run, or both as new runs' )
+    mgl = ARES_obj_multigrid%MG_level
+    if ( mgl < hydra_obj_multigrid%MGL ) n_above = sum(hydra_obj_multigrid%iter_threshold(mgl+1:))
+  endif
 
   if (mpi_is_root) call Report_Coupling()
 
@@ -188,6 +205,19 @@ program hydra_program
       endif
     endif
 
+    if ( Stages_Shared() ) then
+      ! Time-accurate with RK2/RK3: the two advance together stage by stage (hydraAF_Mod_Stages). Each solver
+      ! re-reads its own input: the schemes are checked at every step
+      call Check_Shared_Stages()
+      if ( FUSS_obj_sim_param%TODO <= 2 .and. ARES_obj_sim_param%TODO <= 2 ) then
+        call Advance_Stages ( FUSS_simulation, ARES_simulation, hydra_obj_io%coupling_wall )
+        if ( FUSS_obj_sim_param%TODO <= 2 ) call FUSS%postprocess( FUSS_simulation )
+        if ( ARES_obj_sim_param%TODO <= 2 ) call ARES%postprocess( ARES_simulation )
+      endif
+      FUSS_iter = 0
+      ARES_iter = 0
+    endif
+
     ! Solve FUSS
     do i_FUSS = 1, FUSS_iter
       if ( FUSS_obj_sim_param%TODO <= 2 ) then
@@ -217,11 +247,15 @@ program hydra_program
         call timer_fluid_end()
       endif
     enddo
+
+    ! Coupled FAS cycle on the levels below mgl (hydraAF_Mod_FAS)
+    if ( Cycle_Due( ARES_simulation, mgl ) ) &
+      call Coupled_Cycle( FUSS_simulation, ARES_simulation, mgl, hydra_obj_io%coupling_wall )
     
     n_couple = n_couple + 1
     
     ! Intermediate Postprocess
-    if (hydra_obj_multigrid%MGL > 1 .and. n_couple == sum(hydra_obj_multigrid%iter_threshold(mgl:))) then
+    if (hydra_obj_multigrid%MGL > 1 .and. n_above + n_couple == sum(hydra_obj_multigrid%iter_threshold(mgl:))) then
       if (mpi_is_root) &
         call Print_Marker( 'Grid level done at coupling step '//trim(str(.true.,n_couple))//': output' )
       if (hydra_obj_io%coupling_wall) then
@@ -334,6 +368,12 @@ contains
     call Print_Item( 'Iterations per step', 'FUSS '//Ints(hydra_obj_sim_param%FUSS_iter)//', ARES '// &
                      Ints(hydra_obj_sim_param%ARES_iter) )
     if ( hydra_obj_multigrid%MGL > 1 ) call Print_Item( 'Grid levels', Ints([hydra_obj_multigrid%MGL]) )
+    if ( hydra_obj_multigrid%MGL > 1 .and. mgl < hydra_obj_multigrid%MGL ) &
+      call Print_Item( 'Starting level', Ints([mgl])//', restored with the restart' )
+    if ( trim(hydra_obj_multigrid%cycle) /= 'none' ) &
+      call Print_Item( 'Multigrid cycle', trim(hydra_obj_multigrid%cycle)//'-cycle of ARES and FUSS together, pre '// &
+                       Ints([hydra_obj_multigrid%pre_iter])//', post '//Ints([hydra_obj_multigrid%post_iter])// &
+                       ', coarse '//Ints([hydra_obj_multigrid%coarse_iter]) )
     if ( hydra_obj_sim_param%time_accurate ) then
       if ( FUSS_time_scheme%n_RK > 1 .and. FUSS_time_scheme%n_RK == ARES_time_scheme%n_RK ) then
         call Print_Item( 'Time', 'one step shared, stage by stage (RK'//Ints([FUSS_time_scheme%n_RK])//')' )
