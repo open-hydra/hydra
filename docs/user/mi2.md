@@ -353,7 +353,8 @@ have): without it the run stops after MOSE's set-up. IGLOO and ICE always see th
 
 ### Other refusals
 
-- Multigrid: `[HYDRA-Multigrid] levels` above 1 stops the run (IGLOO has no grid levels).
+- Multigrid: `[HYDRA-Multigrid] levels` above 1 stops the run (IGLOO has no grid levels), and so does `cycle` other
+  than `none` (the coupled cycle is `hydra-AF`'s and `hydra-MF`'s).
 - `[MOSE-Multigrid]`: a start on the coarse grids in a time-accurate run, with `relaxation = true` or with
   `newrun = false`, and `levels` above 1 without `level1-iter`, also when MOSE reads `input.ini` again during the run
   ([MOSE's grid levels](#moses-grid-levels)).
@@ -772,6 +773,7 @@ table quotes their characteristic words.
 | input | `ICE-iter has <n> values but MOSE-iter has <m>` (same for `IGLOO-iter`) | list lengths differ |
 | input | `relaxation-coeff must have either 1 value or one per IGLOO-iter cycle` | |
 | input | `hydra-MI2 does not support multigrid` | `[HYDRA-Multigrid] levels` > 1 |
+| input | `[HYDRA-Multigrid] cycle is available in hydra-AF and hydra-MF only: use cycle = none.` | `[HYDRA-Multigrid] cycle` ≠ `none` |
 | phases | `no INPUT/*phase.txt listed in filelist.txt`; `cannot open phase file`; `phase file ... is empty` | |
 | phases | `cannot parse phase file name`; `phase name ... contains "-"`; `is an UNNAMED phase but the case has other phase files`; `two phase files share the name`; `is a substring of`; `does not fit ...'s prefix buffer` | [naming rules](#naming-rules) |
 | phases | `is a SOLID BULK phase`; `unknown phase type on line 1` | line 1 of a phase file |
