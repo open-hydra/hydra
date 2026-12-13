@@ -1,8 +1,11 @@
 #!/bin/bash
 # check.sh <run-dir> <exe>
 # The ICE BC reader (validation/JPL-Eulerian-20micron, short schedule, 1 thread):
-#  301 : face-4 records 300 -> 301 (ATLAS dispersed wall) -> run OK and OUTPUT byte-identical to the 300 run
-#        (ICE's type 3 already absorbs toward-moving particles: 300 and 301 coincide in ICE)
+#  301 : face 4, the nozzle contour, is a wall ([noz] type = wall): its records are the dispersed-phase wall 301 and
+#        the drops reaching it leave the domain -> the peak of rho_p is not in the outer row (j = nj)
+#  300 : face-4 records 301 -> 300 (symmetry) -> run OK. Not compared with the 301 run: ICE 2.0.2 and earlier lets drops
+#        moving out leave through a 300 face as through 301 (byte-identical runs), ICE's symmetry fix mirrors them there
+#        (they gather in the outer row); the outer row's peak is printed
 #  403 : face-1 records 401 -> 403 with gp = 91.811 kg/m2/s (= krho/(1-krho)*mean(rho_g u_g)|inlet of the CONVERGED
 #        401 run) -> the inlet-column condensed flux must equal gp within 1 %. The 401 run is checked against ITS OWN
 #        prescription, krho/(1-krho)*mean(rho_g u_g) from the same run's gas field (a short run is not converged to
@@ -30,8 +33,14 @@ from tec_cc import read_cc
 g = read_cc(sys.argv[1]); print('%.6e' % (0.3/0.7*(g['rho(1)'][0,:,0]*g['u'][0,:,0]).mean()))
 EOF
 }
+outer() { python3 - "$1" "$M2" <<'EOF'
+import sys; sys.path.insert(0, sys.argv[2])
+from tec_cc import read_cc
+r = read_cc(sys.argv[1])['rho_p1']; print('%.6e %.6e' % (r[0,-1,:].max(), r.max()))
+EOF
+}
 
-# --- reference (401, face-4 300) ---
+# --- reference (401, face-4 301) ---
 d=$(mk ref401); bash "$M2/run_case.sh" "$d" "$d/run" 1 "$d/run.log" "$exe" > /dev/null 2>&1; rc=$?
 [ $rc = 0 ] && ok "reference 401 run (exit 0)" || ko "reference run exit=$rc"
 f401=$(flux "$d/run/OUTPUT/part-field.tec"); e401=$(gasflux "$d/run/OUTPUT/gas-field.tec")
@@ -39,12 +48,20 @@ echo "  401 inlet-column condensed flux: $f401   prescribed krho/(1-krho)*rho_g*
 python3 -c "import sys; a,b=float('$f401'),float('$e401'); sys.exit(0 if abs(a-b)/b < 0.02 else 1)" && ok "401 inlet reproduces its krho prescription within 2 %" || ko "401 inlet flux off its prescription"
 grep -q "WARNING.*phase.txt declares" "$d/run.log" && ko "spurious group-count warning on the shipped case" || ok "no group-count warning on the shipped case"
 
-# --- 301 ---
-d=$(mk wall301); awk '{ if ($5==4 && $6==300) $6=301; if (NF==6) printf "%8d%8d%8d%8d%8d%8d\n",$1,$2,$3,$4,$5,$6; else print }' "$S/INPUT/part-bc.txt" > "$d/INPUT/part-bc.txt"
-echo "  301 records: $(awk '$6==301' "$d/INPUT/part-bc.txt" | wc -l)"
+# --- 301: the reference's face 4 ---
+n301=$(awk 'NF==6 && $5==4 && $6==301' "$S/INPUT/part-bc.txt" | wc -l); n4=$(awk 'NF==6 && $5==4' "$S/INPUT/part-bc.txt" | wc -l)
+[ "$n301" -gt 0 ] && [ "$n301" = "$n4" ] && ok "face 4 is the dispersed-phase wall: $n301 of $n4 records 301" || ko "face 4: $n301 of $n4 records 301"
+read o301 p301 <<< "$(outer "$run/ref401/run/OUTPUT/part-field.tec")"
+echo "  301: outer-row peak of rho_p $o301, field peak $p301"
+python3 -c "import sys; sys.exit(0 if float('$o301') < float('$p301') else 1)" && ok "301 lets the drops leave: the outer row does not hold the peak of rho_p" || ko "301: the drops gather in the outer row"
+
+# --- 300 ---
+d=$(mk sym300); awk '{ if ($5==4 && $6==301) $6=300; if (NF==6) printf "%8d%8d%8d%8d%8d%8d\n",$1,$2,$3,$4,$5,$6; else print }' "$S/INPUT/part-bc.txt" > "$d/INPUT/part-bc.txt"
+echo "  300 records on face 4: $(awk 'NF==6 && $5==4 && $6==300' "$d/INPUT/part-bc.txt" | wc -l)"
 bash "$M2/run_case.sh" "$d" "$d/run" 1 "$d/run.log" "$exe" > /dev/null 2>&1; rc=$?
-[ $rc = 0 ] && ok "301 (dispersed wall) accepted by ICE" || { ko "301 run exit=$rc"; grep -n "unsupported\|ERROR" "$d/run.log" | head -2; }
-diff -rq "$run/ref401/run/OUTPUT" "$d/run/OUTPUT" > /dev/null && ok "301 run byte-identical to the 300 run" || ko "301 run differs from the 300 run"
+[ $rc = 0 ] && ok "300 (symmetry) on face 4 accepted by ICE" || { ko "300 run exit=$rc"; grep -n "unsupported\|ERROR" "$d/run.log" | head -2; }
+read o300 p300 <<< "$(outer "$d/run/OUTPUT/part-field.tec")"
+echo "  300: outer-row peak of rho_p $o300, field peak $p300"
 
 # --- 403 equivalent gp ---
 d=$(mk inlet403); awk -v gp=$GP -v tp=555.56 'BEGIN{pl=0} { if (pl==1) { $1=sprintf("%.5E",gp); $5=sprintf("%.5E",tp); printf "  %13s  %13s %15s %15s  %13s  %13s  %13s %s  %13s\n",$1,$2,$3,$4,$5,$6,$7,$8,$9; pl=0; next }
