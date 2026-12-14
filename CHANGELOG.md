@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes to Hydra are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-14
+
+The first release: from now on, a change that requires editing an input or a build raises the major version. No
+earlier version was tagged, so this section lists what 1.0.0 contains.
+
+Hydra 1.0.0 requires MOSE 1.1, FUSS 1.2, ARES 1.3, ICE 2.0, IGLOO 2.0, GROOT 1.0 and ATLAS 1.0, with ORION 2.2,
+OSLO 1.1.1 and FLINT 2.1, or any later release of the same major version (`cmake/Releases.cmake`).
+
+### Added
+
+- Coupled applications:
+  - `hydra-MF`: MOSE (ideal gas) and FUSS (solid), conjugate heat transfer through coupled walls; OpenMP, MPI or
+    both. See [Parallel Execution](docs/user/parallel.md).
+  - `hydra-AF`: ARES (real fluid) and FUSS, the same coupling; OpenMP, MPI or both.
+  - `hydra-MI2`: MOSE and an Eulerian (ICE) or Lagrangian (IGLOO) condensed phase, or both. The coupler hands the
+    condensed solvers the gas state and gives the gas back momentum, energy and, when a material evaporates or burns,
+    mass and species; the condensed mass a burning material generates goes into an ICE family. OpenMP only. See
+    [Multiphase Coupling](docs/user/mi2.md).
+- One `input.ini` for every solver of a run: hydra's sections `[HYDRA-Parameters]`, `[HYDRA-IO]`, `[HYDRA-Multigrid]`
+  and `[MI2-Coupling]` beside the solvers' own; the `[HYDRA-*]` keys are read again during the run every `ini-diter`
+  coupling steps. See
+  [Input](docs/user/input.md) and the [Input Reference](docs/user/registry.md).
+- Time-accurate coupling: the solvers take one time step together, cut at `time-threshold`. With the same RK2 or RK3
+  in both solvers the step is taken stage by stage, so it has the scheme's order for the coupled problem (`hydra-MF`,
+  `hydra-AF`, and MOSE with ICE in `hydra-MI2`).
+- `hydra-AF` and `hydra-MF`: grid levels of both solvers together, `[HYDRA-Multigrid] levels` and `level<n>-iter`,
+  and the coupled FAS cycle of the gas solver and FUSS, `cycle = v` or `w`, for steady runs: about 3 times fewer steps
+  on the conjugate flat plate with `hydra-AF`. See [`[HYDRA-Multigrid]`](docs/user/input.md#hydra-multigrid).
+- Restarts: `hydra-AF` and `hydra-MF` go on at the grid level both solvers restore; a `hydra-MI2` restart goes on as
+  the run in one go, within the rules of [Restart](docs/user/mi2.md#restart).
+- Coupled-wall output, `coupling-wall` and its format and interval in `[HYDRA-IO]`.
+- Run log in one layout for the three applications; its header gives the commit of every repository the executable
+  was built from, with its release tag when it sits on one. See [Run output](docs/user/using.md#run-output).
+- `figaro`, the command-line interface: `doctor`, `deps`, `build`, `compile`, `ATLAS` (pre-processing from the case
+  directory), `<target> solve`, `clean` and `kill`; `bootstrap.sh` sets up the environment. See
+  [Figaro CLI](docs/user/figaro.md).
+- Components by release: the first build checks the solvers, ATLAS, ORION, OSLO and FLINT out at the newest release
+  in hydra's range and records them in a local `deps.lock`, which later builds follow;
+  `-DFETCHCONTENT_SOURCE_DIR_<NAME>` builds a checkout of one's own. FiNeR v2.3.0 is the only submodule. See
+  [Installation](docs/getting-started/installation.md#components-and-their-releases).
+- Verification and validation of the coupling. See [V&V](docs/vv/index.md):
+  - Conjugate flat plate with `hydra-MF` and `hydra-AF` (`test/MF/flatplate-Tw`, `test/AF/flatplate-Tw`): three
+    solid conductivities against an analytical correlation, the order in time of the coupled step, the coupled FAS
+    cycle.
+  - `hydra-MI2` (`test/MI2`, CTest tiers `light`, `medium`, `heavy`): gas–particle exchange in closed boxes, ICE
+    against IGLOO, drop evaporation, aluminium combustion, time accuracy and restarts, and the JPL nozzle against
+    Chang, Hourng and Chien (1996).
+- Documentation site built with Zensical and published on GitHub Pages: getting started, user guide, theory overview,
+  V&V and developer guide.
+- `CITATION.cff`, and `AUTHORS.md` generated from `scripts/contributors.yml` and the git history.
+
+[Unreleased]: https://github.com/open-hydra/hydra/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/open-hydra/hydra/releases/tag/v1.0.0

@@ -10,22 +10,24 @@ removed from this file; per-release credit is recorded in `CITATION.cff`.
 
 - Marco Grossi
 - Vincenzo Barbato
-- Alessio Sereno
 - Alessandro Montanari
-- Alex Falco
+- Alessio Sereno
 - Giacomo Passarani
 - Andrea Giacomi
+- Alex Falco
 - Gianluca Cocirla
 - Marco Fabiani
+- Matteo Fiore
 
 ## Present Maintainers
 
 - Marco Grossi
 - Vincenzo Barbato
-- Alessio Sereno
 - Alessandro Montanari
-- Alex Falco
+- Alessio Sereno
 - Giacomo Passarani
 - Andrea Giacomi
+- Alex Falco
 - Gianluca Cocirla
 - Marco Fabiani
+- Matteo Fiore
