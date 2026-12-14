@@ -23,7 +23,7 @@ The framework is intended for research and engineering applications involving co
 
 ## Solver ecosystem
 
-The following solver libraries are integrated into this Hydra repository as Git submodules. Each remains independently maintained in its own repository.
+Hydra requires a range of releases of each solver library (`cmake/Releases.cmake`), and a build checks out the release it needs. Each library remains independently maintained in its own repository.
 
 | Solver | Physics | Hydra integration |
 |--------|---------|-------------------|
@@ -124,7 +124,7 @@ The executable is written to `bin/`.
 ### 4. Run a verification case
 
 ```bash
-cd test/MF-flatplate-Tw/ks_kf_40
+cd test/MF/flatplate-Tw/ks_kf_40
 figaro hydra-MF solve
 ```
 
@@ -145,7 +145,7 @@ figaro <command> [options]
 | Command | Description |
 |---------|-------------|
 | `doctor` | Check the environment and toolchain |
-| `submodule update` | Initialize or update solver submodules |
+| `deps` | Check the solvers and libraries out at their releases (`deps.lock`) |
 | `build <target>` | Configure and build a Hydra executable or supported solver/tool target |
 | `compile <target>` | Recompile an existing configured build |
 | `ATLAS <steps>` | Run ATLAS pre-processing steps |
@@ -185,7 +185,7 @@ Hydra documentation covers framework-level integration and workflows. For solver
 
 See [AUTHORS.md](AUTHORS.md) for the full list of contributors.
 
-**Original authors:** Marco Grossi · Vincenzo Barbato · Alessandro Montanari · Alessio Sereno · Alex Falco · Giacomo Passarani · Andrea Giacomi · Gianluca Cocirla · Marco Fabiani
+**Original authors:** Marco Grossi · Vincenzo Barbato · Alessandro Montanari · Alessio Sereno · Giacomo Passarani · Andrea Giacomi · Alex Falco · Gianluca Cocirla · Marco Fabiani · Matteo Fiore
 
 ---
 
