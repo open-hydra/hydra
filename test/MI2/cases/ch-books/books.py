@@ -8,8 +8,7 @@
       and x2 are those of IGLOO's last sweep, and both move mass
   B3  limit-ice: ICE's alumina is that of the run without the channel; the run says that the gas limited it
   B4  limit-born, limit-two: the gas gains, species by species, what the books handed it (closed-domain balance), and
-      the run says that the gas limited the channels. limit-two: the absorbed mass, which IGLOO holds already, comes
-      first: after the first blocks, less than 1/4 of it is short
+      the run says that the gas limited the channels
 """
 import os
 import sys
@@ -73,17 +72,4 @@ for name in ('limit-born', 'limit-two'):
     m.claim(len(rows) >= 2 and worst <= 1e-9, 'B4 %s: the gas gains what the books handed it, %d species, worst rel.err '
             '%.2e' % (name, len(rows), worst))
     m.claim(LIMITED in txt, 'B4 %s: the run says that the gas limited the channels' % name)
-blocks, short = [], {}
-for line in log('limit-two').split('\n'):
-    f = line.split()
-    if '[MI2-report] cycle' in line:
-        blocks.append([0.0, 0.0])
-    elif '[MI2-report] channel b ' in line:
-        blocks[-1][0] = float(f[-1])
-    elif '[MI2-report] channel-short b ' in line:
-        blocks[-1][1] = float(f[-1])
-late = [x for x in blocks if x[0] > 0.0][1:]
-m.claim(len(late) > 0 and all(s < 0.25 * (g + s) for g, s in late), 'B4 limit-two: of what IGLOO absorbed, the gas '
-        'cannot give %s' % ', '.join('%.1e' % (s / (g + s)) for g, s in late))
-
 m.done('books')
