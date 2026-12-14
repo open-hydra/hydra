@@ -6,21 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Changed
-
-- **Breaking.** `hydra-MI2` requires ICE 3.0: `300` reflects the drops, a wall they leave through is `301`.
-  The JPL nozzle (ICE alone) and `ice-burnout-steady` carry `301` on their walls.
-
-### Fixed
-
-- `shared-step`: the RK3 order of the drop temperature, with FLINT 2.1.1's exact gas temperature.
-
 ## [1.0.0] - 2026-12-14
 
 The first release: from now on, a change that requires editing an input or a build raises the major version. No
 earlier version was tagged, so this section lists what 1.0.0 contains.
 
-Hydra 1.0.0 requires MOSE 1.1, FUSS 1.2, ARES 1.3, ICE 2.0, IGLOO 2.0, GROOT 1.0 and ATLAS 1.0, with ORION 2.2,
+Hydra 1.0.0 requires MOSE 1.1, FUSS 1.2, ARES 1.3, ICE 3.0, IGLOO 2.0, GROOT 1.0 and ATLAS 1.0, with ORION 2.2,
 OSLO 1.1.1 and FLINT 2.1, or any later release of the same major version (`cmake/Releases.cmake`).
 
 ### Added
