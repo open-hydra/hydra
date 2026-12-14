@@ -14,7 +14,7 @@ Core coupling-loop controls.
 | `time-threshold` | `1e30` | Maximum simulation time |
 | `iter-threshold` | `1000000000` | Maximum total iteration threshold |
 | `ICE-iter` | `0` | Number of ICE iterations per coupling iteration (array supported; absent: ICE disabled, `hydra-MI2`) |
-| `IGLOO-iter` | `0` | IGLOO mode per cycle: 0 = off, 1 = source coupling, 2 = Eulerian coupling (array supported; absent: IGLOO disabled, `hydra-MI2`) |
+| `IGLOO-coupling` | `none` | IGLOO coupling per cycle: none, sources (source coupling) or euler (Eulerian coupling) (one word per cycle; absent: IGLOO disabled, `hydra-MI2`) |
 | `relaxation` | `false` | Under-relax the IGLOO → MOSE source term (`hydra-MI2`) |
 | `relaxation-coeff` | `0.5` | Under-relaxation coefficient: one value, or one per coupling cycle (`hydra-MI2`) |
 

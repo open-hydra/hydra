@@ -2,10 +2,10 @@
 !> hydra-MI2 -- MOSE (Eulerian gas) + ICE (Eulerian condensed) + IGLOO (Lagrangian) coupler.
 !> OpenMP only: the root CMakeLists refuses USE_MPI for MI2.
 !>
-!> A run is a list of cycles, one per entry of the MOSE-iter / N-coupling / ICE-iter / IGLOO-iter
+!> A run is a list of cycles, one per entry of the MOSE-iter / N-coupling / ICE-iter / IGLOO-coupling
 !> lists of [HYDRA-Parameters]. A cycle is N-coupling coupling steps, and a coupling step is
 !>   MOSE  : MOSE-iter iterations, the condensed solvers' sources injected at every Runge-Kutta stage
-!>   IGLOO : one sweep on the new gas state   (IGLOO-iter: 0 none, 1 source mode, 2 Eulerian mode)
+!>   IGLOO : one sweep on the new gas state   (IGLOO-coupling: none, sources, euler)
 !>   ICE   : ICE-iter iterations on the new gas state
 !> A solver that does not run in a cycle leaves its last sources in force: MOSE keeps reading them.
 !> Where MOSE and ICE run together in physical time, a coupling step is one time step that both take, ICE first;
@@ -22,7 +22,7 @@ program hydra_MI2_program
   use omp_lib
 #endif
   use hydra_Config_Types_m,    only: hydra_obj_sim_param
-  use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+  use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
   use hydra_Build_Stamp,       only: hydra_built
   use hydra_Mod_Print,         only: Print_Header, Execution_Text, Print_Section, Print_Close, Print_Marker, &
                                      Print_Game_Over
@@ -324,12 +324,12 @@ contains
 
 
   !> IGLOO's part of a coupling step: one sweep on the gas state MOSE has just reached, in the coupling mode of the
-  !  cycle. Nothing when IGLOO-iter = 0: its sources stay frozen.
+  !  cycle. Nothing when IGLOO-coupling = none: its sources stay frozen.
   subroutine Advance_IGLOO()
     implicit none
     logical :: eulerian
 
-    if ( hydra_MI2_obj%IGLOO_iter(n_cycle) == 0 ) return
+    if ( hydra_MI2_obj%IGLOO_coupling(n_cycle) == IGLOO_NONE ) return
 
     call Set_IGLOO_Switches( IGLOO, n_cycle, eulerian )
 
@@ -609,7 +609,7 @@ contains
     implicit none
 
     IGLOO_Sweeps = .false.
-    if ( hydra_MI2_obj%run_IGLOO ) IGLOO_Sweeps = hydra_MI2_obj%IGLOO_iter(n_cycle) /= 0
+    if ( hydra_MI2_obj%run_IGLOO ) IGLOO_Sweeps = hydra_MI2_obj%IGLOO_coupling(n_cycle) /= IGLOO_NONE
 
   end function IGLOO_Sweeps
 
