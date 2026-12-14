@@ -113,6 +113,7 @@ contains
     use hydra_Backend_INI,       only: Count_Values_Checked
     implicit none
     type(file_ini), intent(in) :: fini
+    character(len=1024) :: line
     integer :: n
 
     associate(o => hydra_MI2_obj)
@@ -126,7 +127,13 @@ contains
 
     o%run_IGLOO = fini%has_option(option_name='IGLOO-coupling')
     n = 1
-    if (o%run_IGLOO) n = max(Count_Values_Checked(fini,'HYDRA-Parameters','IGLOO-coupling'), 1)
+    if (o%run_IGLOO) then
+      ! the section and the key must be there; the words are counted as Read_IGLOO_Coupling splits them
+      n = Count_Values_Checked(fini,'HYDRA-Parameters','IGLOO-coupling')
+      line = ''
+      call fini%get(section_name='HYDRA-Parameters', option_name='IGLOO-coupling', val=line)
+      n = max(Count_Words(line), 1)
+    endif
     if (allocated(o%IGLOO_coupling)) deallocate(o%IGLOO_coupling)
     allocate(o%IGLOO_coupling(1:n))
 
@@ -194,25 +201,20 @@ contains
     subroutine Read_IGLOO_Coupling(line, mode)
       character(len=*), intent(in)  :: line
       integer,          intent(out) :: mode(:)
-      character(len=len(line)) :: rest
-      character(len=32) :: word
-      integer :: k, n, m
+      character(len=:), allocatable :: word
+      integer :: at, n, m
 
-      rest = adjustl(line)
+      at = 1
       n = 0
-      do while (len_trim(rest) > 0)
-        k = index(trim(rest), ' ')
-        if (k == 0) k = len_trim(rest) + 1
-        word = rest(1:k-1)
-        rest = adjustl(rest(k:))
+      do while (Next_Word(line, at, word))
         n = n + 1
-        select case (trim(word))
+        select case (word)
         case ('none');    m = IGLOO_NONE
         case ('sources'); m = IGLOO_SOURCES
         case ('euler');   m = IGLOO_EULER
         case default
           write(*,'(A)') '[ERROR] HYDRA-Parameters: IGLOO-coupling takes none, sources or euler, one per cycle: "'// &
-                         trim(word)//'" is none of them.'
+                         word//'" is none of them.'
           error stop 1
         end select
         if (n <= size(mode)) mode(n) = m
@@ -239,6 +241,51 @@ contains
     end subroutine Same_Length_As_MOSE_Iter
 
   end subroutine Normalize_MI2_Params
+
+
+  !> The next word of line from position at on (at moves past it); false when there is none. Words are separated by
+  !  any whitespace: blanks, tabs, line ends.
+  logical function Next_Word(line, at, word) result(found)
+    character(len=*),              intent(in)    :: line
+    integer,                       intent(inout) :: at
+    character(len=:), allocatable, intent(out)   :: word
+    integer :: first
+
+    do while (at <= len(line))
+      if (.not. Is_Space(line(at:at))) exit
+      at = at + 1
+    enddo
+    found = at <= len(line)
+    if (.not. found) return
+    first = at
+    do while (at <= len(line))
+      if (Is_Space(line(at:at))) exit
+      at = at + 1
+    enddo
+    word = line(first:at-1)
+
+  end function Next_Word
+
+
+  !> How many words line holds (Next_Word's).
+  integer function Count_Words(line) result(n)
+    character(len=*), intent(in) :: line
+    character(len=:), allocatable :: word
+    integer :: at
+
+    n = 0
+    at = 1
+    do while (Next_Word(line, at, word))
+      n = n + 1
+    enddo
+
+  end function Count_Words
+
+
+  logical pure function Is_Space(c)
+    character, intent(in) :: c
+    Is_Space = c == ' ' .or. iachar(c) == 9 .or. iachar(c) == 10 .or. iachar(c) == 13
+  end function Is_Space
 
 
   !> The coupling schedule as MI2 resolved it, after clamping and defaulting: one item per cycle, the iterations of
