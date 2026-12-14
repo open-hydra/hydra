@@ -5,7 +5,7 @@
 #   absorb-1, absorb-2   gas -> IGLOO as one channel and as two halves: IGLOO reports one total per material and cell,
 #                        which the halves share
 #   remove-1, remove-2   the same of IGLOO -> ICE
-#   frozen               cycles in which IGLOO makes no sweep (IGLOO-iter = 0): what its last sweep moved to and from
+#   frozen               cycles in which IGLOO makes no sweep (IGLOO-coupling = none): what its last sweep moved to and from
 #                        ICE stays in force; ICE's mass is what the report says went in and out
 #   limit-ice, no-channel  a species the gas does not hold: ICE takes in nothing
 #   limit-born, limit-two  time-accurate, a species a reaction makes and the laws ask more of than there is: born in
@@ -22,9 +22,9 @@ deck() {
   RUN_TIMEOUT=600 runin "$d"
   expect "$1: the run ends" ended "$d/run.log"
 }
-# cycles <N-coupling> <MOSE-iter> <IGLOO-iter> <ICE-iter>: the sed edits that set the schedule
+# cycles <N-coupling> <MOSE-iter> <IGLOO-coupling> <ICE-iter>: the sed edits that set the schedule
 cycles() {
-  echo "s/^N-coupling *=.*/N-coupling = $1/; s/^MOSE-iter *=.*/MOSE-iter = $2/; s/^IGLOO-iter *=.*/IGLOO-iter = $3/; s/^ICE-iter *=.*/ICE-iter = $4/"
+  echo "s/^N-coupling *=.*/N-coupling = $1/; s/^MOSE-iter *=.*/MOSE-iter = $2/; s/^IGLOO-coupling *=.*/IGLOO-coupling = $3/; s/^ICE-iter *=.*/ICE-iter = $4/"
 }
 
 deck absorb-1 ch-gas-igloo 'a = gas:H2O IGLOO:AL2O3(L) constant rate=1e-3'
@@ -36,7 +36,7 @@ b = IGLOO:AL2O3(L) ICE:AL2O3(L) constant rate=5e-4 birth-d=3e-6'
 # ICE in physical time and a steady gas: they step in separate cycles
 deck frozen ch-steady 'x1 = IGLOO:AL2O3(L) ICE:AL2O3(L) constant rate=1e-3 birth-d=3e-6
 x2 = ICE:AL2O3(L) IGLOO:AL2O3(L) relaxation k=10' \
-     "$(cycles '4 1 4 1' '20 0 20 0' '1 0 1 0' '0 20 0 5'); /^\[ICE-Numerics\]/,/^\[ICE-Physics\]/ s/^time-accurate *=.*/time-accurate = true/"
+     "$(cycles '4 1 4 1' '20 0 20 0' 'sources none sources none' '0 20 0 5'); /^\[ICE-Numerics\]/,/^\[ICE-Physics\]/ s/^time-accurate *=.*/time-accurate = true/"
 deck no-channel ch-gas-ice ''
 deck limit-ice  ch-gas-ice 'a = gas:H2 ICE:AL2O3(L) constant rate=1 birth-d=3e-6'
 deck limit-born ch-gas-igloo 'a = gas:H2 IGLOO:AL2O3(L) constant rate=1 birth-d=3e-6'

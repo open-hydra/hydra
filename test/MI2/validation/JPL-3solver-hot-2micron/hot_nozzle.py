@@ -8,7 +8,7 @@ G1: (a) line 1 of part{E,L}-phase.txt 'condensed-dispersed', line 2 identical in
    h-fus=1090000, T-nuc=1861.6 (2um) | 2227 (20um), cp-solid=1360} and no other constant (0: not given); (b) both
    properties tables Cp 1380 and Density 4004.62 on all 5000 rows, the files identical; (c) the bc files identical, every
    401 record share 0.15/0.70, kV 1, kT 1, radius 1e-6 | 1e-5; (d) input.ini: solidification on in [ICE-Physics] and in
-   [IGLOO-Physics], [ICE-Phase] emissivity 0, density 4004.62, specific-heat 1380, T0 2500 | 2400 in [ICB-Block1] and [inj], IGLOO-iter 2, [ICE-Parameters] res-threshold 0,
+   [IGLOO-Physics], [ICE-Phase] emissivity 0, density 4004.62, specific-heat 1380, T0 2500 | 2400 in [ICB-Block1] and [inj], IGLOO-coupling euler, [ICE-Parameters] res-threshold 0,
    [ICE-IO] sol-diter 125, sol-overwrite false, no [IGLOO-Phase] emissivity; (e) no reaction in
    either coupling file.
 G2 (a run): hygiene (exit 0, GAME OVER, no failure signature, one 'All particles out of domain' per coupling step);
@@ -115,7 +115,7 @@ def g1(case, design):
 
     d = {('ICE-Physics', 'solidification'): 'on', ('IGLOO-Physics', 'solidification'): 'on',
          ('ICE-Phase', 'emissivity'): '0', ('ICE-Phase', 'density'): '4004.62', ('ICE-Phase', 'specific-heat'): '1380',
-         ('ICB-Block1', 'T0'): '%g' % D['T0'], ('inj', 'T0'): '%g' % D['T0'], ('HYDRA-Parameters', 'IGLOO-iter'): '2',
+         ('ICB-Block1', 'T0'): '%g' % D['T0'], ('inj', 'T0'): '%g' % D['T0'], ('HYDRA-Parameters', 'IGLOO-coupling'): 'euler',
          ('ICE-Parameters', 'res-threshold'): '0', ('ICE-IO', 'sol-diter'): '125', ('ICE-IO', 'sol-overwrite'): 'false'}
 
     def same(a, b):

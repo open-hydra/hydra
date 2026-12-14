@@ -117,18 +117,18 @@ contains
 
     associate(o => hydra_MI2_obj)
 
-    ! --- ICE-iter, IGLOO-iter: an absent key disables its solver and leaves a one-entry list ---
+    ! --- ICE-iter, IGLOO-coupling: an absent key disables its solver and leaves a one-entry list ---
     o%run_ICE = fini%has_option(option_name='ICE-iter')
     n = 1
     if (o%run_ICE) n = max(Count_Values_Checked(fini,'HYDRA-Parameters','ICE-iter'), 1)
     if (allocated(o%ICE_iter)) deallocate(o%ICE_iter)
     allocate(o%ICE_iter(1:n))
 
-    o%run_IGLOO = fini%has_option(option_name='IGLOO-iter')
+    o%run_IGLOO = fini%has_option(option_name='IGLOO-coupling')
     n = 1
-    if (o%run_IGLOO) n = max(Count_Values_Checked(fini,'HYDRA-Parameters','IGLOO-iter'), 1)
-    if (allocated(o%IGLOO_iter)) deallocate(o%IGLOO_iter)
-    allocate(o%IGLOO_iter(1:n))
+    if (o%run_IGLOO) n = max(Count_Values_Checked(fini,'HYDRA-Parameters','IGLOO-coupling'), 1)
+    if (allocated(o%IGLOO_coupling)) deallocate(o%IGLOO_coupling)
+    allocate(o%IGLOO_coupling(1:n))
 
     ! --- relaxation-coeff: one value, or one per cycle ---
     o%n_relax_given = 0
@@ -142,42 +142,37 @@ contains
   end subroutine Scan_Ini_MI2
 
 
-  !> Cross-key normalisation and validation after the read: IGLOO mode clamp, relaxation
+  !> Cross-key normalisation and validation after the read: IGLOO-coupling's words, relaxation
   !  coefficients per cycle, cycle-length agreement with MOSE-iter.
   subroutine Normalize_MI2_Params()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE, IGLOO_SOURCES, IGLOO_EULER
     implicit none
-    integer :: i
 
     associate(o => hydra_MI2_obj)
 
-    ! --- IGLOO mode clamp: anything <1 is OFF, anything >1 is Eulerian coupling ---
+    ! --- IGLOO-coupling: one word per cycle ---
     if (o%run_IGLOO) then
-      do i = 1, size(o%IGLOO_iter)
-        if     (o%IGLOO_iter(i) < 1) then; o%IGLOO_iter(i) = 0
-        elseif (o%IGLOO_iter(i) > 1) then; o%IGLOO_iter(i) = 2
-        endif
-      enddo
+      call Read_IGLOO_Coupling(o%IGLOO_coupling_str, o%IGLOO_coupling)
     else
-      o%IGLOO_iter = 0
+      o%IGLOO_coupling = IGLOO_NONE
     endif
 
     if (.not. o%run_ICE) o%ICE_iter = 0
 
     ! --- relaxation coefficients, one per cycle ---
     if (allocated(o%relCoeff)) deallocate(o%relCoeff)
-    allocate(o%relCoeff(1:size(o%IGLOO_iter)))
+    allocate(o%relCoeff(1:size(o%IGLOO_coupling)))
 
     if (o%relaxation) then
       if (o%n_relax_given <= 1) then
         ! absent or a single scalar -> broadcast
         o%relCoeff = o%relCoeff_raw(1)
-      elseif (o%n_relax_given == size(o%IGLOO_iter)) then
-        o%relCoeff = o%relCoeff_raw(1:size(o%IGLOO_iter))
+      elseif (o%n_relax_given == size(o%IGLOO_coupling)) then
+        o%relCoeff = o%relCoeff_raw(1:size(o%IGLOO_coupling))
       else
         write(*,'(A)') '[ERROR] HYDRA-Parameters: relaxation-coeff must have either 1 value or '// &
-                       'one per IGLOO-iter cycle.'
+                       'one per IGLOO-coupling cycle.'
         error stop 1
       endif
     else
@@ -187,12 +182,48 @@ contains
 
     ! --- cycle-length agreement: every list has one entry per cycle, as MOSE-iter ---
     call Same_Length_As_MOSE_Iter( 'ICE-iter',   size(o%ICE_iter),   o%run_ICE )
-    call Same_Length_As_MOSE_Iter( 'IGLOO-iter', size(o%IGLOO_iter), o%run_IGLOO )
+    call Same_Length_As_MOSE_Iter( 'IGLOO-coupling', size(o%IGLOO_coupling), o%run_IGLOO )
     call Same_Length_As_MOSE_Iter( 'N-coupling', size(hydra_obj_sim_param%N_Coupling), .true. )
 
     end associate
 
   contains
+
+    !> IGLOO's coupling per cycle from the words of IGLOO-coupling: none, sources or euler, as many as cycles were
+    !  read at the start (a re-read input.ini may change the words, not their number).
+    subroutine Read_IGLOO_Coupling(line, mode)
+      character(len=*), intent(in)  :: line
+      integer,          intent(out) :: mode(:)
+      character(len=len(line)) :: rest
+      character(len=32) :: word
+      integer :: k, n, m
+
+      rest = adjustl(line)
+      n = 0
+      do while (len_trim(rest) > 0)
+        k = index(trim(rest), ' ')
+        if (k == 0) k = len_trim(rest) + 1
+        word = rest(1:k-1)
+        rest = adjustl(rest(k:))
+        n = n + 1
+        select case (trim(word))
+        case ('none');    m = IGLOO_NONE
+        case ('sources'); m = IGLOO_SOURCES
+        case ('euler');   m = IGLOO_EULER
+        case default
+          write(*,'(A)') '[ERROR] HYDRA-Parameters: IGLOO-coupling takes none, sources or euler, one per cycle: "'// &
+                         trim(word)//'" is none of them.'
+          error stop 1
+        end select
+        if (n <= size(mode)) mode(n) = m
+      enddo
+      if (n /= size(mode)) then
+        write(*,'(A,I0,A,I0,A)') '[ERROR] HYDRA-Parameters: IGLOO-coupling has ', n, ' values; it had ', size(mode), &
+                                 ' when the run started.'
+        error stop 1
+      endif
+
+    end subroutine Read_IGLOO_Coupling
 
     !> Refuse a per-cycle list whose length is not that of MOSE-iter.
     subroutine Same_Length_As_MOSE_Iter(key, n, active)
@@ -214,7 +245,7 @@ contains
   !  each solver that runs in it per coupling step and its time mode (a group of the Coupling section, hydra_MI2).
   subroutine Report_Schedule()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
     use hydraMI2_Shared_Step,    only: Shares_Step, Step_Stages
     use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
     use hydra_Mod_Print,         only: Print_Group, Print_Item, Print_More
@@ -222,7 +253,7 @@ contains
     character(len=256) :: what
     character(len=16)  :: a, b
     character(len=2)   :: sep
-    character(len=*), parameter :: MODE(3) = [character(len=24) :: '', ' (source)', ' (Eulerian)']
+    character(len=*), parameter :: MODE(0:2) = [character(len=24) :: '', ' (source)', ' (Eulerian)']
     integer :: c, n
 
     n = size(hydra_obj_sim_param%MOSE_iter)
@@ -240,8 +271,8 @@ contains
         sep = ', '
       endif
       if (hydra_MI2_obj%run_IGLOO) then
-        if (hydra_MI2_obj%IGLOO_iter(c) > 0) then
-          what = trim(what)//trim(sep)//' IGLOO'//trim(MODE(min(hydra_MI2_obj%IGLOO_iter(c), 2) + 1))
+        if (hydra_MI2_obj%IGLOO_coupling(c) /= IGLOO_NONE) then
+          what = trim(what)//trim(sep)//' IGLOO'//trim(MODE(hydra_MI2_obj%IGLOO_coupling(c)))
           sep = ', '
         endif
       endif
@@ -369,7 +400,7 @@ contains
   !  coupling of an IGLOO material that converts, are refused; a material both
   !  condensed solvers run and burn with two models is warned about.
   subroutine Check_Coupled_Inputs ( IGLOO )
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_EULER
     use hydraMI2_Chemistry,      only: chemIGLOO
     use hydraMI2_Shared_Step,    only: Check_Shared_Cycles
     use IGLOO_module,            only: obj_IGLOO
@@ -378,9 +409,9 @@ contains
 
     call Check_Shared_Cycles()
 
-    if ( chemIGLOO%active .and. any(hydra_MI2_obj%IGLOO_iter == 2) ) then
-      write(*,'(A)') ' [ERROR] MI2: an IGLOO material evaporates or burns and a cycle has IGLOO-iter = 2: the '// &
-        'Eulerian coupling hands the gas momentum and energy only. Use IGLOO-iter = 1 in every cycle that runs IGLOO'
+    if ( chemIGLOO%active .and. any(hydra_MI2_obj%IGLOO_coupling == IGLOO_EULER) ) then
+      write(*,'(A)') ' [ERROR] MI2: an IGLOO material evaporates or burns and a cycle has IGLOO-coupling = euler: '// &
+        'the Eulerian coupling hands the gas momentum and energy only. Use sources in every cycle that runs IGLOO'
       error stop 1
     endif
 

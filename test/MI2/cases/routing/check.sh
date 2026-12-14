@@ -39,7 +39,7 @@ d=$(variant two-solvers "$cases/ice-igloo-burn")
 expect "ICE and IGLOO, each its own phase: IGLOO's" grep -qE "INPUT/partL-phase\\.txt +condensed-dispersed, IGLOO$" "$d/run.log"
 d=$(variant one-phase "$cases/ice-igloo-burn"); phase "$d" $I partE; sed -i '/^combustion *=/d' "$d/input.ini"
                         leg "$d" nz "ICE and IGLOO both run INPUT/partE-phase.txt" "two solvers name one phase"
-d=$(mk unused);         sed -i 's/^IGLOO-iter *=.*//' "$d/input.ini"
+d=$(mk unused);         sed -i 's/^IGLOO-coupling *=.*//' "$d/input.ini"
                         leg "$d" 0  "unused: no solver runs it" "a phase no solver runs: MOSE alone"
 
 # --- the names of the phases ----------------------------------------------------------------------------------------
@@ -64,6 +64,6 @@ d=$(mk two-gases);      sed -i '1s/.*/ideal-gas phase/' "$d/INPUT/part-phase.txt
 d=$(mk no-gas);         rm -f "$d"/INPUT/gas-phase.txt
                         leg "$d" nz "no ideal-gas phase file found" "no gas phase"
 
-d=$(mk schedule);       sed -i -e 's/^MOSE-iter *=.*/MOSE-iter     = 1 1/' -e 's/^IGLOO-iter *=.*/IGLOO-iter    = 1 1/' "$d/input.ini"
+d=$(mk schedule);       sed -i -e 's/^MOSE-iter *=.*/MOSE-iter     = 1 1/' -e 's/^IGLOO-coupling *=.*/IGLOO-coupling = sources sources/' "$d/input.ini"
                         leg "$d" nz "N-coupling has 1 values but MOSE-iter has 2" "a schedule list shorter than MOSE-iter"
 finish

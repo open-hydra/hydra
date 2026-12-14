@@ -127,7 +127,7 @@ contains
   !  of the cycle, then at [MOSE-IO] shell-diter cadence.
   subroutine Report_Frozen_Sources ( IGLOO_src, ICE_src, n_cycle, n_couple )
     use MOSE_Config_Types_m,     only: MOSE_sim => obj_sim_param, MOSE_io => obj_io
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
     use hydraMI2_Mod_Coupling,   only: source_state_t
     implicit none
     type(source_state_t), intent(in) :: IGLOO_src, ICE_src
@@ -138,7 +138,7 @@ contains
 
     ! X_iter has size 1 when its solver is off, and its sources are then never ready
     iglooFrozen = .false.
-    if ( IGLOO_src%ready ) iglooFrozen = hydra_MI2_obj%IGLOO_iter(n_cycle) == 0
+    if ( IGLOO_src%ready ) iglooFrozen = hydra_MI2_obj%IGLOO_coupling(n_cycle) == IGLOO_NONE
     iceFrozen = .false.
     if ( ICE_src%ready )   iceFrozen   = hydra_MI2_obj%ICE_iter(n_cycle) == 0
     if ( .not. (iglooFrozen .or. iceFrozen) ) return
@@ -149,7 +149,7 @@ contains
     frozenPrintIter = iterNow
 
     if ( iglooFrozen ) write(*,FMT) &
-      ' [MI2] IGLOO source FROZEN this cycle (IGLOO-iter = 0): the gas keeps the sources produced in cycle ', &
+      ' [MI2] IGLOO source FROZEN this cycle (IGLOO-coupling = none): the gas keeps the sources produced in cycle ', &
       IGLOO_src%cycle, ', coupling step ', IGLOO_src%step, '  [cycle ', n_cycle, ', step ', n_couple, &
       ', MOSE iter ', iterNow, ']'
     if ( iceFrozen .and. ICE_src%cycle > 0 ) write(*,FMT) &

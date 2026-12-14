@@ -58,7 +58,7 @@
 #  igloo-steady: validation/evap-box (MOSE steady + IGLOO) restarted: one warning, the run completes;
 #  igloo-ta-from-steady: validation/evap-box restarted with MOSE time-accurate (counters not resumed): a new run, one
 #                warning, the run completes;
-#  igloo-off   : igloo-evap with IGLOO-iter 0: no stop, no warning;
+#  igloo-off   : igloo-evap with IGLOO-coupling none: no stop, no warning;
 #  mixed       : igloo-al with MOSE steady and ICE time-accurate (MOSE + IGLOO, then ICE alone): IGLOO in
 #                MOSE's steady cycle, one warning, the run completes (ICE's hand-off read); with IGLOO moved to ICE's
 #                cycle (mixed-ice) it stops on ICE's key, and its way out (both fields) runs clean;
@@ -340,11 +340,11 @@ rm -rf "$run/tafs-src"; cp -rp "$run/igloo-steady-part1/run" "$run/tafs-src"
 sed -i '/^\[MOSE-Numerics\]/,/^\[/ s/^time-accurate *= *false/time-accurate         = true/' "$run/tafs-src/input.ini"
 restart "$run/tafs-src" "$run/igloo-ta-from-steady" 1 50 0; rc=$?; rm -rf "$run/tafs-src"
 warned igloo-ta-from-steady "$run/igloo-ta-from-steady.log" $rc "$IGW" "$IGS"
-d=$(mk "$cases/igloo-evap" igloo-off-part1 1 50 0 50 1 's/^IGLOO-iter *=.*/IGLOO-iter    = 0/')
+d=$(mk "$cases/igloo-evap" igloo-off-part1 1 50 0 50 1 's/^IGLOO-coupling *=.*/IGLOO-coupling = none/')
 bash "$M2/run_case.sh" "$d" "$d/run" 1 "$run/igloo-off-part1.log" "$exe" > /dev/null 2>&1; clean igloo-off-part1 "$run/igloo-off-part1.log" $?
 restart "$run/igloo-off-part1/run" "$run/igloo-off" 1 50 0; rc=$?; clean igloo-off "$run/igloo-off.log" $rc
-grep -qF 'newrun = false with IGLOO' "$run/igloo-off.log" && ko "igloo-off: IGLOO-iter = 0 everywhere and an IGLOO stop or warning printed" \
-                                                     || ok "igloo-off: IGLOO-iter = 0 everywhere: no IGLOO stop, no IGLOO warning"
+grep -qF 'newrun = false with IGLOO' "$run/igloo-off.log" && ko "igloo-off: IGLOO-coupling = none everywhere and an IGLOO stop or warning printed" \
+                                                     || ok "igloo-off: IGLOO-coupling = none everywhere: no IGLOO stop, no IGLOO warning"
 
 # --- mixed: MOSE steady with IGLOO, then ICE time-accurate alone; IGLOO moved to ICE's cycle stops on ICE's key ---
 MS='/^\[MOSE-Numerics\]/,/^\[/ s/^time-accurate *= *true/time-accurate         = false/'
@@ -356,7 +356,7 @@ grep -qF 'ICE restarts with what its last coupling step handed the gas, from OUT
   && ok "mixed: MI2 reads ICE's hand-off (OUTPUT/partE-coupling.tec)" \
   || ko "mixed: ICE's hand-off not read: $(grep -m1 -e WARNING -e ERROR "$run/mixed.log" | cut -c1-160)"
 rm -rf "$run/mixed-ice-src"; cp -rp "$run/mixed-part1/run" "$run/mixed-ice-src"
-sed -i 's/^IGLOO-iter *=.*/IGLOO-iter    = 0 1/' "$run/mixed-ice-src/input.ini"
+sed -i 's/^IGLOO-coupling *=.*/IGLOO-coupling = none sources/' "$run/mixed-ice-src/input.ini"
 restart "$run/mixed-ice-src" "$run/mixed-ice" "1 1" "50 0" "0 1"; rc=$?; rm -rf "$run/mixed-ice-src"
 refused mixed-ice "$run/mixed-ice.log" $rc "$IGS 2, a time-accurate cycle: ICE iterates in it in physical time ([ICE-Numerics] time-accurate = true)"
 way_out mixed-ice-way-out "$run/mixed-ice"

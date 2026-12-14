@@ -558,19 +558,19 @@ contains
   end subroutine Gen_Family
 
 
-  !> Select IGLOO's coupling mode for cycle n_cycle: IGLOO-iter = 2 -> Eulerian (eulSwitch), 1 -> source (srcSwitch).
+  !> Select IGLOO's coupling mode for cycle n_cycle: IGLOO-coupling = euler -> Eulerian (eulSwitch), sources -> source (srcSwitch).
   !  On the last cycle that runs IGLOO both switches are on for the writeout.
   subroutine Set_IGLOO_Switches ( IGLOO, n_cycle, eulerian )
     use IGLOO_module,            only: obj_IGLOO
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE, IGLOO_EULER
     implicit none
     type(obj_IGLOO), intent(inout) :: IGLOO
     integer,         intent(in)    :: n_cycle
     logical,         intent(out)   :: eulerian
     logical :: last
 
-    eulerian        = hydra_MI2_obj%IGLOO_iter(n_cycle) == 2
-    last            = all( hydra_MI2_obj%IGLOO_iter(n_cycle+1:) == 0 )
+    eulerian        = hydra_MI2_obj%IGLOO_coupling(n_cycle) == IGLOO_EULER
+    last            = all( hydra_MI2_obj%IGLOO_coupling(n_cycle+1:) == IGLOO_NONE )
     IGLOO%eulSwitch = eulerian .or. last
     IGLOO%srcSwitch = .not. eulerian .or. last
 

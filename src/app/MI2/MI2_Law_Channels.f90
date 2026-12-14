@@ -106,8 +106,8 @@ module hydraMI2_Law_Channels
   type(book_t), allocatable :: volFine(:)
 
   character(len=*), parameter :: E_ = ' [ERROR] MI2: [MI2-Channels] '
-  character(len=*), parameter :: NEEDS_SOURCES = 'IGLOO absorbs and gives up mass with IGLOO-iter = 1 only, and a '// &
-    'cycle has IGLOO-iter = 2. Use 1 in every cycle that runs IGLOO (a channel with birth-d into IGLOO runs with both)'
+  character(len=*), parameter :: NEEDS_SOURCES = 'IGLOO absorbs and gives up mass with IGLOO-coupling = sources only, '// &
+    'and a cycle has euler. Use sources in every cycle that runs IGLOO (a channel with birth-d into IGLOO runs with both)'
 
 contains
 
@@ -258,7 +258,7 @@ contains
 
     !> The routes the coupler moves, the law's needs, and each condensed end's datum offset.
     subroutine Check_Route ( c, IGLOO )
-      use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+      use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_EULER
       use hydraMI2_Mod_Coupling,   only: handRates
       use ICE_Global_m,            only: solid_of
       type(law_channel_t), intent(inout) :: c
@@ -276,7 +276,7 @@ contains
         if (IGLOO%material(c%from%id)%solidSelect > 0) &
           call Refuse('IGLOO''s '//trim(c%from%name)//' solidifies: a channel moves liquid drops, not frozen ones')
       endif
-      if (Lagged(c) .and. any(hydra_MI2_obj%IGLOO_iter == 2)) call Refuse(NEEDS_SOURCES)
+      if (Lagged(c) .and. any(hydra_MI2_obj%IGLOO_coupling == IGLOO_EULER)) call Refuse(NEEDS_SOURCES)
       if (hydra_MI2_obj%relaxation .and. Has_IGLOO(c)) &
         call Refuse('relaxation = true blends two sweeps of IGLOO''s sources, and a channel''s books are not blended')
       if (c%to%at == AT_ICE .and. c%d == 0._R8) then
@@ -329,7 +329,7 @@ contains
   !    IGLOO -> ICE   IGLOO is asked to give it up; what it gives goes to ICE after its sweep
   !  A cell whose receiver must hold drops to take a mass in (ICE absorption) and holds none moves nothing.
   !  sweeps: IGLOO makes a sweep in this step; if not, the channels with an IGLOO end keep what its last one moved.
-  !  Stops on an IGLOO-iter = 2 that input.ini, read again, sets where IGLOO absorbs or gives up mass.
+  !  Stops on an IGLOO-coupling = euler that input.ini, read again, sets where IGLOO absorbs or gives up mass.
   subroutine Law_Step_Start ( MOSE_domain, ICE_sim, IGLOO, sweeps )
     use MOSE_Advanced_Types_m,   only: MOSE_domain_type
     use MOSE_Global_m,           only: nsc, np
@@ -339,7 +339,7 @@ contains
     use IGLOO_module,            only: obj_IGLOO
     use IGLOO_Mod_Exchange,      only: IGLOO_clear => clear_import_rates, add_absorption_rate, add_removal_rate, &
                                        add_birth_rate, absorption_packet
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_EULER
     use hydraMI2_Mod_Coupling,   only: Gas_State_From_Prim
     use hydraMI2_Laws,           only: Law_Rate
     implicit none
@@ -353,7 +353,7 @@ contains
     integer  :: n, b, i, j, k, g
 
     do n = 1, size(ch)
-      if (Lagged(ch(n)) .and. any(hydra_MI2_obj%IGLOO_iter == 2)) call Stop_If( trim(ch(n)%name)//': '//NEEDS_SOURCES )
+      if (Lagged(ch(n)) .and. any(hydra_MI2_obj%IGLOO_coupling == IGLOO_EULER)) call Stop_If( trim(ch(n)%name)//': '//NEEDS_SOURCES )
     enddo
 
     if (hydra_MI2_obj%run_ICE) then
@@ -766,7 +766,7 @@ contains
         'MOSE-iter. Said once'
     else
       write(*,'(A)') ' [WARNING] MI2: [MI2-Channels] '//trim(c%name)//': ICE holds no drops where IGLOO''s last sweep '// &
-        'moved a mass, which is left out ('//trim(adjustl(val))//' kg/s): run IGLOO in this cycle (IGLOO-iter = 1). '// &
+        'moved a mass, which is left out ('//trim(adjustl(val))//' kg/s): run IGLOO in this cycle (IGLOO-coupling = sources). '// &
         'Said once'
     endif
 
