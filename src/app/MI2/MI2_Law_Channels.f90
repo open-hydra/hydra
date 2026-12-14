@@ -177,7 +177,7 @@ contains
         allocate(c%got(b)%g(5, d(1), d(2), d(3)), source=0._R8)
         end associate
       enddo
-      ch = [ch, c]
+      call Append_Channel( c )
       write(*,'(A)') ' [MI2] channel '//trim(c%name)//': '//trim(SOLVER(c%from%at))//' '//trim(c%from%name)//' -> '// &
         trim(SOLVER(c%to%at))//' '//trim(c%to%name)//', law '//trim(c%law%name)// &
         trim(merge(' (born as new drops)', ' (absorbed)         ', c%d > 0._R8))
@@ -210,7 +210,7 @@ contains
           end associate
           new%blk(b)%g([NOW, MEAN, NOW+KINDS, MEAN+KINDS],:,:,:) = 1._R8
         enddo
-        donor = [donor, new]
+        call Append_Donor( new )
       endif
       donor(n)%n = donor(n)%n + 1
     end function Donor_Of
@@ -315,6 +315,33 @@ contains
     end function Offset
 
   end subroutine Read_Law_Channels
+
+
+  !> ch and donor grow one element at a time, copied element by element: ifx builds a wrong copy of an array constructor
+  !  ([ch, c]) whose elements hold allocatables in allocatables, and the run stops at the first use of the books.
+  subroutine Append_Channel ( c )
+    type(law_channel_t), intent(in) :: c
+    type(law_channel_t), allocatable :: t(:)
+    integer :: m
+    allocate(t(size(ch)+1))
+    do m = 1, size(ch)
+      t(m) = ch(m)
+    enddo
+    t(size(t)) = c
+    call move_alloc(t, ch)
+  end subroutine Append_Channel
+
+  subroutine Append_Donor ( d )
+    type(donor_t), intent(in) :: d
+    type(donor_t), allocatable :: t(:)
+    integer :: m
+    allocate(t(size(donor)+1))
+    do m = 1, size(donor)
+      t(m) = donor(m)
+    enddo
+    t(size(t)) = d
+    call move_alloc(t, donor)
+  end subroutine Append_Donor
 
 
   ! ---------------------------------------------------------------------------------------------
