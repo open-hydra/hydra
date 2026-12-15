@@ -23,6 +23,11 @@
 #   igloo load    : parcels of 1 um, 0.5 to 20 times the gas mass: the first step is IGLOO's offer, 1 - R(r1) of the
 #                   way to the equilibrium, never past it
 #   igloo restart : a run stopped and restarted gives the gas field and IGLOO's population of the run in one go
+#   igloo mid     : a restart from a field MOSE writes during the run, its own (sol-diter) or hydra's ([HYDRA-IO]
+#                   sol-diter), the copy taken while the run is held after that write: in a cycle MOSE shares with
+#                   IGLOO, the run in one go's field and population; in a cycle where the time-accurate IGLOO is
+#                   frozen (MOSE alone, or MOSE and ICE together), the population of the field's time is on disk
+#                   and IGLOO restarts with it
 #   igloo refuse  : one clock, one MOSE iteration per step, the source mode, no under-relaxation, no channel with an
 #                   IGLOO end; a restart without the population, or with one of another time
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
@@ -284,6 +289,79 @@ key "$two" MOSE-Parameters newrun false
 again "$two" run2.log
 expect "igloo restart: IGLOO reads its population back" grep -q 'IGLOO restarts with its population from' "$two/run2.log"
 judge "igloo restart" same "$one" "$two" gas-field.tec part-population.bin
+
+# --- igloo mid ------------------------------------------------------------------------------------------------------
+# held <dir> <copy> <marker>: run <dir>, its log through a pipe; at the line holding <marker> (a step after a write of
+# MOSE's field) the reader stops reading, so the run blocks within a pipe's worth of log (64 KiB: MOSE stood 3 to 81
+# steps past the write, measured, of the 300 to the next write, whatever the host's speed); the run is then stopped
+# (SIGSTOP), <dir> copied to <copy> with that write's restart files, and let go to its end. The claims read the copy's
+# iteration.
+held() {
+  local pid s
+  rm -f "$1/held" "$1/go" "$1/solver.pid"
+  (cd "$1" && rm -rf OUTPUT && mkdir OUTPUT && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
+     && { KMP_STACKSIZE=100M "$exe" 2>&1 & echo $! > solver.pid; wait $!; } \
+     | awk -v m="$3" '{print; fflush()} !h && index($0, m) {h = 1; system("touch held; n=0; until [ -f go ] || [ $n -ge 6000 ]; do sleep 0.05; n=$((n+1)); done")}' \
+     > run.log) &
+  pid=$!
+  until [ -f "$1/held" ]; do kill -0 $pid 2>/dev/null || break; sleep 0.05; done
+  s=$(cat "$1/solver.pid" 2>/dev/null); [ -n "$s" ] && kill -STOP "$s" 2>/dev/null
+  rm -rf "$2"; cp -rp "$1" "$2"
+  [ -n "$s" ] && kill -CONT "$s" 2>/dev/null; touch "$1/go"
+  wait $pid
+  expect "$(basename "$1"): the run ends" ended "$1/run.log"
+}
+iteration() { python3 -c "import re, sys
+m = re.search(r'MOSE_ITERATION = \"([^\"]+)\"', open(sys.argv[1], errors='replace').read())
+print(int(float(m.group(1))) if m else -1)" "$1" 2>/dev/null || echo -1; }
+# one cycle of 600 steps, MOSE's field written at step 300 by MOSE (own) or by hydra (common); restart for the last 300
+for how in own common; do
+  d=$(alongside igloo-mid-$how 600); key "$d" HYDRA-Parameters time-threshold 1.0; key "$d" MOSE-IO sol-overwrite true
+  [ $how = own ] && key "$d" MOSE-IO sol-diter 300 || key "$d" HYDRA-IO sol-diter 300
+  held "$d" "$d-restart" ' [MI2-report] cycle 1 step 301 '
+  i=$(iteration "$d-restart/OUTPUT/gas-field.tec")
+  expect "igloo mid, $how: the copy holds MOSE's field of iteration 300 (found $i)" [ "$i" = 300 ]
+  key "$d-restart" HYDRA-Parameters N-coupling 300; key "$d-restart" MOSE-Parameters newrun false
+  again "$d-restart" run2.log
+  expect "igloo mid, $how: IGLOO reads its population back" grep -q 'IGLOO restarts with its population from' \
+    "$d-restart/run2.log"
+  judge "igloo mid, $how" same "$d" "$d-restart" gas-field.tec part-population.bin
+done
+# IGLOO shares cycle 1 (250 steps) and is frozen in cycle 2 (450 steps): MOSE alone (alone), or MOSE and ICE together
+# (ice, ice-exchange's drops as the phase drop); MOSE's field at 300 and 600, written by MOSE (own) or by hydra
+# (common: [HYDRA-IO] sol-diter in a shared step, sol-dcoupling in MOSE's own cycle); the copy after 300 is restarted
+# with the same deck, so IGLOO shares cycle 1 again from there
+frozen() {  # frozen <ice|alone> <own|common>
+  local d i l="igloo mid, frozen, $1, $2"
+  d=$(alongside igloo-mid-frozen-$1-$2 '250 450')
+  if [ $1 = ice ]; then
+    for f in bc.txt coupling.txt ic.tec phase.txt properties.dat; do
+      cp -pL "$cases/ice-exchange/INPUT/part-$f" "$d/INPUT/drop-$f"
+    done
+    printf '%s\n' '' '[ICE-Parameters]' 'phase = drop' 'res-threshold = 0' '' '[ICE-Numerics]' 'time-scheme = euler' \
+      'cfl = 0.4' 'time-accurate = true' 'space-reconstruction = first-order' '' '[ICE-Physics]' 'drag = Stokes' \
+      'heat-transfer = Stokes' '' '[ICE-Phase]' 'density = 1000' 'specific-heat = 4184' 'emissivity = 0' '' \
+      '[ICE-Family1]' 'closure = MK' '' '[ICE-IO]' 'shell-diter = 100' 'sol-diter = 1000000000' \
+      'sol-format = tecplot ascii' 'ic-format = tecplot ascii' >> "$d/input.ini"
+    key "$d" HYDRA-Parameters ICE-iter '0 1'
+  fi
+  key "$d" HYDRA-Parameters MOSE-iter '1 1'; key "$d" HYDRA-Parameters IGLOO-coupling 'sources none'
+  key "$d" HYDRA-Parameters time-threshold 1.0; key "$d" MOSE-IO sol-overwrite true
+  if [ $2 = own ]; then key "$d" MOSE-IO sol-diter 300
+  else key "$d" HYDRA-IO "$([ $1 = ice ] && echo sol-diter || echo sol-dcoupling)" 300; fi
+  held "$d" "$d-restart" ' [MI2-report] cycle 2 step 51 '
+  i=$(iteration "$d-restart/OUTPUT/gas-field.tec")
+  expect "$l: the copy holds MOSE's field of iteration 300, written in cycle 2 (found $i)" [ "$i" = 300 ]
+  cp -p "$d-restart/OUTPUT/part-population.bin" "$d-restart/population-at-copy" 2>/dev/null
+  key "$d-restart" MOSE-Parameters newrun false
+  again "$d-restart" run2.log
+  expect "$l: IGLOO reads back the population of the field's time" \
+    grep -q 'IGLOO restarts with its population from' "$d-restart/run2.log"
+  # frozen since the end of cycle 1: the parcels of the population of the copy are those of the run's end
+  expect "$l: the population of the copy holds the parcels of the run's end" \
+    cmp -s <(tail -c +21 "$d-restart/population-at-copy") <(tail -c +21 "$d/OUTPUT/part-population.bin")
+}
+frozen ice own; frozen ice common; frozen alone own; frozen alone common
 
 # --- igloo refuse ---------------------------------------------------------------------------------------------------
 d=$(alongside igloo-one-clock 5); key "$d" MOSE-Numerics time-accurate false

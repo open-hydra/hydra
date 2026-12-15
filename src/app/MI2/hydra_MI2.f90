@@ -561,8 +561,9 @@ contains
       call Shared_IGLOO_Output()
     endif
     if ( hydra_MI2_obj%run_ICE ) call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
-    ! the population follows every write of MOSE's restart field, whatever [HYDRA-IO] sol-diter says
-    if ( withIGLOO ) call Save_Population_If_Field_Current( IGLOO, MOSE_simulation%domain(1)%time )
+    ! the population follows every write of MOSE's restart field, whatever [HYDRA-IO] sol-diter says, in a cycle IGLOO
+    ! shares and in one it does not (a time-accurate IGLOO frozen)
+    if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO, MOSE_simulation%domain(1)%time )
 
   end subroutine Advance_Together
 
