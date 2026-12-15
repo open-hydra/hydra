@@ -773,7 +773,7 @@ contains
       endif
       call Write_ICE_Exchange( ICE_simulation, ICE_src%ready, MOSE_obj_sim_param%iter_general )
     endif
-    ! a time-accurate IGLOO makes no sweep: its grid file, the last stage's source, at the run's end (D5)
+    ! a time-accurate IGLOO makes no sweep: its grid file, the last stage's source, at the run's end
     if ( IGLOO_src%ready ) then
       if ( IGLOO_time_accurate(IGLOO) ) call IGLOO%writeout()
     endif

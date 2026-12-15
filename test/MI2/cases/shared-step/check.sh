@@ -251,7 +251,7 @@ print({1: 8.672551e-06, 2: 1.203966e-08, 3: 1.253552e-11}[p] / 2 ** ((p + 1) * r
       if [ $what = drag ]; then
         key "$d" IGLOO-Physics heat-transfer NoHeat
       else
-        # constant cp, mu and k: no kink of the tables as the gas cools 11 K (D8, D9)
+        # constant cp, mu and k: no kink of the tables as the gas cools 11 K
         python3 -B "$here/shared.py" perfect-gas "$d" 1044 400 || ko "$(basename "$d"): the gas could not be set"
       fi
       go "$d"
