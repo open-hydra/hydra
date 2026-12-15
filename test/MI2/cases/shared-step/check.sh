@@ -204,6 +204,9 @@ refused "$d" 'only ICE is time-accurate' "refuse: ICE alone time-accurate"
 d=$(together iterations ice-exchange 5); key "$d" HYDRA-Parameters MOSE-iter 2
 refused "$d" 'Set MOSE-iter = 1 and ICE-iter = 1 there' "refuse: two MOSE iterations per step"
 d=$(variant igloo "$cases/ice-igloo-burn")
-key "$d" HYDRA-Parameters MOSE-iter '1 50'
-refused "$d" 'and IGLOO runs too' "refuse: IGLOO beside them"
+key "$d" HYDRA-Parameters MOSE-iter '1 50'; key "$d" HYDRA-Parameters IGLOO-coupling 'sources sources'
+refused "$d" 'and IGLOO iterates in it too' "refuse: IGLOO iterating beside them"
+d=$(variant igloo-frozen "$cases/ice-igloo-burn")
+key "$d" HYDRA-Parameters N-coupling '1 1'; key "$d" HYDRA-Parameters MOSE-iter '1 50'
+go "$d"
 finish

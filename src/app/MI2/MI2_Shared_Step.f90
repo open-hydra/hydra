@@ -1,5 +1,5 @@
-!> MOSE and ICE advanced together in physical time: in a cycle that runs both, time-accurate, each coupling step is one
-!  time step that the two take together.
+!> MOSE advanced together in physical time with ICE, or with a time-accurate IGLOO: in a cycle that runs MOSE and one
+!  of them, both time-accurate, each coupling step is one time step that the two take together.
 !
 !    1. ICE receives the gas at t
 !    2. the step dt is the smaller of MOSE's and ICE's, and ICE's (next_step) is short enough for the gas to relax to
@@ -21,6 +21,11 @@
 !  stage. The drops that burn out leave after ICE's last stage; the gas receives them in its last stage, at the rate
 !  that stage's weight in the update turns into the whole amount (Last_Stage_Weight).
 !
+!  A time-accurate IGLOO ([IGLOO-Numerics] time-accurate, read through IGLOO_Mod_Step) takes the step stage by stage
+!  at MOSE's stages, 1, 2 or 3 (it has no time scheme of its own): at each stage IGLOO receives the gas of the stage's
+!  state and takes its stage, then MOSE takes its own with IGLOO's rates of that stage. Its parcels meet the
+!  boundaries after its last stage. ICE and IGLOO do not share one step (ICE's rules refuse such a cycle).
+!
 !  This module holds the rules of such a cycle and the step; the sequence is in hydra_MI2 (Advance_Together).
 module hydraMI2_Shared_Step
   use iso_fortran_env, only: R8 => real64
@@ -28,18 +33,31 @@ module hydraMI2_Shared_Step
   implicit none
   private
 
-  public :: Shares_Step, Check_Shared_Cycles, Align_Clocks, Set_Shared_Step, Run_Time_Reached
-  public :: Step_Stages, Last_Stage_Weight
+  public :: Shares_Step, ICE_Shares, IGLOO_Shares, Set_IGLOO_Clock, Check_Shared_Cycles, Align_Clocks, Set_Shared_Step
+  public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight
 
   !> The two clocks agree, and the end of the run is reached, to this part of the time.
   real(R8), parameter :: TOL_TIME = 1.e-12_R8
 
   character(len=*), parameter :: E_ = ' [ERROR] MI2: '
 
+  !> IGLOO is time-accurate (Set_IGLOO_Clock, after IGLOO's setup).
+  logical :: iglooTA = .false.
+
 contains
 
-  !> Cycle c advances MOSE and ICE together in physical time.
+  !> Cycle c advances MOSE together in physical time with ICE (ICE_Shares), or with IGLOO (IGLOO_Shares).
   logical function Shares_Step ( c )
+    implicit none
+    integer, intent(in) :: c
+
+    Shares_Step = ICE_Shares( c )
+
+  end function Shares_Step
+
+
+  !> Cycle c advances MOSE and ICE together in physical time.
+  logical function ICE_Shares ( c )
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
@@ -47,22 +65,51 @@ contains
     implicit none
     integer, intent(in) :: c
 
-    Shares_Step = .false.
+    ICE_Shares = .false.
     if ( .not. hydra_MI2_obj%run_ICE ) return
     if ( .not. (MOSE_time_scheme%time_accurate .and. ICE_time_scheme%time_accurate) ) return
-    Shares_Step = hydra_obj_sim_param%MOSE_iter(c) > 0 .and. hydra_MI2_obj%ICE_iter(c) > 0
+    ICE_Shares = hydra_obj_sim_param%MOSE_iter(c) > 0 .and. hydra_MI2_obj%ICE_iter(c) > 0
 
-  end function Shares_Step
+  end function ICE_Shares
 
 
-  !> The stages a shared step takes together: those of the time-scheme MOSE and ICE share, 1 when theirs differ (each
-  !  then takes its own stages in its step, and the coupling is first order).
-  integer function Step_Stages ()
+  !> Cycle c advances MOSE and a time-accurate IGLOO together in physical time: IGLOO-coupling = sources there.
+  logical function IGLOO_Shares ( c )
+    use hydra_Config_Types_m,    only: hydra_obj_sim_param
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_SOURCES
+    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
+    implicit none
+    integer, intent(in) :: c
+
+    IGLOO_Shares = .false.
+    if ( .not. (hydra_MI2_obj%run_IGLOO .and. iglooTA) ) return
+    if ( .not. MOSE_time_scheme%time_accurate ) return
+    IGLOO_Shares = hydra_obj_sim_param%MOSE_iter(c) > 0 .and. hydra_MI2_obj%IGLOO_coupling(c) == IGLOO_SOURCES
+
+  end function IGLOO_Shares
+
+
+  !> After IGLOO's setup: whether IGLOO is time-accurate (IGLOO_Mod_Step's time_accurate; MI2 reads no IGLOO key).
+  subroutine Set_IGLOO_Clock ( timeAccurate )
+    implicit none
+    logical, intent(in) :: timeAccurate
+
+    iglooTA = timeAccurate
+
+  end subroutine Set_IGLOO_Clock
+
+
+  !> The stages a shared step of cycle c takes together: with IGLOO, MOSE's (IGLOO has no time scheme of its own); with
+  !  ICE, those of the time-scheme MOSE and ICE share, 1 when theirs differ (each then takes its own stages in its step,
+  !  and the coupling is first order).
+  integer function Step_Stages ( c )
     use MOSE_Config_Types_m, only: MOSE_time_scheme => obj_time_scheme
     implicit none
+    integer, intent(in) :: c
 
-    Step_Stages = 1
-    if ( MOSE_time_scheme%n_RK == ICE_Stages() ) Step_Stages = MOSE_time_scheme%n_RK
+    Step_Stages = MOSE_time_scheme%n_RK
+    if ( IGLOO_Shares( c ) ) return
+    if ( MOSE_time_scheme%n_RK /= ICE_Stages() ) Step_Stages = 1
 
   end function Step_Stages
 
@@ -96,11 +143,11 @@ contains
   end function ICE_Stages
 
 
-  !> After the solvers' setup and each re-read of the schedule: what a cycle that advances MOSE and ICE together in
-  !  physical time needs.
+  !> After the solvers' setup and each re-read of the schedule: what a cycle that advances MOSE together in physical
+  !  time with ICE, or with a time-accurate IGLOO (Check_IGLOO_Cycles), needs.
   subroutine Check_Shared_Cycles ()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
     use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme, obj_chemistry, obj_multirate, &
                                        MOSE_multigrid => obj_multigrid
     use ICE_Config_Types_m,      only: ICE_time_scheme  => obj_time_scheme
@@ -109,6 +156,7 @@ contains
     integer :: c
     logical, save :: noted = .false.
 
+    call Check_IGLOO_Cycles()
     if ( .not. hydra_MI2_obj%run_ICE ) return
     do c = 1, size(hydra_obj_sim_param%MOSE_iter)
       if ( hydra_obj_sim_param%MOSE_iter(c) <= 0 .or. hydra_MI2_obj%ICE_iter(c) <= 0 ) cycle
@@ -120,17 +168,19 @@ contains
           'separate cycles'
         error stop 1
       endif
-      if ( .not. Shares_Step(c) ) cycle
+      if ( .not. ICE_Shares(c) ) cycle
       if ( hydra_obj_sim_param%MOSE_iter(c) /= 1 .or. hydra_MI2_obj%ICE_iter(c) /= 1 ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together in physical time: a coupling step '// &
           'is one time step of both. Set MOSE-iter = 1 and ICE-iter = 1 there, and the number of steps in N-coupling'
         error stop 1
       endif
       if ( hydra_MI2_obj%run_IGLOO ) then
-        write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together in physical time, and IGLOO runs '// &
-          'too: the three are not coupled in physical time. Remove IGLOO-coupling, or advance MOSE and ICE in separate '// &
-          'cycles'
-        error stop 1
+        if ( hydra_MI2_obj%IGLOO_coupling(c) /= IGLOO_NONE ) then
+          write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together in physical time, and IGLOO '// &
+            'iterates in it too: the three are not coupled in physical time. Set IGLOO-coupling = none there, or '// &
+            'advance MOSE and ICE in separate cycles'
+          error stop 1
+        endif
       endif
       if ( MOSE_time_scheme%n_RK /= ICE_Stages() .and. .not. noted ) then
         write(*,'(A)') ' [MI2] cycle '//trim(cyc)//' advances MOSE and ICE together in physical time with different '// &
@@ -138,7 +188,7 @@ contains
           'in [MOSE-Numerics] and [ICE-Numerics] couples them stage by stage, at the scheme''s order'
         noted = .true.
       endif
-      if ( Step_Stages() > 1 ) then
+      if ( Step_Stages(c) > 1 ) then
         if ( obj_chemistry%N_strang /= 1 ) then
           write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together stage by stage, and MOSE''s '// &
             'Strang splitting of the chemistry would split each stage. Use time-scheme = euler, or chemistry '// &
@@ -154,6 +204,58 @@ contains
     enddo
 
   end subroutine Check_Shared_Cycles
+
+
+  !> What a time-accurate IGLOO needs in each cycle in which it iterates: MOSE time-accurate (one clock), the source
+  !  mode, one MOSE iteration per coupling step, and none of what a step taken stage by stage cannot carry. A cycle in
+  !  which ICE shares the step too is refused by ICE's rules (Check_Shared_Cycles).
+  subroutine Check_IGLOO_Cycles ()
+    use hydra_Config_Types_m,    only: hydra_obj_sim_param
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE, IGLOO_SOURCES
+    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme, obj_chemistry, obj_multirate, &
+                                       MOSE_multigrid => obj_multigrid
+    implicit none
+    character(len=12) :: cyc
+    integer :: c
+
+    if ( .not. (hydra_MI2_obj%run_IGLOO .and. iglooTA) ) return
+    do c = 1, size(hydra_obj_sim_param%MOSE_iter)
+      if ( hydra_MI2_obj%IGLOO_coupling(c) == IGLOO_NONE ) cycle
+      write(cyc,'(I0)') c
+      if ( .not. MOSE_time_scheme%time_accurate ) then
+        write(*,'(A)') E_//'cycle '//trim(cyc)//' advances a time-accurate IGLOO ([IGLOO-Numerics] time-accurate = '// &
+          'true), and MOSE steps in pseudo-time: the two need the same clock. Set time-accurate to the same value in '// &
+          '[MOSE-Numerics] and [IGLOO-Numerics]'
+        error stop 1
+      endif
+      if ( hydra_MI2_obj%IGLOO_coupling(c) /= IGLOO_SOURCES ) then
+        write(*,'(A)') E_//'cycle '//trim(cyc)//' advances a time-accurate IGLOO in the Eulerian mode (IGLOO-coupling = '// &
+          'euler): a time-accurate IGLOO hands the gas the rates of each stage. Set IGLOO-coupling = sources there'
+        error stop 1
+      endif
+      if ( hydra_obj_sim_param%MOSE_iter(c) /= 1 ) then
+        write(*,'(A)') E_//'cycle '//trim(cyc)//' advances a time-accurate IGLOO, which takes each time step with MOSE: '// &
+          'a coupling step is one time step of both. Set MOSE-iter = 1 there, and the number of steps in N-coupling'
+        error stop 1
+      endif
+      if ( hydra_MI2_obj%relaxation ) then
+        write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and IGLOO together in physical time, and relaxation = '// &
+          'true would blend IGLOO''s rates of each stage with those of the stage before. Set relaxation = false'
+        error stop 1
+      endif
+      if ( obj_chemistry%N_strang /= 1 ) then
+        write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and IGLOO together stage by stage, and MOSE''s Strang '// &
+          'splitting of the chemistry would split each stage. Use chemistry without Strang splitting'
+        error stop 1
+      endif
+      if ( obj_multirate%enabled .or. trim(MOSE_multigrid%cycle) /= 'none' ) then
+        write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and IGLOO together stage by stage: MOSE''s multirate '// &
+          'stepping and multigrid cycles are not supported. Switch them off'
+        error stop 1
+      endif
+    enddo
+
+  end subroutine Check_IGLOO_Cycles
 
 
   !> Before the first step of a cycle that shares it: MOSE and ICE are at the same time. ICE takes MOSE's when it has

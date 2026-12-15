@@ -365,8 +365,8 @@ contains
       endif
       call Print_Item('Cycle '//trim(a), trim(what))
       if (Shares_Step(c)) then
-        if (Step_Stages() > 1) then
-          write(b,'(I0)') Step_Stages()
+        if (Step_Stages(c) > 1) then
+          write(b,'(I0)') Step_Stages(c)
           call Print_More('MOSE and ICE share each time step, stage by stage (RK'//trim(b)//')')
         else
           call Print_More('MOSE and ICE share each time step, first order')

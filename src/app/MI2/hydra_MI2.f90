@@ -41,7 +41,7 @@ program hydra_MI2_program
   use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_Iteration, Law_After_MOSE,       &
                                      Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
-                                     Last_Stage_Weight
+                                     Last_Stage_Weight, Set_IGLOO_Clock
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
                                      Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
@@ -60,6 +60,7 @@ program hydra_MI2_program
   use ICE_Procedures_m,      only: ICE_type
 
   use IGLOO_module,          only: obj_IGLOO
+  use IGLOO_Mod_Step,        only: IGLOO_time_accurate => time_accurate
 
   implicit none
 
@@ -217,6 +218,7 @@ contains
     if ( hydra_MI2_obj%run_IGLOO ) then
       call Gas_Field_For_IGLOO( MOSE_simulation%domain(1), MOSE_simulation%IOfield(1), gas_for_igloo )
       call IGLOO%setup( gas_for_igloo )
+      call Set_IGLOO_Clock( IGLOO_time_accurate(IGLOO) )
       call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )
       ! a MOSE restart: the under-relaxation store of its gas field, or the first source taken whole
@@ -493,7 +495,7 @@ contains
     lastMOSE = atEnd .or. Last_Of_Run( hydra_obj_sim_param%MOSE_iter, 1 )
     lastICE  = atEnd .or. Last_Of_Run( hydra_MI2_obj%ICE_iter, 1 )
 
-    if ( Step_Stages() > 1 ) then
+    if ( Step_Stages(n_cycle) > 1 ) then
       call Advance_Stages( lastMOSE, lastICE, removals )
     else
       call Advance_Euler( lastMOSE, lastICE, removals )
@@ -593,7 +595,7 @@ contains
         'time-scheme = euler'
       error stop 1
     endif
-    n = Step_Stages()
+    n = Step_Stages( n_cycle )
     w = Last_Stage_Weight( n )
 
     if ( ICE_ended )  call Resumed( 'ICE', ICE_ended )
