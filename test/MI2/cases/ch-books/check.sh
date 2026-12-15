@@ -9,7 +9,8 @@
 #                        ICE stays in force; ICE's mass is what the report says went in and out
 #   limit-ice, no-channel  a species the gas does not hold: ICE takes in nothing
 #   limit-born, limit-two  time-accurate, a species a reaction makes and the laws ask more of than there is: born in
-#                        IGLOO; born and absorbed. The gas loses what the channels report
+#                        IGLOO; born and absorbed. The gas loses what the channels report, and serves the absorbed
+#                        first
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
