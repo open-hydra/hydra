@@ -11,13 +11,23 @@
 #               step's end, hydra adds none; their numbered files equal every's, byte for byte
 #   solver-off: sol-dcoupling = 5, MOSE-iter 5 0 5 5, ICE-iter 1 1 0 1: a solver that does not run writes its state
 #               once, at the first common output after its last iteration
-#   over      : sol-dcoupling = 5 on ends' schedule, sol-overwrite = true: one untagged set of each solver
+#   over      : sol-dcoupling = 5 on ends' schedule, sol-overwrite = true: one untagged set of each solver; hydra's
+#               writes of MOSE and ICE counted from the log: steps 5 and 10, two each (step 15 is the run's last, its
+#               end-of-run output)
+#   tail      : ends' schedule with IGLOO-coupling = sources sources sources none: the last sweep is the end of
+#               cycle 3 (step 7), untagged; the cycle without IGLOO after it changes nothing
+#   own-mid   : N-coupling = 2 3, MOSE-iter 130, [MOSE-IO] sol-diter = 100, no sol-dcoupling: MOSE writes its own at
+#               100, 200, ..., 600; at the end of cycle 1 (iteration 260) its last file (#2, iteration 200) is not of
+#               the step's end, so IGLOO's set takes -step2, not -2
 #   inert     : ends with [HYDRA-IO] sol-diter = 7: no shared step, the Outputs item says so, OUTPUT as ends'
 #   dcoup against every: residual histories, final fields but their output-number line, numbered fields of the same
 #               iteration, IGLOO's files of the same coupling step, byte for byte
 #   restart   : validation/JPL-Eulerian-20micron (MOSE and ICE steady, 100 and 50 iterations per step), sol-dcoupling
 #               = 2, 3 steps, then 3 more from its fields (newrun = false): the counter starts again, part 2 writes at
 #               its step 2 (MOSE iteration 500, ICE 250), not at 4 and 6 of one count (400, 200)
+#   k-add, k-change: 10 steps of MOSE-iter 100, ini-diter = 5; once IGLOO's first sweep is in the log, sol-dcoupling is
+#               added (3) or changed (4 -> 3), which the re-read of step 5 takes: the count of coupling steps runs on
+#               from the run's start, so the writes fall at steps 6 and 9 (k-change: and 4 before), not at 8
 #   zero      : sol-dcoupling = 0 stops at set-up
 #   off, off-k, off-over: 10 steps of MOSE-iter 100, [HYDRA-IO] ini-diter = 5; once IGLOO's first sweep is in the log,
 #               input.ini gets IGLOO-coupling = none, which the re-read of step 5 takes: IGLOO's last sweep is that of
@@ -120,7 +130,16 @@ judge solver-off files "$d" --steady --sweeps 46 --mose 1:5,2:25,3:50,4:75,5:100
   --igloo-last="-6,-7,-8,-9,''"
 
 d=$(steady over "1 4 2 8" "5 5 5 5" "1 1 1 1" 5); for s in MOSE ICE; do key "$d" $s-IO sol-overwrite true; done; go "$d"
-judge over files "$d" --steady --sweeps 15 --overwrite --igloo="''" --writes 5
+judge over files "$d" --steady --sweeps 15 --overwrite --igloo="''" --writes 5 --hydra-writes 4
+
+d=$(steady tail "1 4 2 8" "5 5 5 5" "1 1 1 1"); key "$d" HYDRA-Parameters IGLOO-coupling "sources sources sources none"
+go "$d"
+judge tail files "$d" --steady --sweeps 7 --mose '' --ice '' --igloo="-step1,-step5,''" --igloo-last="''"
+expect "tail: no notice of the last sweep's tag" eval "! grep -q 'carry the tag' '$d/run.log'"
+
+d=$(steady own-mid "2 3" "130 130" "1 1"); key "$d" MOSE-IO sol-diter 100; go "$d"
+judge own-mid files "$d" --steady --sweeps 5 --mose 1:100,2:200,3:300,4:400,5:500,6:600 --ice '' \
+  --igloo="-step2,''" --igloo-last="''"
 
 d=$(steady inert "1 4 2 8" "5 5 5 5" "1 1 1 1"); key "$d" HYDRA-IO sol-diter 7; go "$d"
 expect "inert: the Outputs item says sol-diter times the shared steps only" \
@@ -152,6 +171,12 @@ d=$(steady off-over "10" "100" "1" 3); key "$d" HYDRA-IO ini-diter 5
 for s in MOSE ICE; do key "$d" $s-IO sol-overwrite true; done; midrun "$d" HYDRA-Parameters IGLOO-coupling none
 judge off-over off "$d" --sweeps 4 --igloo="''" \
   --disk 'IGLOO'"'"'s files on disk are those of coupling step 3, untagged'
+
+# sol-dcoupling added and changed by a re-read: the count of coupling steps runs on
+d=$(steady k-add "10" "100" "1"); key "$d" HYDRA-IO ini-diter 5; midrun "$d" HYDRA-IO sol-dcoupling 3
+judge k-add files "$d" --steady --sweeps 10 --mose 1:600,2:900 --ice 1:6,2:9 --igloo="-1,-2,''"
+d=$(steady k-change "10" "100" "1" 4); key "$d" HYDRA-IO ini-diter 5; midrun "$d" HYDRA-IO sol-dcoupling 3
+judge k-change files "$d" --steady --sweeps 10 --mose 1:400,2:600,3:900 --ice 1:4,2:6,3:9 --igloo="-1,-2,-3,''"
 
 d=$(steady zero "1" "5" "1" 0); RUN_TIMEOUT=300 runin "$d"; rc=$?
 expect "zero: sol-dcoupling = 0 stops at set-up (exit $rc)" eval "[ $rc != 0 ] && \

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """judge.py -- the claims of output-cadence (check.sh) on the OUTPUT/ of its runs. One PASS / FAIL line per claim.
   files <dir> [--mose n:it,...] [--ice n:it,...] [--igloo tag,...] [--igloo-last tag,...] [--sweeps N] [--steady]
-        [--overwrite] [--every K]
+        [--overwrite] [--every K] [--hydra-writes N]
         F1  MOSE's numbered solutions: <mp>field<n>.tec exactly for the n listed, each with MOSE_ITERATION it and
             MOSE_OUTPUT_NUMBER n; in pseudo-time (--steady) <mp>diagnostic<n>.tec for the same n
         F1i ICE's: <ip>field<n>.tec with ICE_ITERATION it and ICE_OUTPUT_NUMBER n; <ip>residuals<n>.tec (--steady)
@@ -11,7 +11,9 @@
             earlier cycles are `sources` (Set_IGLOO_Switches: eulSwitch = eulerian .or. last); no -sweep<N> file
         F3  the log: IGLOO's notices of a writing sweep, as many as tags (or --writes), of a sweep that writes
             nothing, the rest of --sweeps; with --every K the Outputs line of sol-dcoupling = K
-        --overwrite: MOSE's and ICE's outputs unnumbered (no <mp>field<n>.tec), the count of writes from the log
+        F4  --hydra-writes N: the log's lines of hydra's common outputs of MOSE and ICE (' ... writing [HYDRA-IO]
+            solution', one per solver and output), N
+        --overwrite: MOSE's and ICE's outputs unnumbered (no <mp>field<n>.tec); F4 counts them from the log
   same <a> <b> --map tagA=tagB,...   (both runs' prefixes as files)
         S1  MOSE's and ICE's residual histories byte-identical
         S2  the final <mp>field.tec and <ip>field.tec byte-identical but the line of the output number
@@ -155,6 +157,11 @@ def files(a):
         writes = a.writes or len(a.igloo.split(','))
         claim(nw == writes and nw + nn == a.sweeps,
               'F3 IGLOO notices: %d writing, %d not, of %d sweeps (expected %d writing)' % (nw, nn, a.sweeps, writes))
+    if a.hydra_writes is not None:
+        txt = open(log, errors='replace').read() if os.path.exists(log) else ''
+        n = txt.count('... writing [HYDRA-IO] solution')
+        claim(n == a.hydra_writes, "F4 hydra's common outputs of MOSE and ICE in the log: %d (expected %d)"
+              % (n, a.hydra_writes))
     if a.every:
         txt = open(log, errors='replace').read() if os.path.exists(log) else ''
         claim('every %d coupling steps of the run ([HYDRA-IO] sol-dcoupling)' % a.every in txt,
@@ -265,6 +272,7 @@ def main():
         p.add_argument(k, type=int, default=0)
     p.add_argument('--steady', action='store_true'); p.add_argument('--overwrite', action='store_true')
     p.add_argument('--map'); p.add_argument('--dtime', type=float); p.add_argument('--disk')
+    p.add_argument('--hydra-writes', type=int)
     p.add_argument('--mp', default='gas-'); p.add_argument('--ip', default='partE-'); p.add_argument('--gp', default='partL-')
     a = p.parse_args()
     if a.mode == 'files':

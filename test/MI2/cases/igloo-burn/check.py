@@ -115,9 +115,15 @@ def outloc(path):
     return out
 
 
-def law(run, ini, material, model, d0, rho):
+def law(run, log, ini, material, model, d0, rho):
     """The diameter each parcel has at time-end of the first sweep, against the burning law."""
-    first = eb.sweep_tags(os.path.join(run, 'OUTPUT'), 'part-outloc-' + material, '.dat')[0]   # the first sweep's
+    # the first of the files is the first sweep's only when every sweep wrote one ([HYDRA-IO] sol-dcoupling = 1)
+    tags = eb.sweep_tags(os.path.join(run, 'OUTPUT'), 'part-outloc-' + material, '.dat')
+    sweeps = open(log, errors='replace').read().count(' [IGLOO] this sweep writes')
+    if not tags or len(tags) != sweeps:
+        eb.die('law: %d outloc files of %s for %d sweeps (%s): the first sweep cannot be told; the deck needs '
+               '[HYDRA-IO] sol-dcoupling = 1' % (len(tags), material, sweeps, log))
+    first = tags[0]
     end = outloc(os.path.join(run, 'OUTPUT', 'part-outloc-%s%s.dat' % (material, first)))
     g, b = ini['GPB-Phase2'], ini['IGLOO-BC']
     Tg, pg = float(ini['ICB-Block1']['T']), float(ini['ICB-Block1']['p'])
@@ -171,7 +177,7 @@ def main():
     (ok if model in ('Beckstead', 'direct') else ko)('C  the material burns with combustion = %s' % model)
     d0 = eb.values(ini, 'IGLOO-BC', 'diam', n)
     if 'law' in sys.argv[2:]:
-        law(run, ini, material, model, d0, float(ini['GPB-Phase2']['rho']))
+        law(run, log, ini, material, model, d0, float(ini['GPB-Phase2']['rho']))
     d_res = float(ini['GPB-Phase2'].get('d-stop', 0.0))
     (ok if nu and all(s in species for s in nu) else ko)(
         'C  the species of the reaction of %s (%s) are species of the gas (%s)'
