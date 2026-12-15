@@ -420,7 +420,7 @@ contains
       call Print_More('[HYDRA-IO] sol-diter, sol-dtime time the shared steps only: this run has none')
       return
     endif
-    text = 'MOSE and ICE in the shared steps'
+    text = 'MOSE, ICE and a time-accurate IGLOO in the shared steps'
     if ( Key_Given('HYDRA-IO', 'sol-diter') ) then
       write(a,'(I0)') hydra_MI2_obj%sol_diter
       text = text//', every '//trim(a)//' MOSE iterations'

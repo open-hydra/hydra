@@ -4,7 +4,8 @@
 !  with the way out (a new run from the restored fields). A solver continues a run when it restarts and resumes
 !  that run's counters (not across a change of kind, steady <-> time-accurate, nor from a field without them).
 !    IGLOO keeps no parcels and no sources from one run to the next: a restart is a new IGLOO start, stopped when a
-!          cycle in which IGLOO iterates continues a time-accurate run (Check_IGLOO_Restart).
+!          cycle in which IGLOO iterates continues a time-accurate run (Check_IGLOO_Restart). A time-accurate IGLOO
+!          leaves its population with every field MOSE writes (Population_File) and a restart reads it back.
 !    ICE   leaves, with its fields, the hand-off file (ICE_Exchange_File): what its last coupling step handed the gas
 !          and left for its next, which its field file cannot give back. A restart reads it back, or is stopped
 !          when a time-accurate run cannot be continued without it (ICE_Handoff_Unused).
@@ -24,6 +25,7 @@ module hydraMI2_Restart
   public :: Note_Outputs, Save_Handoff_If_Fields_Current, Write_ICE_Exchange
   public :: Made_No_Iteration, Output_Current
   public :: Restore_Relaxation, Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
+  public :: Check_IGLOO_Restart, Remove_Stale_Population, Save_Population_If_Field_Current, Write_Population
 
   interface
     !> libc rename(2): the hand-off's temporary file onto the hand-off, in one step
@@ -64,8 +66,9 @@ contains
   ! ---------------------------------------------------------------------------------------------
 
   !> After the solvers' setup: a restart of MOSE on a start on its coarse grids refused; whether each solver continues
-  !  the run it restarts from, IGLOO's restart rule, and an ICE restart's hand-off read back (ICE_has_sources: whether
-  !  it held sources MOSE may read); then the iteration and output count each solver starts from.
+  !  the run it restarts from, and an ICE restart's hand-off read back (ICE_has_sources: whether it held sources MOSE
+  !  may read); then the iteration and output count each solver starts from. IGLOO's restart rule needs IGLOO set up
+  !  (Check_IGLOO_Restart).
   subroutine Setup_Restart ( ICE_simulation, ICE_has_sources )
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     use MOSE_Config_Types_m,     only: MOSE_sim => obj_sim_param, MOSE_io => obj_io
@@ -81,9 +84,6 @@ contains
                      MOSE_sim%iter_general == MOSE_io%restart%cycle
     if ( hydra_MI2_obj%run_ICE ) ICE_continues = .not. ICE_sim%newrun .and. ICE_io%restart%found .and. &
                                                  ICE_sim%iter_general == ICE_io%restart%cycle
-
-    ! a restart with IGLOO is a new IGLOO start: stopped when it would not continue a time-accurate cycle
-    if ( hydra_MI2_obj%run_IGLOO ) call Check_IGLOO_Restart()
 
     ! an ICE restart takes back what ICE's last coupling step handed the gas and left for its next
     if ( hydra_MI2_obj%run_ICE ) then
@@ -240,6 +240,27 @@ contains
   end subroutine Remove_Stale_Relaxation
 
 
+  !> A new MOSE run with a time-accurate IGLOO, past every set-up refusal: the population an earlier run left in OUTPUT/
+  !  is not of the fields this run will write, so it is removed.
+  subroutine Remove_Stale_Population ( IGLOO )
+    use MOSE_Config_Types_m, only: MOSE_sim => obj_sim_param
+    use IGLOO_module,        only: obj_IGLOO
+    use IGLOO_Mod_Step,      only: time_accurate
+    implicit none
+    type(obj_IGLOO), intent(in) :: IGLOO
+    logical :: there
+    integer :: u
+
+    if ( .not. MOSE_sim%newrun .or. .not. time_accurate(IGLOO) ) return
+    inquire( file=Population_File(), exist=there )
+    if ( .not. there ) return
+    open( newunit=u, file=Population_File(), status='old' )
+    close( u, status='delete' )
+    write(*,'(A)') ' [MI2] MOSE starts anew: '//Population_File()//' of an earlier run removed'
+
+  end subroutine Remove_Stale_Population
+
+
   ! ---------------------------------------------------------------------------------------------
   ! The rules of a restart that cannot continue exactly
   ! ---------------------------------------------------------------------------------------------
@@ -258,15 +279,22 @@ contains
   end subroutine Refuse_Coarse_Restart
 
 
-  !> newrun = false with IGLOO: IGLOO keeps neither its parcels nor the sources it hands the gas from one run to the
-  !  next, so it starts empty on the restored fields. Stop when a cycle in which IGLOO iterates continues a
-  !  time-accurate run (a cold IGLOO start does not); otherwise one warning; nothing when IGLOO never iterates.
-  subroutine Check_IGLOO_Restart ()
+  !> newrun = false with IGLOO, after IGLOO's setup. A time-accurate IGLOO whose gas continues a time-accurate run (MOSE
+  !  resumes its counters) reads its population back at the gas's restored time [s] (Restore_Population). Otherwise
+  !  IGLOO keeps neither its parcels nor the sources it hands the gas from one run to the next, so it starts on the
+  !  restored fields: a new IGLOO start (a time-accurate IGLOO from its initial population). Stop when a cycle in which
+  !  IGLOO iterates continues a time-accurate run and IGLOO's population was not read back; otherwise one warning;
+  !  nothing when IGLOO never iterates.
+  subroutine Check_IGLOO_Restart ( IGLOO, time )
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
     use MOSE_Config_Types_m,     only: MOSE_sim => obj_sim_param
     use ICE_Config_Types_m,      only: ICE_sim => obj_sim_param
+    use IGLOO_module,            only: obj_IGLOO
+    use IGLOO_Mod_Step,          only: time_accurate
     implicit none
-    character(len=:), allocatable :: why
+    type(obj_IGLOO), intent(inout) :: IGLOO
+    real(R8),        intent(in)    :: time
+    character(len=:), allocatable :: why, lost
     logical :: iceRe
     integer :: c
 
@@ -274,21 +302,75 @@ contains
     if ( hydra_MI2_obj%run_ICE ) iceRe = .not. ICE_sim%newrun
     if ( (MOSE_sim%newrun .and. .not. iceRe) .or. all( hydra_MI2_obj%IGLOO_coupling == IGLOO_NONE ) ) return
 
+    ! a time-accurate IGLOO goes on with the parcels saved with the gas field
+    if ( time_accurate(IGLOO) ) then
+      lost = 'MOSE does not continue the run of its field (a new run, or counters not resumed)'
+      if ( MOSE_continues ) call Restore_Population( IGLOO, time, lost )
+      if ( len(lost) == 0 ) return
+    endif
+
     call Timed_Cycle( hydra_MI2_obj%IGLOO_coupling, 'IGLOO', c, why )
     if ( c > 0 ) then
-      write(*,'(A,I0,A)') ' [ERROR] MI2: newrun = false with IGLOO, and IGLOO iterates in cycle ', c, ', a time-'// &
-        'accurate cycle: '//why//'. IGLOO keeps no parcels and no sources from one run to the next, so it would start '// &
-        'empty on the restored fields, and a cold IGLOO start does not continue a time-accurate run. To go on from '// &
-        'these fields, start a new run from them: '//Way_Out()
+      if ( time_accurate(IGLOO) ) then
+        write(*,'(A,I0,A)') ' [ERROR] MI2: newrun = false with a time-accurate IGLOO, and its population is not read '// &
+          'back: '//lost//'. IGLOO iterates in cycle ', c, ', a time-accurate cycle: '//why//'. Without its parcels '// &
+          'IGLOO would not continue the restored run. To go on from these fields, start a new run from them: '//Way_Out()
+      else
+        write(*,'(A,I0,A)') ' [ERROR] MI2: newrun = false with IGLOO, and IGLOO iterates in cycle ', c, ', a time-'// &
+          'accurate cycle: '//why//'. IGLOO keeps no parcels and no sources from one run to the next, so it would start '// &
+          'empty on the restored fields, and a cold IGLOO start does not continue a time-accurate run. To go on from '// &
+          'these fields, start a new run from them: '//Way_Out()
+      endif
       error stop 1
     endif
 
     write(*,*)
-    write(*,'(A)') ' [WARNING] MI2: newrun = false with IGLOO: IGLOO keeps no parcels and no sources from one run '// &
-      'to the next, so it starts empty on the restored fields: a new IGLOO start. '//NOT_CONTINUED
+    if ( time_accurate(IGLOO) ) then
+      write(*,'(A)') ' [WARNING] MI2: newrun = false with a time-accurate IGLOO, and its population is not read back: '// &
+        lost//'. IGLOO starts from its initial population on the restored fields: a new IGLOO start. '//NOT_CONTINUED
+    else
+      write(*,'(A)') ' [WARNING] MI2: newrun = false with IGLOO: IGLOO keeps no parcels and no sources from one run '// &
+        'to the next, so it starts empty on the restored fields: a new IGLOO start. '//NOT_CONTINUED
+    endif
     write(*,*)
 
   end subroutine Check_IGLOO_Restart
+
+
+  !> A time-accurate IGLOO's population read back from Population_File (read_population), at the gas's restored time
+  !  [s]: lost = '' when it is, else why not (missing, not a file IGLOO reads, of another time).
+  subroutine Restore_Population ( IGLOO, time, lost )
+    use IGLOO_module,   only: obj_IGLOO
+    use IGLOO_Mod_Step, only: read_population
+    implicit none
+    type(obj_IGLOO),               intent(inout) :: IGLOO
+    real(R8),                      intent(in)    :: time
+    character(len=:), allocatable, intent(inout) :: lost
+    character(len=:), allocatable :: why
+    character(len=128) :: at
+    logical  :: there
+    real(R8) :: tPop
+
+    inquire( file=Population_File(), exist=there )
+    if ( .not. there ) then
+      lost = Population_File()//' is missing (MI2 writes it with every field of MOSE a restart reads, and at the end of '// &
+             'a run)'
+      return
+    endif
+    call read_population( IGLOO, Population_File(), tPop, why )
+    if ( len(why) > 0 ) then
+      lost = Population_File()//': '//why
+      return
+    endif
+    if ( abs(tPop - time) > 1.e-12_R8*max(abs(tPop), abs(time)) ) then
+      write(at,'(2(A,ES23.15),A)') ' (t = ', tPop, ' s) is not of the gas field restored (t = ', time, ' s)'
+      lost = Population_File()//trim(at)
+      return
+    endif
+    lost = ''
+    write(*,'(A,ES23.15,A)') ' [MI2] IGLOO restarts with its population from '//Population_File()//' (t = ', tPop, ' s)'
+
+  end subroutine Restore_Population
 
 
   !> ICE restarts and its hand-off cannot be used (why): the first MOSE block runs without ICE's source. Stop when a
@@ -490,6 +572,44 @@ contains
   end subroutine Write_Relaxation
 
 
+  !> After a coupling step IGLOO shared: when MOSE has just written its field (the one a restart reads, so not the
+  !  numbered ones of sol-overwrite = false), IGLOO's population goes with it, at the gas's time [s].
+  subroutine Save_Population_If_Field_Current ( IGLOO, time )
+    use MOSE_Config_Types_m, only: MOSE_sim => obj_sim_param, MOSE_io => obj_io
+    use IGLOO_module,        only: obj_IGLOO
+    implicit none
+    type(obj_IGLOO), intent(inout) :: IGLOO
+    real(R8),        intent(in)    :: time
+
+    if ( MOSE_fieldIter == MOSE_sim%iter_general .and. MOSE_io%sol_overwrite ) call Write_Population( IGLOO, time )
+
+  end subroutine Save_Population_If_Field_Current
+
+
+  !> A time-accurate IGLOO's population to Population_File at the gas's time [s] (write_population): to <file>.part,
+  !  then renamed, so that a run killed during the write keeps the population it had. Nothing for a steady IGLOO.
+  subroutine Write_Population ( IGLOO, time )
+    use, intrinsic :: iso_c_binding, only: c_null_char
+    use IGLOO_module,   only: obj_IGLOO
+    use IGLOO_Mod_Step, only: time_accurate, IGLOO_write_population => write_population
+    implicit none
+    type(obj_IGLOO), intent(inout) :: IGLOO
+    real(R8),        intent(in)    :: time
+    character(len=:), allocatable :: f
+    integer :: err
+
+    if ( .not. time_accurate(IGLOO) ) return
+    f = Population_File()
+    call IGLOO_write_population( IGLOO, f//'.part', time )
+    err = c_rename( f//'.part'//c_null_char, f//c_null_char )
+    if ( err /= 0 ) then
+      write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'
+      error stop 1
+    endif
+
+  end subroutine Write_Population
+
+
   !> At the end of a coupling step with ICE: when both fields on disk are of this step's end, ICE's hand-off goes with
   !  them, so that a run stopped later restarts from here. With sol-overwrite = false a restart reads the unnumbered
   !  fields of the last end of a run, which the hand-off of that end matches: no hand-off of the numbered outputs.
@@ -555,6 +675,17 @@ contains
     f = 'OUTPUT/'//trim(MOSE_phase_prefix)//'igloo-relaxation.bin'
 
   end function Relaxation_File
+
+
+  !> The file of a time-accurate IGLOO's population (write_population), beside MOSE's field.
+  function Population_File () result(f)
+    use IGLOO_variables, only: IGLOO_phase_prefix
+    implicit none
+    character(len=:), allocatable :: f
+
+    f = 'OUTPUT/'//trim(IGLOO_phase_prefix)//'population.bin'
+
+  end function Population_File
 
 
   !> What ICE's last coupling step hands the gas and leaves for its next step, kept for a restart: the source of its

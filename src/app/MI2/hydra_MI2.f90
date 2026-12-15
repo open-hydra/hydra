@@ -45,7 +45,9 @@ program hydra_MI2_program
                                      Last_Stage_Weight, Set_IGLOO_Clock, ICE_Shares, IGLOO_Shares, Stage_Weight
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
-                                     Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
+                                     Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation, &
+                                     Check_IGLOO_Restart, Remove_Stale_Population, Save_Population_If_Field_Current, &
+                                     Write_Population
   use hydraMI2_Report,         only: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
                                      Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources, &
                                      Report_Parcels
@@ -224,6 +226,8 @@ contains
       call Set_IGLOO_Clock( IGLOO_time_accurate(IGLOO) )
       call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )
+      ! a restart: a time-accurate IGLOO's population read back, or IGLOO's restart rule
+      call Check_IGLOO_Restart( IGLOO, MOSE_simulation%domain(1)%time )
       ! a MOSE restart: the under-relaxation store of its gas field, or the first source taken whole
       call Restore_Relaxation()
     endif
@@ -242,6 +246,7 @@ contains
     ! past every set-up refusal: a new ICE run drops the hand-off an earlier run left
     call Remove_Stale_Handoff()
     call Remove_Stale_Relaxation()
+    if ( hydra_MI2_obj%run_IGLOO ) call Remove_Stale_Population( IGLOO )
 
   end subroutine Setup_Solvers
 
@@ -302,8 +307,10 @@ contains
       ! MOSE's postprocess reads input.ini again at its own interval
       call Check_MOSE_Level1_Iter()
       call Note_Outputs()
-      ! the field MOSE has just written, if any, takes IGLOO's under-relaxation store with it
+      ! the field MOSE has just written, if any, takes IGLOO's under-relaxation store with it, and a time-accurate
+      ! IGLOO's population (a cycle where it does not take the step)
       if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
+      if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO, MOSE_simulation%domain(1)%time )
     enddo
 
     ! a common output: MOSE's solution of the step's end, the state its own output would have written; not after a
@@ -355,7 +362,8 @@ contains
 
   !> A common output's MOSE solution, after MOSE's iterations: written as MOSE writes an output of its own on its finest
   !  grid, unless that state is on disk already, its end-of-run output follows, or MOSE steps a coarse level; then
-  !  noted, with IGLOO's under-relaxation store when it is the field a restart reads.
+  !  noted, with IGLOO's under-relaxation store and a time-accurate IGLOO's population when it is the field a restart
+  !  reads.
   subroutine MOSE_Step_Output()
     implicit none
 
@@ -363,6 +371,7 @@ contains
     call Write_MOSE_Output( MOSE_simulation )
     call Note_Outputs()
     if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
+    if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO, MOSE_simulation%domain(1)%time )
 
   end subroutine MOSE_Step_Output
 
@@ -552,14 +561,19 @@ contains
       call Shared_IGLOO_Output()
     endif
     if ( hydra_MI2_obj%run_ICE ) call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
+    ! the population follows every write of MOSE's restart field, whatever [HYDRA-IO] sol-diter says
+    if ( withIGLOO ) call Save_Population_If_Field_Current( IGLOO, MOSE_simulation%domain(1)%time )
 
   end subroutine Advance_Together
 
 
-  !> A time-accurate IGLOO's output at a common output of the shared steps ([HYDRA-IO] sol-diter, sol-dtime): none while
-  !  IGLOO shares no step (Check_Shared_Cycles refuses it); the place where that output is requested.
+  !> A time-accurate IGLOO's output at a common output of the shared steps ([HYDRA-IO] sol-diter, sol-dtime), in a step
+  !  it took: its grid file, the last stage's source (writeout's time-accurate branch, untagged). Its population is not
+  !  written here: it follows every write of MOSE's restart field (Save_Population_If_Field_Current).
   subroutine Shared_IGLOO_Output()
     implicit none
+
+    if ( IGLOO_Shares( n_cycle ) ) call IGLOO%writeout()
 
   end subroutine Shared_IGLOO_Output
 
@@ -747,6 +761,9 @@ contains
       call MOSE%postprocess( MOSE_simulation )
     endif
     if ( hydra_MI2_obj%run_IGLOO ) call Write_Relaxation()
+    ! a time-accurate IGLOO's parcels, with the gas field MOSE has just written
+    if ( hydra_MI2_obj%run_IGLOO .and. .not. Made_No_Iteration('MOSE') ) &
+      call Write_Population( IGLOO, MOSE_simulation%domain(1)%time )
     if ( hydra_MI2_obj%run_ICE ) then
       ICE_obj_sim_param%TODO = 3
       if ( Made_No_Iteration('ICE') ) then
@@ -755,6 +772,10 @@ contains
         call ICE%postprocess( ICE_simulation )
       endif
       call Write_ICE_Exchange( ICE_simulation, ICE_src%ready, MOSE_obj_sim_param%iter_general )
+    endif
+    ! a time-accurate IGLOO makes no sweep: its grid file, the last stage's source, at the run's end (D5)
+    if ( IGLOO_src%ready ) then
+      if ( IGLOO_time_accurate(IGLOO) ) call IGLOO%writeout()
     endif
     ! IGLOO's last sweep is not on disk, or carries a non-last tag, when the sweeps after it were not made (input.ini
     ! read again, or the run ended before them)
