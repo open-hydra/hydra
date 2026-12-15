@@ -34,7 +34,7 @@ module hydraMI2_Shared_Step
   private
 
   public :: Shares_Step, ICE_Shares, IGLOO_Shares, Set_IGLOO_Clock, Check_Shared_Cycles, Align_Clocks, Set_Shared_Step
-  public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight, Stage_Weight, Align_IGLOO_Clock, iglooClock
+  public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight, Stage_Weight, Align_IGLOO_Clock, iglooClock, Step_Group
 
   !> The two clocks agree, and the end of the run is reached, to this part of the time.
   real(R8), parameter :: TOL_TIME = 1.e-12_R8
@@ -115,6 +115,74 @@ contains
     if ( MOSE_time_scheme%n_RK /= ICE_Stages() ) Step_Stages = 1
 
   end function Step_Stages
+
+
+  !> The solvers that take the steps of cycle c together, as the messages name them.
+  function Step_Group ( c ) result( group )
+    implicit none
+    integer, intent(in) :: c
+    character(len=:), allocatable :: group
+
+    if ( ICE_Shares( c ) .and. IGLOO_Shares( c ) ) then
+      group = 'MOSE, ICE and IGLOO'
+    elseif ( ICE_Shares( c ) ) then
+      group = 'MOSE and ICE'
+    else
+      group = 'MOSE and IGLOO'
+    endif
+
+  end function Step_Group
+
+
+  !> A cycle MOSE, ICE and a time-accurate IGLOO share: ICE at MOSE's stages, and a step that bounds ICE's load.
+  subroutine Check_Three_Way ( c )
+    use MOSE_Config_Types_m, only: MOSE_time_scheme => obj_time_scheme
+    use ICE_Config_Types_m,  only: ICE_time_scheme  => obj_time_scheme
+    implicit none
+    integer, intent(in) :: c
+    character(len=12) :: cyc
+
+    if ( .not. (ICE_Shares( c ) .and. IGLOO_Shares( c )) ) return
+    write(cyc,'(I0)') c
+    if ( ICE_Stages() /= MOSE_time_scheme%n_RK ) then
+      write(*,'(A,I0,A,I0,A)') E_//'cycle '//trim(cyc)//' advances MOSE, ICE and a time-accurate IGLOO together '// &
+        'stage by stage at MOSE''s ', MOSE_time_scheme%n_RK, ' stages, and ICE''s time-scheme has ', ICE_Stages(), &
+        ': a step the three share with different time-schemes is not available. Set the same time-scheme in '// &
+        '[MOSE-Numerics] and [ICE-Numerics]'
+      error stop 1
+    endif
+    if ( .not. ICE_time_scheme%tau_factor > 0._R8 ) then
+      write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE, ICE and a time-accurate IGLOO together, and '// &
+        '[ICE-Numerics] tau-factor = 0: ICE''s step then does not bound the relaxation of its drops, and the step of '// &
+        'the three, which adds the two loads, is not available without it. Set tau-factor > 0 (1 by default)'
+      error stop 1
+    endif
+
+  end subroutine Check_Three_Way
+
+
+  !> The step of MOSE, ICE and IGLOO [s]: 1/dt = 1/(ICE's relaxation step) + 1/(IGLOO's offer), either alone if the other is none.
+  real(R8) function Both_Step ( ICE_domain, iglooOffer )
+    use ICE_Advanced_Types_m, only: ICE_domain_type
+    use ICE_Config_Types_m,   only: ICE_time_scheme => obj_time_scheme
+    use ICE_Mod_Sources,      only: gas_relaxation_step
+    implicit none
+    type(ICE_domain_type), intent(in) :: ICE_domain
+    real(R8),              intent(in) :: iglooOffer
+    real(R8) :: relax, cE
+
+    ! ICE's constant in the step of the three: its tau-factor (each solver's own); r1 would hold IGLOO's for both
+    cE = ICE_time_scheme%tau_factor
+    relax = gas_relaxation_step( ICE_domain, cE )
+    if ( relax >= huge(1._R8) ) then
+      Both_Step = iglooOffer
+    elseif ( iglooOffer >= huge(1._R8) ) then
+      Both_Step = relax
+    else
+      Both_Step = 1._R8/( 1._R8/relax + 1._R8/iglooOffer )
+    endif
+
+  end function Both_Step
 
 
   !> The weight the update of a step of n stages gives the residual of its last stage (Shu-Osher form: euler 1,
@@ -336,9 +404,9 @@ contains
   end subroutine Align_Clocks
 
 
-  !> The step MOSE takes in cycle c with ICE, or with IGLOO, given to each. last: it ends the run, at tEnd
-  !  ([HYDRA-Parameters] time-threshold), where the step is cut. ICE or IGLOO holds the gas already; IGLOO offers the
-  !  step for MOSE's stages.
+  !> The step MOSE takes in cycle c with ICE, with IGLOO, or with both, given to each. last: it ends the run, at tEnd
+  !  ([HYDRA-Parameters] time-threshold), where the step is cut. ICE and IGLOO hold the gas already; IGLOO offers the
+  !  step for MOSE's stages; with both, the step bounds the sum of their loads (Both_Step).
   subroutine Set_Shared_Step ( MOSE_domain, ICE_simulation, IGLOO, c, tEnd, last )
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
@@ -356,7 +424,7 @@ contains
     real(R8),                  intent(in)    :: tEnd
     logical,                   intent(out)   :: last
     character(len=:), allocatable :: why
-    real(R8) :: dt, offer
+    real(R8) :: dt, offer, iglooOffer
 
     ! MOSE counts its iteration before it computes its step (the CFL ramp)
     MOSE_domain%iter     = MOSE_domain%iter + 1
@@ -365,20 +433,25 @@ contains
     MOSE_domain%iter     = MOSE_domain%iter - 1
 
     dt = MOSE_domain%dtglobal
-    if ( ICE_Shares(c) )   dt = min( dt, next_step( ICE_simulation%domain(1) ) )
     offer = huge(1._R8)
+    if ( ICE_Shares(c) ) then
+      offer = next_step( ICE_simulation%domain(1) )
+      dt = min( dt, offer )
+    endif
     if ( IGLOO_Shares(c) ) then
-      offer = IGLOO_next_step( IGLOO, Step_Stages(c) )
+      call Check_Three_Way( c )
+      iglooOffer = IGLOO_next_step( IGLOO, Step_Stages(c) )
+      offer = min( offer, iglooOffer )
+      if ( ICE_Shares(c) ) offer = min( offer, Both_Step( ICE_simulation%domain(1), iglooOffer ) )
       dt = min( dt, offer )
     endif
     if ( .not. (dt > 0._R8 .and. ieee_is_finite(dt)) ) then
-      write(*,'(A,ES15.7,A)') E_//'the time step of MOSE and '//trim(merge('ICE  ', 'IGLOO', ICE_Shares(c)))//' is ', &
-        dt, ' s'
+      write(*,'(A,ES15.7,A)') E_//'the time step of '//Step_Group(c)//' is ', dt, ' s'
       error stop 1
     endif
 
     last = MOSE_domain%time + dt >= tEnd*(1._R8 - TOL_TIME)
-    ! the end of the run, never past IGLOO's offer: a last step short of tEnd by TOL_TIME tEnd still ends the run
+    ! the end of the run, never past an offer: a last step short of tEnd by TOL_TIME tEnd still ends the run
     if ( last ) dt = min( tEnd - MOSE_domain%time, offer )
 
     MOSE_domain%dtglobal = dt
