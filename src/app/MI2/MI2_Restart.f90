@@ -252,6 +252,10 @@ contains
     integer :: u
 
     if ( .not. MOSE_sim%newrun .or. .not. time_accurate(IGLOO) ) return
+    ! and the temporary file of a write that did not finish
+    inquire( file=Population_File()//'.part', exist=there )
+    if ( there ) open( newunit=u, file=Population_File()//'.part', status='old' )
+    if ( there ) close( u, status='delete' )
     inquire( file=Population_File(), exist=there )
     if ( .not. there ) return
     open( newunit=u, file=Population_File(), status='old' )

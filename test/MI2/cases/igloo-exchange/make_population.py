@@ -4,7 +4,7 @@ centre, into <case-dir>/INPUT/part-population.txt.
 
 The parcel of a cell holds `loading` times the gas mass of the cell (INPUT/gas-ic.tec) in particles of diameter dp at
 the material density of INPUT/part-properties.dat; velocity up along x and temperature Tp. Defaults: [igloo-exchange] of
-<case-dir>/input.ini. Line format (brief 4.5): material x y z u v w T d N."""
+<case-dir>/input.ini. Line format: material x y z u v w T d N."""
 import math
 import os
 import re

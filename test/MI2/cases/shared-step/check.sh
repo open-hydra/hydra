@@ -27,7 +27,7 @@
 #                   sol-diter), the copy taken while the run is held after that write: in a cycle MOSE shares with
 #                   IGLOO, the run in one go's field and population; in a cycle where the time-accurate IGLOO is
 #                   frozen (MOSE alone, or MOSE and ICE together), the population of the field's time is on disk
-#                   and IGLOO restarts with it
+#                   and IGLOO restarts with it; a new run removes an earlier run's population and its temporary file
 #   igloo refuse  : one clock, one MOSE iteration per step, the source mode, no under-relaxation, no channel with an
 #                   IGLOO end; a restart without the population, or with one of another time
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
@@ -243,8 +243,8 @@ key "$d" HYDRA-Parameters N-coupling '1 1'; key "$d" HYDRA-Parameters MOSE-iter 
 go "$d"
 
 # --- igloo order ----------------------------------------------------------------------------------------------------
-# IGLOO's step binds (MOSE's is 3.75e-6 s): the step-tolerance that makes IGLOO offer 3.2e-6/n s on the initial state
-# (derive_hydra.py), then 2^(p+1) times smaller per halving
+# IGLOO's step binds (MOSE's is 3.75e-6 s): the step-tolerance that makes IGLOO offer 3.2e-6/n s on the initial state,
+# then 2^(p+1) times smaller per halving
 for scheme in euler RK2 RK3; do
   for what in drag both; do
     for n in 1 2 4; do
@@ -295,11 +295,12 @@ judge "igloo restart" same "$one" "$two" gas-field.tec part-population.bin
 # MOSE's field) the reader stops reading, so the run blocks within a pipe's worth of log (64 KiB: MOSE stood 3 to 81
 # steps past the write, measured, of the 300 to the next write, whatever the host's speed); the run is then stopped
 # (SIGSTOP), <dir> copied to <copy> with that write's restart files, and let go to its end. The claims read the copy's
-# iteration.
+# iteration. A fourth argument keep: the run starts in the OUTPUT/ there is.
 held() {
   local pid s
   rm -f "$1/held" "$1/go" "$1/solver.pid"
-  (cd "$1" && rm -rf OUTPUT && mkdir OUTPUT && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
+  (cd "$1" && { [ "$4" = keep ] || { rm -rf OUTPUT && mkdir OUTPUT; }; } && ls INPUT/*phase.txt > filelist.txt \
+     && ulimit -s unlimited \
      && { KMP_STACKSIZE=100M "$exe" 2>&1 & echo $! > solver.pid; wait $!; } \
      | awk -v m="$3" '{print; fflush()} !h && index($0, m) {h = 1; system("touch held; n=0; until [ -f go ] || [ $n -ge 6000 ]; do sleep 0.05; n=$((n+1)); done")}' \
      > run.log) &
@@ -362,6 +363,14 @@ frozen() {  # frozen <ice|alone> <own|common>
     cmp -s <(tail -c +21 "$d-restart/population-at-copy") <(tail -c +21 "$d/OUTPUT/part-population.bin")
 }
 frozen ice own; frozen ice common; frozen alone own; frozen alone common
+# a new run in an OUTPUT/ of an earlier run removes its population and the temporary file of a write it did not finish,
+# before its first step (the copy, at step 2, holds no population of the new run: no field written yet)
+d=$(alongside igloo-stale 20); go "$d"
+printf x > "$d/OUTPUT/part-population.bin.part"
+held "$d" "$d-start" ' [MI2-report] cycle 1 step 2 ' keep
+expect "igloo stale: a new run removes the population of an earlier run" \
+  grep -q 'part-population.bin of an earlier run removed' "$d/run.log"
+expect "igloo stale: and the temporary file of a write it did not finish" [ ! -e "$d-start/OUTPUT/part-population.bin.part" ]
 
 # --- igloo refuse ---------------------------------------------------------------------------------------------------
 d=$(alongside igloo-one-clock 5); key "$d" MOSE-Numerics time-accurate false

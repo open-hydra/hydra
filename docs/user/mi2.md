@@ -381,15 +381,19 @@ RK2, three with RK3: IGLOO has no time scheme of its own):
 3. At each stage IGLOO receives the gas of the stage's state and takes its stage; MOSE then takes its own with IGLOO's
    rates of that stage. After the last stage IGLOO's parcels meet the boundaries.
 
-The two weigh each stage's rates alike, so over each step the gas receives what the parcels lose, and the coupled step
-has the order of MOSE's scheme ([measured](../vv/mi2-time.md#mose-and-a-time-accurate-igloo)). The schedule says
+The two weigh each stage's rates alike, so over each step the gas receives what the parcels lose, away from the
+boundaries: the parcels that leave the domain in a step take their mass, momentum and energy out of the two, and a wall
+that reflects a parcel takes twice its normal momentum; the report lines print neither. The coupled step has the order
+of MOSE's scheme ([measured](../vv/mi2-time.md#mose-and-a-time-accurate-igloo)). The schedule says
 `MOSE and IGLOO share each time step, stage by stage (<n> stages)`.
 
 A cycle in which a time-accurate IGLOO iterates needs MOSE time-accurate (one clock), `IGLOO-coupling = sources`,
 `MOSE-iter = 1`, `relaxation = false`, MOSE without Strang splitting of its chemistry, without multirate stepping and
 with no multigrid cycle (MOSE refuses the last two itself under hydra), no `[MI2-Channels]` channel with an IGLOO end
 (a time-accurate IGLOO takes no imported rate), and ICE not iterating in it. A run without one of them stops at set-up
-with a message. ICE may share MOSE's steps in other cycles. A steady IGLOO beside a time-accurate MOSE runs as before.
+with a message; one with `[MI2-Channels]` channels that have no IGLOO end stops at the first step such a cycle takes
+(a channel hands the gas its amounts between the solvers' steps). ICE may share MOSE's steps in other cycles. A steady
+IGLOO beside a time-accurate MOSE runs as before.
 
 IGLOO writes its grid file (the source of its last stage) at each common output of `[HYDRA-IO] sol-diter` and
 `sol-dtime` and at the end of the run, untagged: each write replaces the last. Its population goes with every write of
@@ -881,7 +885,7 @@ interior cells):
 | `gas-momentum` | gas momentum before and after the block (3 + 3) |
 | `gas-energy` | gas total energy before and after the block |
 | `igloo-to-gas` | IGLOO's force (3), energy rate, mass rate on the gas (source coupling); in a step a time-accurate IGLOO shares, each stage's rates weighed as MOSE's update weighs them, and IGLOO's relaxation time last |
-| `igloo-parcels` | a step a time-accurate IGLOO shares: the mass, momentum (3) and energy (IGLOO's datum) of its parcels in flight at the start and at the end of the step |
+| `igloo-parcels` | a step a time-accurate IGLOO shares: the mass, momentum (3) and energy (IGLOO's datum) of its parcels in flight at the start and at the end of the step; the parcels that leave in the step and the momentum walls take in reflections are not in it |
 | `ice-to-gas` | ICE's force (3), energy rate, and the range of its relaxation time |
 | `ice-to-gas-mass` | ICE's mass rate on the gas (a converting material) |
 | `ice-removed-stored` | what ICE's burn-out removals still hold for the gas: mass, momentum (3), energy |
