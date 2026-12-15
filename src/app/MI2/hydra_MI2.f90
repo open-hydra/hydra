@@ -624,8 +624,8 @@ contains
 
 
   !> The shared step stage by stage (hydraMI2_Shared_Step): with ICE under the same RK2 or RK3, with a time-accurate
-  !  IGLOO at MOSE's stages (1, 2 or 3). At each stage the condensed solver receives the gas of the stage's state and
-  !  takes its stage, then MOSE takes its own with that solver's exchange of that stage. The drops that burn out leave
+  !  IGLOO at MOSE's stages (1, 2 or 3), or with both at MOSE's stages. At each stage the condensed solvers receive the
+  !  gas of the stage's state and take their stages, then MOSE takes its own with their exchanges. The drops that burn out leave
   !  after ICE's last stage, and the gas receives them in its last; IGLOO's parcels meet the boundaries after its last
   !  stage. ICE's stored removals reach the gas in the last stage whichever solver shares the step. iglooStep: what
   !  IGLOO's stages handed the gas, weighed as the update weighs them (Stage_Weight).

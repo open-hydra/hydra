@@ -519,7 +519,7 @@ contains
   end subroutine Check_ICE_Grid_Levels
 
 
-  !> After every solver's setup: a cycle that cannot advance MOSE and ICE together in physical time, and the Eulerian
+  !> After every solver's setup: a cycle that cannot advance MOSE and ICE (and IGLOO) together in physical time, and the Eulerian
   !  coupling of an IGLOO material that converts, are refused; a material both
   !  condensed solvers run and burn with two models is warned about.
   subroutine Check_Coupled_Inputs ( IGLOO )

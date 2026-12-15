@@ -1,5 +1,5 @@
-!> MOSE advanced together in physical time with ICE, or with a time-accurate IGLOO: in a cycle that runs MOSE and one
-!  of them, both time-accurate, each coupling step is one time step that the two take together.
+!> MOSE advanced together in physical time with ICE, with a time-accurate IGLOO, or with both: in a cycle that
+!  runs them, all time-accurate, each coupling step is one time step that they take together.
 !
 !    1. ICE receives the gas at t
 !    2. the step dt is the smaller of MOSE's and ICE's, and ICE's (next_step) is short enough for the gas to relax to
@@ -24,7 +24,11 @@
 !  A time-accurate IGLOO ([IGLOO-Numerics] time-accurate, read through IGLOO_Mod_Step) takes the step stage by stage
 !  at MOSE's stages, 1, 2 or 3 (it has no time scheme of its own): at each stage IGLOO receives the gas of the stage's
 !  state and takes its stage, then MOSE takes its own with IGLOO's rates of that stage. Its parcels meet the
-!  boundaries after its last stage. ICE and IGLOO do not share one step (ICE's rules refuse such a cycle).
+!  boundaries after its last stage.
+!
+!  ICE and a time-accurate IGLOO share the step with MOSE together when ICE's time-scheme is MOSE's: at each stage
+!  both receive the same gas and take their stages, and MOSE takes its own with both exchanges; the step bounds the sum
+!  of the two loads (Both_Step). A steady IGLOO iterating there is refused.
 !
 !  This module holds the rules of such a cycle and the step; the sequence is in hydra_MI2 (Advance_Together).
 module hydraMI2_Shared_Step
@@ -103,9 +107,9 @@ contains
   end subroutine Set_IGLOO_Clock
 
 
-  !> The stages a shared step of cycle c takes together: with IGLOO, MOSE's (IGLOO has no time scheme of its own); with
-  !  ICE, those of the time-scheme MOSE and ICE share, 1 when theirs differ (each then takes its own stages in its step,
-  !  and the coupling is first order).
+  !> The stages a shared step of cycle c takes together: with IGLOO, MOSE's (IGLOO has no time scheme of its own; with
+  !  ICE too, ICE's must be the same, Check_Three_Way); with ICE, those of the time-scheme MOSE and ICE share, 1 when
+  !  theirs differ (each then takes its own stages in its step, and the coupling is first order).
   integer function Step_Stages ( c )
     use MOSE_Config_Types_m, only: MOSE_time_scheme => obj_time_scheme
     implicit none
@@ -262,13 +266,15 @@ contains
         error stop 1
       endif
       if ( hydra_MI2_obj%run_IGLOO ) then
-        if ( hydra_MI2_obj%IGLOO_coupling(c) /= IGLOO_NONE ) then
+        if ( hydra_MI2_obj%IGLOO_coupling(c) /= IGLOO_NONE .and. .not. IGLOO_Shares(c) ) then
           write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together in physical time, and IGLOO '// &
-            'iterates in it too: a step the three share is not available. Set IGLOO-coupling = none there, or '// &
-            'advance MOSE and ICE in separate cycles'
+            'iterates in it too: a step the three share is not available with a steady IGLOO ([IGLOO-Numerics] '// &
+            'time-accurate = false). Set IGLOO-coupling = none there, make IGLOO time-accurate, or advance MOSE and '// &
+            'ICE in separate cycles'
           error stop 1
         endif
       endif
+      call Check_Three_Way( c )
       if ( MOSE_time_scheme%n_RK /= ICE_Stages() .and. .not. noted ) then
         write(*,'(A)') ' [MI2] cycle '//trim(cyc)//' advances MOSE and ICE together in physical time with different '// &
           'time-schemes: each takes its own stages in the step, and the coupling is first order. The same RK2 or RK3 '// &
@@ -295,7 +301,7 @@ contains
 
   !> What a time-accurate IGLOO needs in each cycle in which it iterates: MOSE time-accurate (one clock), the source
   !  mode, one MOSE iteration per coupling step, and none of what a step taken stage by stage cannot carry. A cycle in
-  !  which ICE shares the step too is refused by ICE's rules (Check_Shared_Cycles).
+  !  which ICE shares the step too takes ICE's rules as well (Check_Shared_Cycles, Check_Three_Way).
   subroutine Check_IGLOO_Cycles ()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE, IGLOO_SOURCES
