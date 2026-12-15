@@ -734,10 +734,11 @@ Each solver writes its solutions at its own interval (`[MOSE-IO]`, `[ICE-IO]` `s
 end-of-run output. `[HYDRA-IO]` adds the outputs the solvers write together:
 
 - In the cycles that do not share their steps (IGLOO sweeps there), `sol-dcoupling = K`: at the end of every K-th
-  coupling step of the run, counted over its cycles, MOSE, ICE and IGLOO write their solutions. With `N-coupling = 1 5
-  20 20` and K = 15 that is the 9th step of cycle 3, the 4th and the 19th of cycle 4. A solver whose solution of that
-  state is already written (its own interval fell on the step's end, or it has not iterated since) writes nothing more,
-  nor does a solver whose end-of-run output follows; MOSE writes no common output while it steps a coarse level. A
+  coupling step of the run, counted over its cycles, MOSE and ICE write their solutions, and IGLOO its files if it sweeps
+  in that step. With `N-coupling = 1 5 20 20` and K = 15 that is the 9th step of cycle 3, the 4th and the 19th of
+  cycle 4. A solver whose solution of that state is already written (its own interval fell on the step's end, or it has
+  not iterated since) writes nothing more, nor does a solver whose end-of-run output follows; MOSE writes no common
+  output while it steps a coarse level. A
   multiple of K that falls in a cycle where MOSE and ICE share their steps writes nothing: `sol-diter` and `sol-dtime`
   time those cycles.
 - IGLOO writes its particle and grid files only at those steps, at the end of each cycle in which it sweeps, and at its
