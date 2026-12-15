@@ -504,9 +504,12 @@ contains
           f([LOST, LOST+KINDS],i,j,k) = f([LOST, LOST+KINDS],i,j,k) + (1._R8 - f([NOW, NOW+KINDS],i,j,k))*dt
           f(TIME,i,j,k) = f(TIME,i,j,k) + dt
           if (any(f([NOW, NOW+KINDS],i,j,k) < 1._R8)) nLawLimited = nLawLimited + 1
-          if (f(NOW,i,j,k) < 1._R8 .and. Others_Ask( n, b, i, j, k )) then
-            nKeptShort = nKeptShort + 1
-            if (f(NOW+KINDS,i,j,k) > 0._R8) nKeptShortServed = nKeptShortServed + 1
+          ! the other kind is looked at only where the kept got less than they asked
+          if (f(NOW,i,j,k) < 1._R8) then
+            if (Others_Ask( n, b, i, j, k )) then
+              nKeptShort = nKeptShort + 1
+              if (f(NOW+KINDS,i,j,k) > 0._R8) nKeptShortServed = nKeptShortServed + 1
+            endif
           endif
         enddo; enddo; enddo
         end associate

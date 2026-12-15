@@ -11,8 +11,8 @@
       the run says that the gas limited the channels. limit-two: b, absorbed, is a mass IGLOO holds already, so the gas
       gives it first and a only what b leaves: where b gets less than it asked, a gets nothing. This holds per
       (species, cell, iteration), not per block, whose totals mix the iterations a cell was short in with those it was
-      not (the most of b short in a block after the first goes from 0.02 to 0.98 when MOSE's cfl moves by 1e-12, with
-      either FLINT inversion): the run counts them
+      not (the most of b short in a block after the first goes from 0.02 to 0.98 when MOSE's cfl moves by a few 1e-12;
+      0.02 to 0.82 with FLINT 2.1.0): the run counts them
 """
 import os
 import re

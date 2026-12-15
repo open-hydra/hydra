@@ -33,8 +33,8 @@ the differences of successive runs, which shrink by $2^p$.
 
 With heat, the cloud holds 0.01 of the gas's mass, so that the gas stays between two nodes of its thermo table: its
 $h(T)$ is a broken line with a kink at every kelvin, its temperature the exact inverse of it, and a step that crosses
-a node loses an order. The drops' table has one $c_p$. RK2 takes drops of 20 µm at 300 K; RK3 takes drops of 5 µm at
-390 K, whose faster heating ($\lambda\Delta t = 1.2\times10^{-2}$ against $8\times10^{-4}$, with
+a node loses an order. The drops' table has one $c_p$. RK2 takes drops of 20 µm at 300 K; RK3 takes drops of 4 µm at
+390 K, whose faster heating ($\lambda\Delta t = 2\times10^{-2}$ against $8\times10^{-4}$, with
 $\lambda = 12k/(\rho_p c_{p,p} d^2)$) makes its error in the drop temperature a thousand times the round-off; with 20 µm
 drops it is lost in it one halving finer.
 
@@ -44,8 +44,8 @@ drops it is lost in it one halving finer.
 | RK2 | Slip, drag and heat | $3.07\times10^{-7}$ | $7.67\times10^{-8}$ | 4.006 | 2 |
 | RK2 | Drop temperature | $5.23\times10^{-7}$ | $1.31\times10^{-7}$ | 4.001 | 2 |
 | RK3 | Slip, drag only | $7.26\times10^{-10}$ | $9.06\times10^{-11}$ | 8.01 | 3 |
-| RK3 | Slip, drag and heat | $1.55\times10^{-7}$ | $1.89\times10^{-8}$ | 8.18 | 3 |
-| RK3 | Drop temperature | $2.42\times10^{-7}$ | $3.01\times10^{-8}$ | 8.04 | 3 |
+| RK3 | Slip, drag and heat | $5.14\times10^{-8}$ | $6.21\times10^{-9}$ | 8.28 | 3 |
+| RK3 | Drop temperature | $7.19\times10^{-7}$ | $8.92\times10^{-8}$ | 8.07 | 3 |
 
 Momentum is conserved to $10^{-15}$. The books hold as with euler: the cloud in half the box to $2.1\times10^{-10}$
 (energy); the cloud that burns out, its remnant handed to the gas in the last stage, to $1.6\times10^{-9}$ (RK2) and
