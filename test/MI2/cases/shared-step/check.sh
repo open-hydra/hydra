@@ -459,14 +459,15 @@ for how in alone ice; do
     eval "! grep -q 'cycle 3 step 1 ' '$d/run.log' && \
           grep -q 'IGLOO sat out the steps between.*is not available' '$d/run.log'"
 done
-# a restart from MOSE's field of 100, written in cycle 1 (MOSE alone) before IGLOO's first shared step: no population
-d=$(alongside igloo-before-first '300 60')
+# a restart from MOSE's field of 500, written in cycle 1 (MOSE alone) before IGLOO's first shared step: no population;
+# its next field, at 1000, far past where the hold stops the run (a MOSE-alone step prints little: the pipe holds many)
+d=$(alongside igloo-before-first '1000 60')
 key "$d" HYDRA-Parameters MOSE-iter '1 1'; key "$d" HYDRA-Parameters IGLOO-coupling 'none sources'
-key "$d" MOSE-IO sol-overwrite true; key "$d" MOSE-IO sol-diter 100
-held "$d" "$d-restart" ' [MI2-report] cycle 1 step 111 '
+key "$d" MOSE-IO sol-overwrite true; key "$d" MOSE-IO sol-diter 500
+held "$d" "$d-restart" ' [MI2-report] cycle 1 step 511 '
 i=$(iteration "$d-restart/OUTPUT/gas-field.tec")
-expect "igloo refuse, before IGLOO's first shared step: the copy holds MOSE's field of 100 and no population (found $i)" \
-  eval "[ '$i' = 100 ] && [ ! -e '$d-restart/OUTPUT/part-population.bin' ]"
+expect "igloo refuse, before IGLOO's first shared step: the copy holds MOSE's field of 500 and no population (found $i)" \
+  eval "[ '$i' = 500 ] && [ ! -e '$d-restart/OUTPUT/part-population.bin' ]"
 key "$d-restart" MOSE-Parameters newrun false
 again "$d-restart" run2.log 'first shared step has none' \
   "igloo refuse: a restart from a field written before IGLOO's first shared step"
