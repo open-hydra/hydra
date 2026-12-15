@@ -106,6 +106,21 @@ contains
   end subroutine Release_Unused_Keys
 
 
+  !> The key was given in a reading of input.ini (the registry's is_set, which a later reading without it keeps).
+  logical function Key_Given(section, name) result(given)
+    use hydra_Input_Registry, only: reg
+    implicit none
+    character(len=*), intent(in) :: section, name
+    integer :: i
+
+    given = .false.
+    do i = 1, reg%size
+      if (reg%params(i)%section == section .and. reg%params(i)%name == name) given = reg%params(i)%is_set
+    enddo
+
+  end function Key_Given
+
+
   !> Allocate the MI2 arrays at the length the file carries and record whether each key is present.
   subroutine Scan_Ini_MI2(fini)
     use Finer, only: file_ini
@@ -185,6 +200,14 @@ contains
     else
       ! relaxation off: coefficient 1
       o%relCoeff = 1._R8
+    endif
+
+    ! --- [HYDRA-IO] sol-dcoupling, sol-diter, sol-dtime: hydra's common outputs when given ---
+    o%dcoupling_given = Key_Given('HYDRA-IO', 'sol-dcoupling')
+    o%diter_given     = Key_Given('HYDRA-IO', 'sol-diter') .or. Key_Given('HYDRA-IO', 'sol-dtime')
+    if ( o%sol_dcoupling <= 0 .or. o%sol_diter <= 0 .or. .not. o%sol_dtime > 0._R8 ) then
+      write(*,'(A)') '[ERROR] HYDRA-IO: sol-dcoupling, sol-diter and sol-dtime must be > 0.'
+      error stop 1
     endif
 
     ! --- cycle-length agreement: every list has one entry per cycle, as MOSE-iter ---
@@ -354,8 +377,46 @@ contains
         call Print_Item('Relaxation of IGLOO''s sources', 'off')
       endif
     endif
+    call Report_Outputs()
 
   end subroutine Report_Schedule
+
+
+  !> The outputs of the run: each solver's own interval, IGLOO's cycle ends and the common outputs of [HYDRA-IO] (an
+  !  item of the Coupling section).
+  subroutine Report_Outputs()
+    use hydra_Config_Types_m,    only: hydra_obj_sim_param
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Shared_Step,    only: Shares_Step
+    use hydra_Mod_Print,         only: Print_Item, Print_More
+    implicit none
+    character(len=:), allocatable :: text
+    character(len=32) :: a
+    integer :: c
+
+    call Print_Item('Outputs', 'each solver at its own interval ([MOSE-IO], [ICE-IO] sol-diter, sol-dtime)')
+    if ( hydra_MI2_obj%run_IGLOO ) call Print_More('IGLOO at the end of each cycle in which it sweeps')
+    if ( hydra_MI2_obj%dcoupling_given ) then
+      write(a,'(I0)') hydra_MI2_obj%sol_dcoupling
+      call Print_More('MOSE, ICE and IGLOO every '//trim(a)//' coupling steps of the run ([HYDRA-IO] sol-dcoupling)')
+    endif
+    if ( .not. hydra_MI2_obj%diter_given ) return
+    if ( .not. any( [( Shares_Step(c), c = 1, size(hydra_obj_sim_param%MOSE_iter) )] ) ) then
+      call Print_More('[HYDRA-IO] sol-diter, sol-dtime time the shared steps only: this run has none')
+      return
+    endif
+    text = 'MOSE and ICE in the shared steps'
+    if ( Key_Given('HYDRA-IO', 'sol-diter') ) then
+      write(a,'(I0)') hydra_MI2_obj%sol_diter
+      text = text//', every '//trim(a)//' MOSE iterations'
+    endif
+    if ( Key_Given('HYDRA-IO', 'sol-dtime') ) then
+      write(a,'(ES10.3)') hydra_MI2_obj%sol_dtime
+      text = text//', every '//trim(adjustl(a))//' s'
+    endif
+    call Print_More(text//' ([HYDRA-IO])')
+
+  end subroutine Report_Outputs
 
 
   ! ---------------------------------------------------------------------------------------------

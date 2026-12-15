@@ -43,13 +43,16 @@ program hydra_MI2_program
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
                                      Last_Stage_Weight
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
-                                     Write_ICE_Exchange, Made_No_Iteration, Restore_Relaxation,              &
+                                     Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
                                      Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
   use hydraMI2_Report,         only: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
                                      Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources
+  use hydraMI2_Output,         only: Common_Output, Hydra_Output_Due, Write_MOSE_Output, Write_ICE_Output, &
+                                     IGLOO_Output_Tag
 
   use MOSE_Advanced_Types_m, only: MOSE_simulation_type, MOSE_domain_type
-  use MOSE_Config_Types_m,   only: MOSE_obj_sim_param => obj_sim_param, MOSE_obj_multigrid => obj_multigrid
+  use MOSE_Config_Types_m,   only: MOSE_obj_sim_param => obj_sim_param, MOSE_obj_multigrid => obj_multigrid, &
+                                   MOSE_obj_io => obj_io
   use MOSE_Procedures_m,     only: MOSE_type
 
   use ICE_Advanced_Types_m,  only: ICE_simulation_type
@@ -73,6 +76,14 @@ program hydra_MI2_program
   logical :: MOSE_ended = .false., ICE_ended = .false.
   !> MOSE and ICE, advanced together in physical time, have reached the end of the run before that of the schedule.
   logical :: timeEnded = .false.
+  !> The coupling steps of the run, counted over its cycles; the current one is a common output of sol-dcoupling.
+  integer :: n_step = 0
+  logical :: commonOut = .false.
+  !> MOSE wrote its solution of the step's end in this coupling step: IGLOO's files of the step take its number.
+  logical :: MOSE_stepOut = .false.
+  !> IGLOO's last sweep was the run's last as the schedule then stood; the tag of its files.
+  logical :: sweptLast = .true.
+  character(len=:), allocatable :: lastTag
 
   ! ---------------------------------------------------------------------------
   ! Setup
@@ -98,7 +109,10 @@ program hydra_MI2_program
         if ( timeEnded ) exit
       endif
       n_couple = n_couple + 1
+      n_step   = n_step + 1
       call Read_Inifile_MI2_Runtime( n_couple )
+      ! a common output of sol-dcoupling, as input.ini now gives it
+      commonOut = Common_Output( n_step )
 
       if ( Shares_Step(n_cycle) ) then
         call Advance_Together()
@@ -229,7 +243,7 @@ contains
     implicit none
     type(removals_t) :: removals
     type(gen_t)      :: gen
-    integer :: nIter, nRun, itermaxKept, level
+    integer :: nIter, nRun, itermaxKept, level, num0
     logical :: lastIter, rebuilt
 
     nIter = hydra_obj_sim_param%MOSE_iter(n_cycle)
@@ -244,6 +258,8 @@ contains
     if ( MOSE_ended .and. nIter > 0 ) call Resumed( 'MOSE', MOSE_ended )
     MOSE_obj_sim_param%TODO = 1
     nRun = 0
+    num0 = MOSE_obj_io%output_number
+    level = MOSE_obj_multigrid%MG_level
     do i_MOSE = 1, nIter
       if ( MOSE_obj_sim_param%TODO > 2 ) exit
       ! the run's last MOSE iteration ends on MOSE's own iteration limit (TODO = 3), as a run of MOSE alone: its
@@ -280,6 +296,11 @@ contains
       ! the field MOSE has just written, if any, takes IGLOO's under-relaxation store with it
       if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
     enddo
+
+    ! a common output: MOSE's solution of the step's end, the state its own output would have written; not after a
+    ! block whose last iteration stepped a coarse level (level: that iteration's; MG_level may be lowered since)
+    if ( commonOut .and. level == 1 ) call MOSE_Step_Output()
+    MOSE_stepOut = MOSE_obj_io%output_number /= num0 .and. Output_Current('MOSE')
 
     ! the gas the coupler reads from here on is the finest grid's
     call Fill_Finest_Grid( MOSE_simulation )
@@ -321,6 +342,31 @@ contains
     if ( lawsOn ) call LawxMOSE( MOSE_domain )
 
   end subroutine MOSE_external_routine
+
+
+  !> A common output's MOSE solution, after MOSE's iterations: written as MOSE writes an output of its own on its finest
+  !  grid, unless that state is on disk already, its end-of-run output follows, or MOSE steps a coarse level; then
+  !  noted, with IGLOO's under-relaxation store when it is the field a restart reads.
+  subroutine MOSE_Step_Output()
+    implicit none
+
+    if ( MOSE_ended .or. MOSE_obj_multigrid%MG_level /= 1 .or. Output_Current('MOSE') ) return
+    call Write_MOSE_Output( MOSE_simulation )
+    call Note_Outputs()
+    if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
+
+  end subroutine MOSE_Step_Output
+
+
+  !> A common output's ICE solution, after ICE's iterations (ICE runs on one level): as MOSE_Step_Output.
+  subroutine ICE_Step_Output()
+    implicit none
+
+    if ( ICE_ended .or. Output_Current('ICE') ) return
+    call Write_ICE_Output( ICE_simulation )
+    call Note_Outputs()
+
+  end subroutine ICE_Step_Output
 
 
   !> IGLOO's part of a coupling step: one sweep on the gas state MOSE has just reached, in the coupling mode of the
@@ -387,6 +433,9 @@ contains
       ! after a solve with twcoupled set, cond_phase%source holds the rates of ICE's step
       ICE_src = source_state_t( ready=.true., cycle=n_cycle, step=n_couple )
     enddo
+
+    ! a common output: ICE's solution of the step's end, the state its own output would have written
+    if ( commonOut ) call ICE_Step_Output()
 
     call ICE_Block_Mean( ICE_simulation%domain(1) )
     ! the ICE time the generated mass's rates were integrated over

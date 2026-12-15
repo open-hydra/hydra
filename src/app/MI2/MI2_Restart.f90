@@ -22,7 +22,7 @@ module hydraMI2_Restart
 
   public :: Setup_Restart, Remove_Stale_Handoff
   public :: Note_Outputs, Save_Handoff_If_Fields_Current, Write_ICE_Exchange
-  public :: Made_No_Iteration
+  public :: Made_No_Iteration, Output_Current
   public :: Restore_Relaxation, Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
 
   interface
@@ -523,6 +523,23 @@ contains
     endif
 
   end function Made_No_Iteration
+
+
+  !> The solver's ('MOSE' | 'ICE') field on disk is of its current iteration, or it has made no iteration in this run
+  !  (its initial or restart state): a common output of [HYDRA-IO] writes nothing for it.
+  logical function Output_Current ( solver )
+    use MOSE_Config_Types_m, only: MOSE_sim => obj_sim_param
+    use ICE_Config_Types_m,  only: ICE_sim => obj_sim_param
+    implicit none
+    character(len=*), intent(in) :: solver
+
+    if ( solver == 'MOSE' ) then
+      Output_Current = MOSE_fieldIter == MOSE_sim%iter_general .or. MOSE_sim%iter_general == MOSE_iter0
+    else
+      Output_Current = ICE_fieldIter == ICE_sim%iter_general .or. ICE_sim%iter_general == ICE_iter0
+    endif
+
+  end function Output_Current
 
 
   ! ---------------------------------------------------------------------------------------------
