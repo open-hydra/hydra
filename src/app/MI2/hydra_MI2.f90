@@ -459,8 +459,12 @@ contains
     type(removals_t) :: removals
     type(gen_t)      :: gen
     logical :: atEnd, lastMOSE, lastICE
+    integer :: it0
+    real(R8) :: t0
 
     call Align_Clocks( MOSE_simulation%domain(1), ICE_simulation%domain(1), n_cycle )
+    it0 = MOSE_simulation%domain(1)%iter
+    t0  = MOSE_simulation%domain(1)%time
     call Report_Block_Start( MOSE_simulation%domain(1) )
 
     ! the gas at the start of the step, then the step
@@ -487,9 +491,23 @@ contains
     if ( MOSE_obj_sim_param%TODO <= 2 ) call MOSE%postprocess( MOSE_simulation )
     call Check_MOSE_Level1_Iter()
     call Note_Outputs()
+    ! a common output of [HYDRA-IO] sol-diter, sol-dtime, after the solvers' own outputs of the step are noted
+    if ( Hydra_Output_Due( it0, MOSE_simulation%domain(1)%iter, t0, MOSE_simulation%domain(1)%time ) ) then
+      call MOSE_Step_Output()
+      call ICE_Step_Output()
+      call Shared_IGLOO_Output()
+    endif
     call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
 
   end subroutine Advance_Together
+
+
+  !> A time-accurate IGLOO's output at a common output of the shared steps ([HYDRA-IO] sol-diter, sol-dtime): none while
+  !  IGLOO shares no step (Check_Shared_Cycles refuses it); the place where that output is requested.
+  subroutine Shared_IGLOO_Output()
+    implicit none
+
+  end subroutine Shared_IGLOO_Output
 
 
   !> The shared step with euler: ICE's step, then MOSE's with what ICE's gave it.
