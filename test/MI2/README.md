@@ -33,7 +33,7 @@ lie outside `test/`. Each case's PASS/FAIL lines are left in `<scratch>/<case>.c
 | `ch-gas-ice` | `[MI2-Channels]`: gas → ICE, born as new drops | ICE's gain; the gas's rate |
 | `ch-gas-igloo` | `[MI2-Channels]`: gas → IGLOO, absorbed (lagged books) | the lag; steady absorption; the gas's books against IGLOO's report |
 | `ch-steady` | `[MI2-Channels]`: IGLOO → ICE, ICE → IGLOO, gas → ICE in pseudo-time | the rates of each channel |
-| `ch-books` | `[MI2-Channels]`: channels that share IGLOO's total, cycles without a sweep of IGLOO, a gas short of the species | the same mass at both ends |
+| `ch-books` | `[MI2-Channels]`: channels that share IGLOO's total, cycles without a sweep of IGLOO, a gas short of the species | the same mass at both ends; a short gas serves the channel IGLOO already holds first, per cell and iteration |
 | `refusals` | `[MI2-Channels]` lines refused at setup | the message, before any step |
 
 The cases below test what is not a path of mass: the solvers against each other, the set-up, and the run.
@@ -43,7 +43,7 @@ The cases below test what is not a path of mass: the solvers against each other,
 | `twins` | one burning material in ICE and in IGLOO (`twins/igloo`): direct, Beckstead, burnout | each its closed forms; the energy per kg and the law constant, ICE against IGLOO |
 | `burnout` | `ice-burnout` with a long step, frozen (one and two ICE steps), cold; `d-stop` beside `d-burnout` | `ice-burnout/check.py` in each mode; the refusal |
 | `routing` | the phase each solver runs, and the names of the phases | exit status and message of 18 decks |
-| `shared-step` | MOSE and ICE together in physical time | first order in time; the books of both solvers with drag, heat, burning, burn-out and generated mass; a heavy load of drops; restart, start, stop; the refusals |
+| `shared-step` | MOSE and ICE together in physical time | first order in time, and the order of RK2 and RK3 taken stage by stage (slip, drop temperature, the gas inside one bin of its table); the books of both solvers with drag, heat, burning, burn-out and generated mass; a heavy load of drops; restart, start, stop; the refusals |
 | `coupling-file` | `INPUT/<phase>coupling.txt`: one line wrong, missing or repeated at a time | the message, before any step |
 | `ini-reread` | `[HYDRA-IO] ini-diter`: input.ini re-read during the run | OUTPUT byte-identical to the run without |
 | `floor-guard` | the reaction guard on rates | no scaling of a legitimate sink; a reaction short of its species stops the run, or is scaled to nothing under `shortage-limit = 1` |

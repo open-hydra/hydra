@@ -476,7 +476,7 @@ contains
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use hydra_Config_Types_m,  only: hydra_obj_sim_param
     use hydraMI2_Mod_Coupling, only: nMassLimited, worstShortage
-    use hydraMI2_Law_Channels, only: nLawLimited
+    use hydraMI2_Law_Channels, only: nLawLimited, nKeptShort, nKeptShortServed
     use hydra_Mod_Print,       only: Print_Section, Print_Close
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
@@ -484,6 +484,9 @@ contains
     if ( nLawLimited > 0 ) write(*,'(A,I0,A)') ' [WARNING] MI2: [MI2-Channels]: ', nLawLimited, &
       ' (species, cell, iteration) limits: the gas could not give all that the laws asked for, and the channels '// &
       'moved less'
+    if ( nKeptShort > 0 ) write(*,'(A,I0,A,I0,A)') ' [MI2] [MI2-Channels]: the channels whose mass IGLOO already holds '// &
+      'were short in ', nKeptShort, ' (species, cell, iteration) in which other channels asked too; those took mass in ', &
+      nKeptShortServed, ' of them'
     if ( nMassLimited > 0 ) write(*,'(A,I0,A,ES10.3,A)') ' [WARNING] MI2: the reaction guard scaled ', nMassLimited, &
       ' (cell, stage) reactions down: a gas species a reaction consumes ran short, by at most ', worstShortage, &
       ' of what it needed. The gas received no product of what it did not hold, and the condensed solver '// &

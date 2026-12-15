@@ -8,9 +8,14 @@
       and x2 are those of IGLOO's last sweep, and both move mass
   B3  limit-ice: ICE's alumina is that of the run without the channel; the run says that the gas limited it
   B4  limit-born, limit-two: the gas gains, species by species, what the books handed it (closed-domain balance), and
-      the run says that the gas limited the channels
+      the run says that the gas limited the channels. limit-two: b, absorbed, is a mass IGLOO holds already, so the gas
+      gives it first and a only what b leaves: where b gets less than it asked, a gets nothing. This holds per
+      (species, cell, iteration), not per block, whose totals mix the iterations a cell was short in with those it was
+      not (the most of b short in a block after the first goes from 0.02 to 0.98 when MOSE's cfl moves by a few 1e-12;
+      0.02 to 0.82 with FLINT 2.1.0): the run counts them
 """
 import os
+import re
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import mi2check as m
@@ -72,4 +77,8 @@ for name in ('limit-born', 'limit-two'):
     m.claim(len(rows) >= 2 and worst <= 1e-9, 'B4 %s: the gas gains what the books handed it, %d species, worst rel.err '
             '%.2e' % (name, len(rows), worst))
     m.claim(LIMITED in txt, 'B4 %s: the run says that the gas limited the channels' % name)
+x = re.search(r'IGLOO already holds were short in (\d+) .* those took mass in (\d+) of them', log('limit-two'))
+short, served = (int(x.group(1)), int(x.group(2))) if x else (0, -1)
+m.claim(short > 0 and served == 0, 'B4 limit-two: b was short in %d (species, cell, iteration) in which a asked too; a '
+        'took mass in %d of them' % (short, served))
 m.done('books')

@@ -853,6 +853,7 @@ Warnings and notes do not stop the run:
 | `[WARNING] MI2: [MI2-Channels] <name>: IGLOO took in more <species> than the gas could give` | once per channel: IGLOO absorbs before the gas gives, and the gas ran short |
 | `[WARNING] MI2: [MI2-Channels] <name>: ICE holds no drops where IGLOO's last sweep moved a mass` | once per channel, in a cycle with `IGLOO-coupling = none`: that mass is left out |
 | `[MI2] WARNING: [MI2-Channels]: <n> (species,cell,iteration) limits` | end of run: the gas could not give all that the laws asked for |
+| `[MI2] [MI2-Channels]: the channels whose mass IGLOO already holds were short in <n> ...; those took mass in <m> of them` | end of run: the gas serves the channels IGLOO holds first, so where it could not give them all they asked, the other channels of the species took nothing (`<m>` = 0) |
 | `[MI2] WARNING: the reaction guard scaled <n> (cell, stage) reactions down` | end of run: a reaction short of a species it consumes, below `shortage-limit` |
 | `[ERROR] MI2: a cell lacked <s> of a gas species a reaction consumes` | a shortage above `shortage-limit`: shorten the step |
 | `[ERROR] MI2: <solver> material <name> burns on Beckstead in a gas of several species and its reaction names no oxidiser` | setup: give the reaction its oxidisers |

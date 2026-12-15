@@ -29,16 +29,23 @@ $10^{-14}$ in every run.
 
 The same box with RK2 or RK3 in both solvers, so that they take each step stage by stage. The exact decay is no longer
 a usable reference (it holds to about $3\times10^{-8}$, below what these schemes reach), so the error is measured by
-the differences of successive runs, which shrink by $2^p$:
+the differences of successive runs, which shrink by $2^p$.
+
+With heat, the cloud holds 0.01 of the gas's mass, so that the gas stays between two nodes of its thermo table: its
+$h(T)$ is a broken line with a kink at every kelvin, its temperature the exact inverse of it, and a step that crosses
+a node loses an order. The drops' table has one $c_p$. RK2 takes drops of 20 µm at 300 K; RK3 takes drops of 4 µm at
+390 K, whose faster heating ($\lambda\Delta t = 2\times10^{-2}$ against $8\times10^{-4}$, with
+$\lambda = 12k/(\rho_p c_{p,p} d^2)$) makes its error in the drop temperature a thousand times the round-off; with 20 µm
+drops it is lost in it one halving finer.
 
 | Scheme | Quantity | Difference $\Delta t \to \Delta t/2$ | $\Delta t/2 \to \Delta t/4$ | Ratio | Order |
 |---|---|---|---|---|---|
 | RK2 | Slip, drag only | $5.98\times10^{-7}$ | $1.49\times10^{-7}$ | 4.007 | 2 |
-| RK2 | Slip, drag and heat | $5.96\times10^{-7}$ | $1.49\times10^{-7}$ | 4.007 | 2 |
-| RK2 | Drop temperature | $3.24\times10^{-6}$ | $8.10\times10^{-7}$ | 4.004 | 2 |
+| RK2 | Slip, drag and heat | $3.07\times10^{-7}$ | $7.67\times10^{-8}$ | 4.006 | 2 |
+| RK2 | Drop temperature | $5.23\times10^{-7}$ | $1.31\times10^{-7}$ | 4.001 | 2 |
 | RK3 | Slip, drag only | $7.26\times10^{-10}$ | $9.06\times10^{-11}$ | 8.01 | 3 |
-| RK3 | Slip, drag and heat | $7.34\times10^{-10}$ | $9.46\times10^{-11}$ | 7.76 | 3 |
-| RK3 | Drop temperature | $2.15\times10^{-9}$ | $2.92\times10^{-10}$ | 7.36 | 3 |
+| RK3 | Slip, drag and heat | $5.14\times10^{-8}$ | $6.21\times10^{-9}$ | 8.28 | 3 |
+| RK3 | Drop temperature | $7.19\times10^{-7}$ | $8.92\times10^{-8}$ | 8.07 | 3 |
 
 Momentum is conserved to $10^{-15}$. The books hold as with euler: the cloud in half the box to $2.1\times10^{-10}$
 (energy); the cloud that burns out, its remnant handed to the gas in the last stage, to $1.6\times10^{-9}$ (RK2) and
