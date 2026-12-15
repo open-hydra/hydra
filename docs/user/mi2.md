@@ -384,7 +384,9 @@ RK2, three with RK3: IGLOO has no time scheme of its own):
 The two weigh each stage's rates alike, so over each step the gas receives what the parcels lose, away from the
 boundaries: the parcels that leave the domain in a step take their mass, momentum and energy out of the two, and a wall
 that reflects a parcel takes twice its normal momentum; the report lines print neither. The coupled step has the order
-of MOSE's scheme ([measured](../vv/mi2-time.md#mose-and-a-time-accurate-igloo)). The schedule says
+of MOSE's scheme ([measured](../vv/mi2-time.md#mose-and-a-time-accurate-igloo)) while the parcels stay in their cells
+(`gas-order = 1`) or in their dual cells, between cell centres (`gas-order = 2`): a parcel's source moves by a jump
+where it crosses their edges, and parcels that do take the order down. The schedule says
 `MOSE and IGLOO share each time step, stage by stage (<n> stages)`.
 
 A cycle in which a time-accurate IGLOO iterates needs MOSE time-accurate (one clock), `IGLOO-coupling = sources`,

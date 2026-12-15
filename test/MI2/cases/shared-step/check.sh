@@ -22,6 +22,9 @@
 #                   the books of the step's stages
 #   igloo load    : parcels of 1 um, 0.5 to 20 times the gas mass: the first step is IGLOO's offer, 1 - R(r1) of the
 #                   way to the equilibrium, never past it
+#   igloo cross   : a gas of non-uniform temperature, IGLOO's gas order 2, parcels in a band: crossing two cells, the
+#                   books; staying in their dual cell, RK2's order on the gas's u and T fields, and over one step each
+#                   cell's gas gains its share of IGLOO's source there
 #   igloo restart : a run stopped and restarted gives the gas field and IGLOO's population of the run in one go
 #   igloo mid     : a restart from a field MOSE writes during the run, its own (sol-diter) or hydra's ([HYDRA-IO]
 #                   sol-diter), the copy taken while the run is held after that write: in a cycle MOSE shares with
@@ -277,6 +280,35 @@ for scheme in euler RK3; do
     judge "igloo load, $scheme, $phi times the gas" igloo-load "$d"
   done
 done
+
+# --- igloo cross ----------------------------------------------------------------------------------------------------
+# cross <name> <u> <s> [steps]: the gas at T(x) = 400 K (1 + 0.1 sin(2 pi x/L)) at a uniform pressure (constant cp, mu,
+# k), IGLOO's gas order 2, its parcels in the band 0.2 L < x < 0.4 L at u m/s, moved s cells off the cell centres, RK2
+cross() {
+  local d; d=$(alongside "$1" "${4:-100000}")
+  key "$d" MOSE-Numerics time-scheme RK2; key "$d" IGLOO-Numerics gas-order 2
+  python3 -B "$here/shared.py" perfect-gas "$d" 1044 400 || ko "$1: the gas could not be set"
+  python3 -B "$here/shared.py" cross "$d" "$2" "$3" || ko "$1: the deck could not be set"
+  echo "$d"
+}
+# parcels at 40 m/s from the cell centres cross two cells: the books
+d=$(cross igloo-cross 40 0); key "$d" HYDRA-Parameters time-threshold 3.2e-4
+go "$d"
+judge "igloo cross, books" igloo-books "$d" 1e-13 1e-11
+judge "igloo cross" igloo-travel "$d" 1.5
+# parcels at 3 m/s a quarter cell off the centres stay in their dual cell (a cell centre is its edge under gas order
+# 2, and a parcel's source moves by a jump there): RK2's order on the gas fields
+for n in 1 2 4; do
+  d=$(cross igloo-smooth-$n 3 0.25); key "$d" HYDRA-Parameters time-threshold 3.2e-4
+  key "$d" IGLOO-Numerics step-tolerance "$(python3 -c "print(1.203966e-08 / 8 ** round(__import__('math').log2($n)))")"
+  go "$d"
+done
+judge "igloo smooth" igloo-travel "$run/igloo-smooth-1" -0.25
+judge "igloo smooth" igloo-fields RK2 "$run/igloo-smooth-1" "$run/igloo-smooth-2" "$run/igloo-smooth-4"
+# one step of the same, drag alone (no pressure from heat in the step): each cell's gas gains its share of the source
+d=$(cross igloo-lands 3 0.25 1); key "$d" IGLOO-Physics heat-transfer NoHeat
+go "$d"
+judge "igloo lands" igloo-lands "$d"
 
 # --- igloo restart --------------------------------------------------------------------------------------------------
 one=$(alongside igloo-one-go 60); two=$(alongside igloo-restart 30)

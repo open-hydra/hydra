@@ -20,7 +20,14 @@ MOSE and a time-accurate IGLOO (igloo-exchange: the parcels in INPUT/part-popula
   igloo-order drag|both-<scheme> <run> x3   three runs, IGLOO's step halved twice: the scheme's order on the gas
   igloo-books <run> <tolP> <tolE>  the gas's momentum and energy gains vs what the report says IGLOO handed it, and
                                   vs what IGLOO's parcels lost (igloo-parcels)
-  igloo-load  <run>               the first step is 1 - R(r1) of the way to the equilibrium, never past it, ends at it"""
+  igloo-load  <run>               the first step is 1 - R(r1) of the way to the equilibrium, never past it, ends at it
+  cross <run> <u> [s]             the gas at T(x) = T0 (1 + 0.1 sin(2 pi x/L)) at its pressure, the parcels in the band
+                                  0.2 L < x < 0.4 L only, at u [m/s], moved by s cells along x and y (default 0)
+  igloo-fields <scheme> <run> x3  three runs, IGLOO's step halved twice: the scheme's order on the gas's u and T fields
+                                  (L2 over the cells)
+  igloo-travel <run> <c>          the parcels travel more than c cells (c > 0), or less than -c (c < 0)
+  igloo-lands <run>               one step: each cell's gas momentum gain, as a share of the box's, is the share of
+                                  IGLOO's source (OUTPUT/part-source.tec) in that cell"""
 import math
 import os
 import re
@@ -204,6 +211,22 @@ elif mode == 'perfect-gas':
             row = lambda x: '%s %s %s' % (x[0], at_T[1], at_T[2])
         open(inp + f, 'w').write('\n'.join(head + [row(x) for x in rows]) + '\n')
     sys.exit(0)
+elif mode == 'cross':
+    run, up = args[0], float(args[1])
+    s = float(args[2]) if len(args) > 2 else 0.0
+    pop = run + '/INPUT/part-population.txt'
+    lines = [l.split() for l in open(pop).read().split('\n') if l.strip()]
+    c = {k: i for i, k in enumerate(lines[0])}
+    xs = [float(x[c['x']]) for x in lines[1:]]
+    L, dx = min(xs) + max(xs), 2.0 * min(xs)       # parcels at the cell centres, one per cell
+    theta = lambda i: 1.0 + 0.1 * math.sin(2.0 * math.pi * (i + 0.5) * dx / L)
+    set_cells(run + '/INPUT/gas-ic.tec', lambda name, i, v: v / theta(i) if name.startswith('rho') else v)
+    rows = [x for x in lines[1:] if 0.2 * L < float(x[c['x']]) < 0.4 * L]
+    for x in rows:
+        x[c['u']] = repr(up)
+        x[c['x']], x[c['y']] = repr(float(x[c['x']]) + s * dx), repr(float(x[c['y']]) + s * dx)
+    open(pop, 'w').write('\n'.join(' '.join(x) for x in [lines[0]] + rows) + '\n')
+    sys.exit(0)
 elif mode.startswith('igloo-'):
     def gas(r):
         """The gas's mean speed and temperature at the end of run r."""
@@ -242,6 +265,42 @@ elif mode.startswith('igloo-'):
                 q = (x[0] - x[1]) / (x[1] - x[2])
                 m.claim(lo < q < hi, '%s, the %s: differences of %.3e, and %.3e at half the step (ratio %.4f, order %d)'
                         % (scheme, name, x[0] - x[1], x[1] - x[2], q, p))
+    elif mode == 'igloo-fields':
+        scheme = args[0]
+        p = {'euler': 1, 'RK2': 2, 'RK3': 3}[scheme]
+        F = []
+        for r in args[1:]:
+            st = m.report(m.read_log(r + '/run.log'))
+            m.judge('end', st[-1]['t1'], 3.2e-4, 1e-15, '%d steps to time-threshold' % len(st))
+            F.append(m.field(r + '/OUTPUT/gas-field.tec'))
+        vol = F[0][1]
+        lo, hi = {1: (1.9, 2.1), 2: (3.8, 4.2), 3: (7.0, 9.0)}[p]
+        for name in ('u', 'T'):
+            d = [math.sqrt(sum((a - b) ** 2 * v for a, b, v in zip(F[q][0][name], F[q + 1][0][name], vol)))
+                 for q in (0, 1)]
+            m.claim(lo < d[0] / d[1] < hi, '%s, the gas field %s: L2 differences %.3e, and %.3e at half the step '
+                    '(ratio %.4f, order %d)' % (scheme, name, d[0], d[1], d[0] / d[1], p))
+    elif mode == 'igloo-travel':
+        run, lim = args[0], float(args[1])
+        st = m.report(m.read_log(run + '/run.log'))
+        x = sum(s['parcels0'][1] / s['parcels0'][0] * (s['t1'] - s['t0']) for s in st)
+        dx = m.field(run + '/OUTPUT/gas-field.tec')[1][0] ** (1.0 / 3.0)       # cubic cells
+        if lim > 0:
+            m.claim(x > lim * dx, 'the parcels travel %.3e m, %.2f cells: each crosses a face' % (x, x / dx))
+        else:
+            m.claim(x < -lim * dx, 'the parcels travel %.3e m, %.2f cells: none leaves its dual cell' % (x, x / dx))
+    elif mode == 'igloo-lands':
+        run = args[0]
+        g, vol = m.field(run + '/OUTPUT/gas-field.tec')
+        s, _ = m.field(run + '/OUTPUT/part-source.tec')
+        gain = [r * u * v for r, u, v in zip(g['rho(1)'], g['u'], vol)]     # the gas at rest at the start
+        f = [x / sum(gain) for x in gain]
+        h = [x / sum(s['Fx']) for x in s['Fx']]
+        c = max(range(len(f)), key=lambda q: abs(f[q] - h[q]))
+        m.claim(abs(f[c] - h[c]) <= 0.05 * max(h), 'the gas gains in each cell the share of IGLOO\'s source there: '
+                'worst cell %d (i %d, j %d), %.4e vs %.4e (%.2e of the largest share); %d cells with a source'
+                % (c, c % CELLS[0] + 1, c // CELLS[0] + 1, f[c], h[c], abs(f[c] - h[c]) / max(h),
+                   sum(1 for x in h if x != 0.0)))
     elif mode == 'igloo-books':
         run, tolP, tolE = args[0], float(args[1]), float(args[2])
         st = m.report(m.read_log(run + '/run.log'))
