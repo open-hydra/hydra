@@ -42,7 +42,7 @@ module hydraMI2_Law_Channels
   private
 
   public :: Read_Law_Channels, Law_Step_Start, Law_After_Iteration, Law_After_MOSE, Law_After_IGLOO, LawxMOSE
-  public :: Laws_Handed, Report_Channels, lawsOn, nLawLimited
+  public :: Laws_Handed, Report_Channels, lawsOn, nLawLimited, nKeptShort, nKeptShortServed
 
   integer, parameter :: AT_GAS = 0, AT_ICE = 1, AT_IGLOO = 2
   character(len=5), parameter :: SOLVER(0:2) = ['gas  ', 'ICE  ', 'IGLOO']
@@ -101,6 +101,9 @@ module hydraMI2_Law_Channels
   integer :: nIter = 0
   !> Number of (species, cell, iteration) limits on what the channels take from the gas.
   integer, protected :: nLawLimited = 0
+  !> Number of (species, cell, iteration) in which the kept channels got less than they asked while channels of the
+  !  other kind asked too, and of those in which the others took mass: none, as the kept are served first.
+  integer, protected :: nKeptShort = 0, nKeptShortServed = 0
 
   !> The volume of every cell of MOSE's finest grid, per block (the books' cells), for a coarse level's sums.
   type(book_t), allocatable :: volFine(:)
@@ -501,6 +504,10 @@ contains
           f([LOST, LOST+KINDS],i,j,k) = f([LOST, LOST+KINDS],i,j,k) + (1._R8 - f([NOW, NOW+KINDS],i,j,k))*dt
           f(TIME,i,j,k) = f(TIME,i,j,k) + dt
           if (any(f([NOW, NOW+KINDS],i,j,k) < 1._R8)) nLawLimited = nLawLimited + 1
+          if (f(NOW,i,j,k) < 1._R8 .and. Others_Ask( n, b, i, j, k )) then
+            nKeptShort = nKeptShort + 1
+            if (f(NOW+KINDS,i,j,k) > 0._R8) nKeptShortServed = nKeptShortServed + 1
+          endif
         enddo; enddo; enddo
         end associate
       enddo
@@ -727,6 +734,18 @@ contains
   end function Share_Of
 
 
+  !> A channel of gas donor n that is not kept takes the donor's species in cell (i,j,k) of block b of the finest grid.
+  pure logical function Others_Ask ( n, b, i, j, k )
+    integer, intent(in) :: n, b, i, j, k
+    integer :: q
+    Others_Ask = .false.
+    do q = 1, size(ch)
+      if (ch(q)%gas /= n .or. ch(q)%kept) cycle
+      if (ch(q)%blk(b)%g(donor(n)%id,i,j,k) < 0._R8) Others_Ask = .true.
+    enddo
+  end function Others_Ask
+
+
   !> The part (what: NOW or MEAN, of c's kind) of channel c's books that the gas gives in cell (i,j,k) of block b of
   !  the finest grid: 1 when the gas is not its donor.
   pure real(R8) function Part ( c, what, b, i, j, k )
@@ -765,10 +784,15 @@ contains
                                  *volFine(b)%g(1, lo(1):hi(1), lo(2):hi(2), lo(3):hi(3)) )
             enddo
             take = take*MOSE_domain%blk(b)%dtlocal(i,j,k)
-            f = 1._R8
-            if (take > held) f = held/take
+            ! a kind that is cut takes all the cell gives: nothing is left for the next
+            if (take > held) then
+              f    = held/take
+              held = 0._R8
+            else
+              f    = 1._R8
+              held = held - take
+            endif
             donor(n)%blk(b)%g(NOW+kind, lo(1):hi(1), lo(2):hi(2), lo(3):hi(3)) = f
-            held = max(held - f*take, 0._R8)
           enddo
         enddo; enddo; enddo
         !$OMP END DO

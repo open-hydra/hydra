@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
+  mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
+  in which the others took mass: none, as the first are served first.
+
+### Fixed
+
+- `hydra-MI2`, `[MI2-Channels]`: where the gas could not give the channels IGLOO holds all they asked, a round-off
+  residue of the cell's species could go to the other channels; they now take nothing there.
+
 ## [1.0.0] - 2026-12-14
 
 The first release: from now on, a change that requires editing an input or a build raises the major version. No
