@@ -43,7 +43,7 @@ The cases below test what is not a path of mass: the solvers against each other,
 | `twins` | one burning material in ICE and in IGLOO (`twins/igloo`): direct, Beckstead, burnout | each its closed forms; the energy per kg and the law constant, ICE against IGLOO |
 | `burnout` | `ice-burnout` with a long step, frozen (one and two ICE steps), cold; `d-stop` beside `d-burnout` | `ice-burnout/check.py` in each mode; the refusal |
 | `routing` | the phase each solver runs, and the names of the phases | exit status and message of 18 decks |
-| `shared-step` | MOSE and ICE together in physical time | first order in time; the books of both solvers with drag, heat, burning, burn-out and generated mass; a heavy load of drops; restart, start, stop; the refusals |
+| `shared-step` | MOSE and ICE together in physical time | first order in time, and the order of RK2 and RK3 taken stage by stage (slip, drop temperature, the gas inside one bin of its table); the books of both solvers with drag, heat, burning, burn-out and generated mass; a heavy load of drops; restart, start, stop; the refusals |
 | `coupling-file` | `INPUT/<phase>coupling.txt`: one line wrong, missing or repeated at a time | the message, before any step |
 | `ini-reread` | `[HYDRA-IO] ini-diter`: input.ini re-read during the run | OUTPUT byte-identical to the run without |
 | `floor-guard` | the reaction guard on rates | no scaling of a legitimate sink; a reaction short of its species stops the run, or is scaled to nothing under `shortage-limit = 1` |

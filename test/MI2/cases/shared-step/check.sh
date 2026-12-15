@@ -154,9 +154,14 @@ for scheme in RK2 RK3; do
       [ $what = drag ] && key "$d" ICE-Physics heat-transfer NoHeat
       # The gas's h(T) is the thermo table's broken line, a kink at every kelvin, and its temperature is the exact
       # inverse of it: a gas that crosses a node loses an order in time. 0.01 of the gas's mass, not 0.3, cools it
-      # from 400 K by 0.4 K, inside one bin, so that RK3 shows its order on the drop temperature.
+      # from 400 K by less than 0.4 K, inside one bin; the drops' table has one cp, no kink, and they take no mass.
+      # RK3's error in the drop temperature is about lambda t (lambda dt)^3/24 (Tg - Tp) exp(-lambda t), lambda =
+      # 12 k/(rho_p cp_p d^2): drops of 20 um (lambda dt = 8e-4) at 300 K leave differences of 1.2e-10 and 1.7e-11 K,
+      # which a 1e-12 move of the step shifts by 2e-12 K and which fall to round-off one halving finer; drops of 5 um
+      # (1.2e-2) at 390 K leave 2.4e-7 and 3.0e-8 K, and 3.7e-9 K one halving finer, a thousand times that.
       if [ $what = both ]; then
-        python3 -B "$here/shared.py" cloud "$d" 0.01 2e-5 || ko "$(basename "$d"): the cloud could not be set"
+        cl="0.01 2e-5"; [ $scheme = RK3 ] && cl="0.01 5e-6 390"
+        python3 -B "$here/shared.py" cloud "$d" $cl || ko "$(basename "$d"): the cloud could not be set"
       fi
       go "$d"
     done

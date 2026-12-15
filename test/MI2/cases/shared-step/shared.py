@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """shared.py <mode> ...: the decks and the checks of check.sh. A check prints one PASS or FAIL line per claim.
 
-  cloud  <run> <phi> <d>          ice-exchange's cloud with phi times the mass of the gas, in drops of diameter d [m]
+  cloud  <run> <phi> <d> [T]      ice-exchange's cloud with phi times the mass of the gas, in drops of diameter d [m]
+                                  (at temperature T [K])
   half   <run>                    ice-exchange's cloud in the half x < L/2 of the box, the rest empty
   order  drag|both[-RK2|-RK3] <run> x3   three runs, the step halved twice: first order, or that of the RK scheme
                                   both solvers share stage by stage
@@ -66,6 +67,8 @@ if mode in ('cloud', 'half'):
         rp = phi * sum(x[0] for k, x in g.items() if k.startswith('rho'))
         rho = float(m.read_ini(run + '/input.ini')['ICE-Phase']['density'])
         new = {'rp_11': rp, 'np_11': rp / (rho * math.pi / 6.0 * d ** 3)}
+        if len(args) > 3:
+            new['Tp_11'] = float(args[3])
         set_cells(run + '/INPUT/part-ic.tec', lambda name, i, x: new.get(name, x))
     else:
         # ICB's empty cell
