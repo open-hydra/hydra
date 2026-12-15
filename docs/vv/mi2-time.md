@@ -1,10 +1,11 @@
 # Time Accuracy, Steady Runs and Restarts
 
-**Cases:** `test/MI2/cases/shared-step`, `ice-burnout-steady`, `restart`, `relax-restart`
+**Cases:** `test/MI2/cases/shared-step`, `igloo-exchange`, `ice-burnout-steady`, `restart`, `relax-restart`
 
 A time-accurate `hydra-MI2` run advances MOSE and ICE together: one time step for both, ICE first, then MOSE over the
 same step with ICE's exchange of that step. With the same RK2 or RK3 in both, the step is taken stage by stage. A
-steady run hands every transfer as a rate. These cases check that the time-accurate scheme has its order and is
+time-accurate IGLOO shares MOSE's steps the same way, stage by stage at MOSE's stages. A steady run hands every
+transfer as a rate. These cases check that the time-accurate scheme has its order and is
 conservative, that a steady answer does not depend on the steps taken to reach it, and that a restart goes on exactly
 as the run in one go.
 
@@ -74,6 +75,77 @@ load is heavy.
 | The cloud burns out, its remnant removed | the gas ends with everything the cloud held | $9.2\times10^{-10}$ (energy) |
 | Aluminium burning into alumina drops | alumina born; H2O, H2; momentum; energy | $1.1\times10^{-7}$ (printed species) |
 
+## MOSE and a time-accurate IGLOO
+
+A time-accurate IGLOO takes each of MOSE's steps with it, stage by stage: at each stage IGLOO receives the gas of the
+stage's state and takes its stage, then MOSE takes its own with IGLOO's rates of that stage; the step is the smaller of
+MOSE's and the one IGLOO offers.
+
+### The two-way exchange
+
+`igloo-exchange` is the IGLOO twin of [`ice-exchange`](mi2-exchange.md): 400 parcels of 20 µm drops (1000 kg/m³,
+$c_p$ = 4184 J/(kg K)), one per cell, 0.3 times the gas mass, at 1 m/s and 300 K in N2 at rest at 400 K, Stokes drag and Stokes heat (Nu = 2), 200
+steps of RK3 to $7.48\times10^{-4}$ s. The gas gains 0.142 m/s and cools by 22.7 K while its viscosity and conductivity
+fall with its temperature, so the reference is an integration of the same two-way equations with the gas tables (RK4,
+32 substeps per step of the run):
+
+$$
+\frac{d(m_g u)}{dt} = F,\quad \frac{d(M v)}{dt} = -F,\quad F = M\,\frac{18\,\mu(T_g)}{\rho_p d^2}\,(v-u),\qquad
+\frac{d(m_g e_g)}{dt} = F\,(v-u) - Q,\quad M c_p \frac{dT_p}{dt} = Q,\quad Q = N\,2\,k(T_g)\,\pi d\,(T_g - T_p).
+$$
+
+| Claim | Measured | Tolerance |
+|---|---|---|
+| First step: the gas speeds up, and cools | $+4.71\times10^{-8}$ kg m/s, $-4.54\times10^{-3}$ J | sign |
+| Gas momentum gained vs the reference | $2.8\times10^{-9}$ | $10^{-7}$ |
+| Gas energy gained vs the reference | $4.6\times10^{-10}$ | $10^{-7}$ |
+| Gas and parcel temperature changes (−22.71 K, +13.51 K) vs the reference | $4.6\times10^{-10}$, $4.6\times10^{-10}$ | $10^{-7}$ |
+| Each step: the gas gains the reported $F\,\Delta t$ (worst step) | $1.3\times10^{-12}$ | $10^{-10}$ |
+| The run: the gas energy gained vs $\sum Q\,\Delta t$ | $4.3\times10^{-14}$ | $10^{-11}$ |
+| Parcels at the start vs the population file | $5.2\times10^{-15}$ | $10^{-12}$ |
+| Momentum of gas + parcels: the run; the worst step (of $M v_0$) | $2.0\times10^{-15}$; $1.3\times10^{-14}$ | $10^{-13}$ |
+| Energy of gas + parcels: the run; the worst step (of the parcels' change) | $2.65\times10^{-13}$; $7.8\times10^{-11}$ | $10^{-11}$; $10^{-9}$ |
+| IGLOO's relaxation time of the last step | $1.041774\times10^{-3}$ s, inside the reference's at the step's ends | — |
+
+The books are those of both solvers' own states: MOSE's gas and IGLOO's parcels in flight, summed over the box at the
+start and the end of each step. The energy of gas + parcels holds to the round-off of those sums: each is a sum of 400
+cells (of about 1 J for the gas, 16 J for the parcels, each on its own datum), within 399 ulps of the sum of
+magnitudes, and each stage rounds each cell's energy once more when MOSE returns to its primitive variables (FLINT
+2.1.1 inverts the tabulated energy exactly). Against the 0.72 J the run exchanges that bounds the run's books at about
+$2.4\times10^{-12}$; against the smallest step's exchange, about 2.8 mJ, a step's at about $5.6\times10^{-10}$. The tolerances sit above
+these bounds; the measured residuals are below them.
+
+### Order in time
+
+The box of `shared-step`, MOSE with euler, RK2 or RK3 and IGLOO at its stages, to the same end time with a step, its
+half and its quarter (IGLOO's offer binds: `step-tolerance` chosen for 3.2 µs on the initial state). Drag alone keeps
+the twin's gas; drag and heat run on a gas of constant $c_p$, $\mu$ and $k$, because the gas tables are linear between
+whole kelvins and a gas that cools across those nodes loses an order in time.
+
+| Scheme | Gas speed, drag alone | Gas speed, drag and heat | Gas temperature, drag and heat |
+|---|---|---|---|
+| euler | error vs exact $1.32\times10^{-4}$, $6.61\times10^{-5}$, $3.30\times10^{-5}$: 2.0024, 2.0013 | differences $6.62\times10^{-5}$, $3.31\times10^{-5}$: 2.0035 | $5.04\times10^{-3}$, $2.52\times10^{-3}$ K: 2.0018 |
+| RK2 | differences $1.38\times10^{-7}$, $3.44\times10^{-8}$: 4.0073 | 4.0073 | $4.98\times10^{-6}$, $1.24\times10^{-6}$ K: 4.0035 |
+| RK3 | differences $1.68\times10^{-10}$, $2.09\times10^{-11}$: 8.0144 | 8.0141 | $2.87\times10^{-9}$, $3.49\times10^{-10}$ K: 8.2226 |
+
+The windows are 1.95–2.05 (euler, drag), 1.9–2.1 (euler, with heat), 3.8–4.2 (RK2) and 7–9 (RK3). The books of each
+scheme hold: the gas gains the reported $\sum F\,\Delta t$ to $3\times10^{-16}$ and $\sum Q\,\Delta t$ to
+$3.2\times10^{-13}$; gas + parcels to $6.5\times10^{-15}$ (momentum, of $M v_0$) and $7.7\times10^{-13}$ (energy).
+Booking only IGLOO's last stage instead of the stages weighed as MOSE's update weighs them would miss by
+$5.5\times10^{-4}$ (RK2) and $3.8\times10^{-7}$ (RK3).
+
+### Heavy loads
+
+1 µm parcels carrying 0.5 to 20 times the gas mass, drag alone: IGLOO's offer takes the first step a fixed fraction of
+the way to the equilibrium velocity, 0.0447 with euler and 0.3263 with RK3 (to $3\times10^{-7}$), at every load; the gas
+never passes the equilibrium and ends on it to $1.1\times10^{-6}$ (euler) and $5.1\times10^{-11}$ (RK3).
+
+### Restart
+
+60 steps in one go against 30 restarted for 30 more (`newrun = false`, IGLOO's population read back): the gas field and
+the population file have the same bytes. A restart without the population, or with one of another time, stops with
+the reason.
+
 ## Steady answers do not depend on the step
 
 `ice-burnout-steady` burns drops out in a nozzle, MOSE and ICE both in pseudo-time. Run as given and with ICE's CFL
@@ -111,5 +183,5 @@ The run in one go itself reaches $0.9$ to $1.5\times10^{-5}$ in the 100 iteratio
 ## Running the cases
 
 ```bash
-test/MI2/run.sh shared-step ice-burnout-steady restart relax-restart
+test/MI2/run.sh shared-step igloo-exchange ice-burnout-steady restart relax-restart
 ```
