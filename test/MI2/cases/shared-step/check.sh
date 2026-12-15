@@ -36,7 +36,8 @@
 #                   records and the population carry it
 #   igloo refuse  : one clock, one MOSE iteration per step, the source mode, no under-relaxation, no channel with an
 #                   IGLOO end; IGLOO sharing steps again after a cycle it sat out (MOSE alone, or MOSE and ICE); a
-#                   restart without the population, or with one of another time
+#                   restart without the population, with one of another time, or from a field written before IGLOO's
+#                   first shared step
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -458,6 +459,17 @@ for how in alone ice; do
     eval "! grep -q 'cycle 3 step 1 ' '$d/run.log' && \
           grep -q 'IGLOO sat out the steps between.*is not available' '$d/run.log'"
 done
+# a restart from MOSE's field of 100, written in cycle 1 (MOSE alone) before IGLOO's first shared step: no population
+d=$(alongside igloo-before-first '300 60')
+key "$d" HYDRA-Parameters MOSE-iter '1 1'; key "$d" HYDRA-Parameters IGLOO-coupling 'none sources'
+key "$d" MOSE-IO sol-overwrite true; key "$d" MOSE-IO sol-diter 100
+held "$d" "$d-restart" ' [MI2-report] cycle 1 step 111 '
+i=$(iteration "$d-restart/OUTPUT/gas-field.tec")
+expect "igloo refuse, before IGLOO's first shared step: the copy holds MOSE's field of 100 and no population (found $i)" \
+  eval "[ '$i' = 100 ] && [ ! -e '$d-restart/OUTPUT/part-population.bin' ]"
+key "$d-restart" MOSE-Parameters newrun false
+again "$d-restart" run2.log 'first shared step has none' \
+  "igloo refuse: a restart from a field written before IGLOO's first shared step"
 d=$(alongside igloo-restart-refused 20); key "$d" MOSE-IO sol-diter 10; key "$d" MOSE-IO sol-overwrite true
 go "$d"
 cp -p "$d/OUTPUT/part-population.bin" "$d/population-20"

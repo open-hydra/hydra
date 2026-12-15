@@ -360,8 +360,8 @@ contains
 
     inquire( file=Population_File(), exist=there )
     if ( .not. there ) then
-      lost = Population_File()//' is missing (MI2 writes it with every field of MOSE a restart reads, and at the end of '// &
-             'a run)'
+      lost = Population_File()//' is missing (MI2 writes it with every field of MOSE a restart reads once IGLOO has '// &
+             'shared a step, and at the end of a run: a field written before IGLOO''s first shared step has none)'
       return
     endif
     call read_population( IGLOO, Population_File(), tPop, why )
