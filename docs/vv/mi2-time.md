@@ -144,7 +144,14 @@ never passes the equilibrium and ends on it to $1.1\times10^{-6}$ (euler) and $5
 
 60 steps in one go against 30 restarted for 30 more (`newrun = false`, IGLOO's population read back): the gas field and
 the population file have the same bytes. A restart without the population, or with one of another time, stops with
-the reason.
+the reason; one from a field written while IGLOO was frozen stops too, as a resume after a gap.
+
+### The parcels' time
+
+IGLOO's first shared cycle after 30 steps of MOSE alone, or of MOSE and ICE: the parcels start at MOSE's time then
+(1.1e-4 s), the population file holds the run's end time to $10^{-12}$, and every exit record is at the end of a step
+IGLOO shared. A schedule in which IGLOO shares steps again after a cycle it sat out (MOSE alone, or MOSE and ICE)
+stops at that cycle's first step.
 
 ## Steady answers do not depend on the step
 
