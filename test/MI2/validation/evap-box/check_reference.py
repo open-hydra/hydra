@@ -59,6 +59,9 @@ import sys
 
 import numpy as np
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+from mi2check import sweep_tags  # noqa: E402
+
 # the trapezoidal rule: np.trapezoid (numpy >= 2.0, where np.trapz is gone), np.trapz before it (numpy 1.19 on the hosts)
 _trapezoid = getattr(np, 'trapezoid', None) or np.trapz
 
@@ -739,7 +742,7 @@ def check_sweep(rep, run, drop, field, sweep_tag, streams, dt_q, gated, label, n
     scat, _ = read_particles(os.path.join(out, "part-scatter-A%s.dat" % sweep_tag))
     exits, ecol = read_particles(os.path.join(out, "part-outloc-A%s.dat" % sweep_tag))
     trajrows, _ = read_particles(os.path.join(out, "part-trajectories-A%s.dat" % sweep_tag))
-    print("\n== %s (%s)%s" % ("sweep 0" if not sweep_tag else sweep_tag.strip("-"), label,
+    print("\n== %s (%s)%s" % ("the last sweep" if not sweep_tag else "output " + sweep_tag.strip("-"), label,
                               "" if gated else " -- per-stream checks informational"))
     if note:
         rep.check(*note)
@@ -1040,7 +1043,11 @@ def main():
                                                                    "LK" if drop.lk else "VLE"))
     for sw in a.sweeps.split(","):
         k = ncoup - 1 if sw == "last" else int(sw)
-        tag = "" if k == 0 else "-sweep%d" % k
+        tags = sweep_tags(os.path.join(run, "OUTPUT"), "part-outloc-A", ".dat")
+        if len(tags) != ncoup:
+            raise SystemExit("[FAIL] IGLOO wrote the files of %d sweeps of %d: run the box with [HYDRA-IO] "
+                             "sol-dcoupling = 1 and [MOSE-IO] sol-overwrite = false (check.sh does)" % (len(tags), ncoup))
+        tag = tags[k]
         note = None
         if k == 0:
             _, f, _ = read_tec_block(os.path.join(inp, "gas-ic.tec"))

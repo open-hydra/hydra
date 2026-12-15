@@ -50,9 +50,10 @@ rho_c, rho_o = [float(x) for x in g2['rho'].split()[:2]]
 # --- the residue of each block: the oxide parcels' end records of the sweep that made the block's sources ---
 res = {'M': 0.0, 'P': 0.0, 'E': 0.0}
 worst = 0.0
+tags = m.sweep_tags(run + '/OUTPUT', 'partL-outloc-AL2O3(L)', '.dat')
 for k, s in enumerate(steps):
     dt = s['t1'] - s['t0']
-    end = m.outloc(run + '/OUTPUT/partL-outloc-AL2O3(L)%s.dat' % ('' if k == 0 else '-sweep%d' % k))
+    end = m.outloc(run + '/OUTPUT/partL-outloc-AL2O3(L)%s.dat' % tags[k])
     for i in range(n):
         Te, ue, de = end[i + 1]
         worst = max(worst, abs(rho_o * de ** 3 / (rho_c * d0[i] ** 3) / nu_ox - 1.0))

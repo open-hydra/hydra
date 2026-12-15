@@ -373,7 +373,7 @@ contains
   !  cycle. Nothing when IGLOO-coupling = none: its sources stay frozen.
   subroutine Advance_IGLOO()
     implicit none
-    logical :: eulerian
+    logical :: eulerian, cycleEnd, sweepWrites
 
     if ( hydra_MI2_obj%IGLOO_coupling(n_cycle) == IGLOO_NONE ) return
 
@@ -388,6 +388,12 @@ contains
     call Evaluate_Gas_Once( MOSE_simulation%domain(1) )
     call MOSExIGLOO( MOSE_simulation%domain(1), IGLOO )
     call Report_Inlet( mdotHanded, nHanded )
+    ! IGLOO writes at a common output and at the end of its cycle; the run's last sweep is untagged
+    cycleEnd    = n_couple >= hydra_obj_sim_param%N_Coupling(n_cycle)
+    sweptLast   = cycleEnd .and. all( hydra_MI2_obj%IGLOO_coupling(n_cycle+1:) == IGLOO_NONE )
+    sweepWrites = commonOut .or. cycleEnd
+    lastTag     = IGLOO_Output_Tag( sweptLast, MOSE_stepOut, n_step )
+    call IGLOO%set_output( sweepWrites, lastTag )
     call IGLOO%solve()
 
     ! IGLOO%source / %euler are valid from here until the next reset_state
@@ -395,6 +401,9 @@ contains
 
     ! refuse a non-finite value before MOSE applies it: the source-mode rates, or the Eulerian fields
     call Check_IGLOO_Sources( MOSE_simulation%domain(1), IGLOO, eulerian )
+
+    ! a writing sweep's grid files: the source and Eulerian fields, valid until the next reset_state
+    if ( sweepWrites ) call IGLOO%writeout()
 
   end subroutine Advance_IGLOO
 
@@ -639,7 +648,7 @@ contains
 
 
   !> Each solver's end-of-run output (TODO = 3): its last iteration's rows and the solution due there, written once,
-  !  then its final solution; ICE's hand-off; IGLOO's fields of its last sweep; the books closed.
+  !  then its final solution; ICE's hand-off; the books closed. IGLOO wrote its files at its writing sweeps.
   subroutine Final_Postprocess()
     implicit none
 
@@ -663,12 +672,26 @@ contains
       endif
       call Write_ICE_Exchange( ICE_simulation, ICE_src%ready, MOSE_obj_sim_param%iter_general )
     endif
-    ! IGLOO's fields are those of its last sweep: none when no cycle advanced it
-    if ( IGLOO_src%ready ) call IGLOO%writeout()
+    ! IGLOO's last sweep carries a non-last tag when the sweeps after it were not made (input.ini read again, or the run
+    ! ended before them)
+    if ( IGLOO_src%ready .and. .not. sweptLast ) call Last_Sweep_Tagged()
 
     call Report_End( MOSE_simulation%domain(1) )
 
   end subroutine Final_Postprocess
+
+
+  !> IGLOO's last sweep was not the schedule's last when it was made: the sweeps that were to follow it were not made
+  !  (input.ini, read again, removed them, or the run ended before them: an end time or a solver's stop in a shared
+  !  cycle), so its files carry the tag of a sweep that is not the last.
+  subroutine Last_Sweep_Tagged ()
+    implicit none
+
+    if ( lastTag == '' ) return
+    write(*,'(A)') ' [MI2] IGLOO''s files of its last sweep carry the tag "'//lastTag//'": the sweeps that were to '// &
+      'follow it were not made (input.ini, read again, removed them, or the run ended before them)'
+
+  end subroutine Last_Sweep_Tagged
 
 
   !> Whether IGLOO makes a sweep in the current coupling step (a run without IGLOO has no list of cycles).

@@ -21,7 +21,7 @@ set(HYDRA_RELEASES
   "FUSS   1.2    https://github.com/open-hydra/FUSS.git      src/lib/FUSS    NOSUB"
   "ARES   1.3    https://github.com/open-hydra/ARES.git      src/lib/ARES    NOSUB"
   "ICE    3.0    https://github.com/open-hydra/ICE.git       src/lib/ICE     NOSUB"
-  "IGLOO  2.0    https://github.com/open-hydra/IGLOO.git     src/lib/IGLOO   NOSUB"
+  "IGLOO  2.1    https://github.com/open-hydra/IGLOO.git     src/lib/IGLOO   NOSUB"
   "GROOT  1.0    https://github.com/open-hydra/GROOT.git     src/lib/GROOT   NOSUB"
   "ATLAS  1.0    https://github.com/open-hydra/ATLAS.git     utils/ATLAS     NOSUB")
 # The components of each application, besides the libraries OSLO, ORION and FLINT

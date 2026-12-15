@@ -33,7 +33,7 @@ rhou = (g['rho(1)'][0, :, 0] * g['u'][0, :, 0]).mean()
 print(f'inlet gas rho*u mean {rhou:.4f}; half-load prescription {K_PHASE:.5f}*rho*u = {K_PHASE*rhou:.4f} per phase')
 
 ice = read_cc(d + '/OUTPUT/partE-field.tec')
-eul_files = sorted(glob.glob(d + '/OUTPUT/partL-euler1-sweep*.tec'), key=lambda f: int(f.rsplit('sweep', 1)[1].split('.')[0]))
+eul_files = [d + '/OUTPUT/partL-euler1.tec']   # IGLOO's last sweep
 igl = read_cc(sys.argv[2] if len(sys.argv) > 2 else eul_files[-1])
 print('IGLOO euler file:', os.path.basename(eul_files[-1]), 'vars:', [k for k in igl if k not in ('x', 'y', 'z')])
 print('ICE   field vars:', [k for k in ice if k not in ('x', 'y', 'z')])

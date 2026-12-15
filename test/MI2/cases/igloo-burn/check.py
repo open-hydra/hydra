@@ -117,7 +117,8 @@ def outloc(path):
 
 def law(run, ini, material, model, d0, rho):
     """The diameter each parcel has at time-end of the first sweep, against the burning law."""
-    end = outloc(os.path.join(run, 'OUTPUT', 'part-outloc-%s.dat' % material))   # the first sweep's file has no number
+    first = eb.sweep_tags(os.path.join(run, 'OUTPUT'), 'part-outloc-' + material, '.dat')[0]   # the first sweep's
+    end = outloc(os.path.join(run, 'OUTPUT', 'part-outloc-%s%s.dat' % (material, first)))
     g, b = ini['GPB-Phase2'], ini['IGLOO-BC']
     Tg, pg = float(ini['ICB-Block1']['T']), float(ini['ICB-Block1']['p'])
     u0 = float(b['up'].split()[0])
@@ -189,9 +190,10 @@ def main():
     r, Tend, tol_m, tol_f = [0.0] * n, list(T0), TOL_RATE, TOL_RATE
     if d_res > 0.0:
         # the end records of the sweep whose sources the last report carries: the k-th block with sources runs on
-        # sweep k (part-outloc-<m>.dat is sweep 1, part-outloc-<m>-sweep<i>.dat sweep i + 1)
+        # the k-th sweep, whose files are the k-th of eb.sweep_tags (every sweep writes: the deck's [HYDRA-IO])
         nsrc = len([s for s in eb.read_report(log) if 'F' in s])
-        name = 'part-outloc-%s.dat' % material if nsrc <= 1 else 'part-outloc-%s-sweep%d.dat' % (material, nsrc - 1)
+        tags = eb.sweep_tags(os.path.join(run, 'OUTPUT'), 'part-outloc-' + material, '.dat')
+        name = 'part-outloc-%s%s.dat' % (material, tags[max(nsrc, 1) - 1])
         end = outloc(os.path.join(run, 'OUTPUT', name))
         r = [(end[i + 1][2] / d0[i]) ** 3 for i in range(n)]
         Tend = [end[i + 1][0] for i in range(n)]

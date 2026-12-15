@@ -39,6 +39,11 @@ for c in evap-box igloo-evap-ord2 igloo-evap igloo-evap-sa; do
     igloo-evap-ord2) src=$T/igloo-evap-ord2-src;;
     *)               src=$M/cases/$c;;
   esac
+  # every sweep writes its own files (check_reference.py reads sweep 0 and the last): [HYDRA-IO] sol-dcoupling = 1
+  if [ "$src" != "$T/$c-src" ]; then
+    rm -rf "$T/$c-src"; mkdir -p "$T/$c-src"; cp -rL "$src/INPUT" "$src/MESH" "$src/input.ini" "$T/$c-src/"; src=$T/$c-src
+  fi
+  sed -i -e '/^\[HYDRA-IO\]/a sol-dcoupling = 1' -e '/^\[MOSE-IO\]/a sol-overwrite = false' "$src/input.ini"
   d=$T/$c; rm -rf "$d"
   "$RUN" "$src" "$d" 1 "$T/$c.log" "$EXE" > /dev/null 2>&1; rc=$?
   bad=$(grep -c -e '\[ERROR\]' -e ' FAIL' -e 'on-physical state' -e 'Integration failed at' -e 'p<0 detected' -e 'ABORT:' \

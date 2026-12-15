@@ -176,7 +176,7 @@ def main():
     ptab, pn = zones(os.path.join(run, 'INPUT', pL + '-properties.dat'))
     hcol = [i for i, v in enumerate(pn) if v.startswith('Enthalpy')][0]
     hc = ptab['A']
-    name = '%s-outloc-A.dat' % pL if len(lag) <= 1 else '%s-outloc-A-sweep%d.dat' % (pL, len(lag) - 1)
+    name = '%s-outloc-A%s.dat' % (pL, mc.sweep_tags(os.path.join(run, 'OUTPUT'), pL + '-outloc-A', '.dat')[len(lag) - 1])
     end = {}
     for line in open(os.path.join(run, 'OUTPUT', name)):
         f = line.split()

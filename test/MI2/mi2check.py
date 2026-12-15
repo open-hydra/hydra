@@ -2,6 +2,8 @@
 
 A check prints one PASS or FAIL line per claim and ends with done(), which exits 1 on any FAIL. Text only, no numpy.
 """
+import glob
+import os
 import re
 import sys
 
@@ -294,6 +296,20 @@ def history_times(path):
         except (ValueError, IndexError):
             pass
     return rows
+
+
+def sweep_tags(out, stem, ext):
+    """The tags of the files <stem><tag><ext> of out/ that IGLOO's writing sweeps left, in sweep order: '-<n>' by MOSE's
+    output number n (a deck with [HYDRA-IO] sol-dcoupling = 1 and [MOSE-IO] sol-overwrite = false), then '' (the last
+    sweep's). A '-step<n>' file, a sweep written without MOSE, has no place in that order: it stops the reader."""
+    num = []
+    for f in glob.glob(os.path.join(glob.escape(out), glob.escape(stem) + '-*' + ext)):
+        t = os.path.basename(f)[len(stem) + 1:len(os.path.basename(f)) - len(ext)]
+        if t.isdigit():
+            num.append(int(t))
+        elif t.startswith('step') and t[4:].isdigit():
+            raise SystemExit('sweep_tags: %s was written without MOSE; give the deck [HYDRA-IO] sol-dcoupling = 1' % f)
+    return ['-%d' % k for k in sorted(num)] + ([''] if os.path.exists(os.path.join(out, stem + ext)) else [])
 
 
 def outloc(path):
