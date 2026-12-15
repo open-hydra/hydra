@@ -23,8 +23,18 @@
  * provided kernel-mode counting is excluded. Every entry point degrades
  * quietly: if the counters cannot be opened the timers simply report no cycle
  * figure.
+ *
+ * perf_event_open is Linux only. On other systems (macOS) the same entry points
+ * are compiled as stubs that open nothing, so the timers report no cycle figure,
+ * as on a Linux host whose counters cannot be opened.
  */
-#define _GNU_SOURCE
+#if defined(__linux__)
+#define _GNU_SOURCE /* before any system header */
+#endif
+#include <stdint.h>
+
+#if defined(__linux__)
+
 #include <linux/perf_event.h>
 #include <sys/syscall.h>
 #include <sys/ioctl.h>
@@ -91,3 +101,11 @@ void hydra_cyc_read_all(int64_t *total)
     }
     *total = sum;
 }
+
+#else /* not Linux: no perf_event_open */
+
+void hydra_cyc_open_thread(int *slot) { (void)slot; }
+void hydra_cyc_count(int *n) { *n = 0; }
+void hydra_cyc_read_all(int64_t *total) { *total = 0; }
+
+#endif

@@ -6,24 +6,26 @@ intro: |
 original_authors:
   - name: Marco Grossi
   - name: Vincenzo Barbato
-  - name: Alessio Sereno
   - name: Alessandro Montanari
-  - name: Alex Falco
+  - name: Alessio Sereno
   - name: Giacomo Passarani
   - name: Andrea Giacomi
+  - name: Alex Falco
   - name: Gianluca Cocirla
   - name: Marco Fabiani
+  - name: Matteo Fiore
 
 present_maintainers:
   - name: Marco Grossi
   - name: Vincenzo Barbato
-  - name: Alessio Sereno
   - name: Alessandro Montanari
-  - name: Alex Falco
+  - name: Alessio Sereno
   - name: Giacomo Passarani
   - name: Andrea Giacomi
+  - name: Alex Falco
   - name: Gianluca Cocirla
   - name: Marco Fabiani
+  - name: Matteo Fiore
 
 # Substring-matched against the whole "Name <email>" identity.
 exclude:
