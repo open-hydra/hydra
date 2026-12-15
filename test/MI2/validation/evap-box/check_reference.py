@@ -825,7 +825,8 @@ def check_sweep(rep, run, drop, field, sweep_tag, streams, dt_q, gated, label, n
                 e[3], min(tb), max(tb), M_TAIL, m_b)
             t_lo, t_hi = t_life, t9
         # a sample at every quantum up to the exit: (k - frac) dt_q <= t_exit, on IGLOO's clock when it prints it
-        et = e[ecol["t"]] if "t" in ecol else None
+        tcol = "time" if "time" in ecol else "t"             # IGLOO names the column "time" (was "t")
+        et = e[ecol[tcol]] if tcol in ecol else None
         n_lo, n_hi = (int(math.floor(t / dt_q + frac)) for t in ((et, et) if et is not None else (t_lo, t_hi)))
         okn = n_lo <= len(rows) <= n_hi
         text = "stream %d: exit (%.6f, %.6f) vs (%.6f, %.6f); %s; %d samples (expect %s)" % (
