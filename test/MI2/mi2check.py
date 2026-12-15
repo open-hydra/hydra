@@ -69,7 +69,8 @@ def read_log(path):
 
 def report(txt):
     """The [MI2-report] lines grouped per coupling step: cycle, step, t0, t1, p0, p1, E0, E1 and the rates a step
-    applies (F, Q, M of IGLOO; iceF, iceQ, iceM of ICE; chF, chQ, chM of the channels), channel moved {name: kg/s}."""
+    applies (F, Q, M of IGLOO, tau when it shared the step; iceF, iceQ, iceM of ICE; chF, chQ, chM of the channels),
+    channel moved {name: kg/s}, IGLOO's parcels at the start and the end of a step it shared (parcels0, parcels1)."""
     steps, cur = [], None
     for line in txt.split('\n'):
         if '[MI2-report]' not in line:
@@ -87,6 +88,11 @@ def report(txt):
             cur['E0'], cur['E1'] = float(f[2]), float(f[3])
         elif tag == 'igloo-to-gas':
             cur['F'], cur['Q'], cur['M'] = [float(x) for x in f[2:5]], float(f[5]), float(f[6])
+            if len(f) > 7:
+                cur['tau'] = float(f[7])     # a step IGLOO shared: its relaxation time
+        elif tag == 'igloo-parcels':
+            v = [float(x) for x in f[2:12]]  # IGLOO's parcels in flight: mass, momentum (3), energy at start and end
+            cur['parcels0'], cur['parcels1'] = v[:5], v[5:]
         elif tag == 'ice-to-gas':
             cur['iceF'], cur['iceQ'] = [float(x) for x in f[2:5]], float(f[5])
         elif tag == 'ice-to-gas-mass':

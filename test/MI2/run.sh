@@ -16,7 +16,7 @@ shift $((OPTIND - 1))
 cases=("$@")
 [ ${#cases[@]} -gt 0 ] || cases=(
   igloo-evap igloo-evap-sa igloo-two-materials igloo-burn igloo-al igloo-al-release igloo-al-keep
-  ice-evap ice-exchange ice-burn ice-burnout ice-burnout-steady ice-al ice-igloo-burn
+  ice-evap ice-exchange igloo-exchange ice-burn ice-burnout ice-burnout-steady ice-al ice-igloo-burn
   ch-gas-ice ch-gas-igloo ch-steady ch-books refusals
   shared-step twins burnout routing coupling-file ini-reread floor-guard gas-fraction multigrid chimera ice-bc mass-flux-inlet inlet-face-velocity restart relax-restart output-cadence)
 exe=$(cd "$(dirname "$exe")" && pwd)/$(basename "$exe")

@@ -12,6 +12,7 @@ MI2.igloo-al-release           light  1.5
 MI2.igloo-al-keep              light  -
 MI2.ice-evap                   light  -
 MI2.ice-exchange               light  0.8
+MI2.igloo-exchange             light  4.6
 MI2.ice-burn                   light  3.2
 MI2.ice-burnout                medium 5.0
 MI2.ice-burnout-steady         medium 32.0

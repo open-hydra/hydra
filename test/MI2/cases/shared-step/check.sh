@@ -13,9 +13,18 @@
 #   start   : drops that start in a gas that already runs, or restarts, take its time; ICE ahead of MOSE is refused
 #   stop    : the end time, and either solver's own condition, end both, each output written once
 #   ramp    : cfl-rise-threshold in both solvers: the first step is a part of the full one, not 0
-#   refuse  : one clock only, several iterations per step, IGLOO
+#   refuse  : one clock only, several iterations per step, IGLOO iterating beside them (frozen beside them it runs)
 #   stages  : the same RK2 or RK3 in both: the step taken stage by stage is of that order (slip, drop temperature), and
 #             the books of half, burnout and al, and the restart, hold as with euler
+# MOSE and a time-accurate IGLOO (igloo-exchange), stage by stage at MOSE's stages:
+#   igloo order   : euler, RK2, RK3, drag (Stokes) and drag and heat (Stokes, Nu 2, on a gas of constant cp, mu and k),
+#                   IGLOO's step at three tolerances: the gas's speed and temperature converge at the scheme's order;
+#                   the books of the step's stages
+#   igloo load    : parcels of 1 um, 0.5 to 20 times the gas mass: the first step is IGLOO's offer, 1 - R(r1) of the
+#                   way to the equilibrium, never past it
+#   igloo restart : a run stopped and restarted gives the gas field and IGLOO's population of the run in one go
+#   igloo refuse  : one clock, one MOSE iteration per step, the source mode, no under-relaxation, no channel with an
+#                   IGLOO end; a restart without the population, or with one of another time
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -44,6 +53,24 @@ judge() {
   echo "$out" | grep -q '^== ' || ko "$1: the check did not finish: $(echo "$out" | tail -1)"
 }
 go() { runin "$1"; expect "$(basename "$1"): the run ends" ended "$1/run.log"; }
+# alongside <name> [steps]: igloo-exchange in one cycle of steps that MOSE and IGLOO take together
+alongside() {
+  local d; d=$(variant "$1" "$cases/igloo-exchange")
+  key "$d" HYDRA-Parameters N-coupling "${2:-100000}"
+  key "$d" HYDRA-Parameters MOSE-iter 1
+  key "$d" HYDRA-Parameters IGLOO-coupling sources
+  key "$d" MOSE-IO sol-diter 1000000000; key "$d" MOSE-IO shell-diter 100
+  echo "$d"
+}
+# again <dir> <log> [message label]: the run of <dir> once more, on its OUTPUT/; with a message, refused with it
+again() {
+  (cd "$1" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout 300 "$exe" > "$2" 2>&1); local rc=$?
+  if [ $# -gt 2 ]; then
+    expect "$4 (exit $rc)" eval "[ $rc != 0 ] && grep -qF -- '$3' '$1/$2' && ! grep -q 'GAME OVER' '$1/$2'"
+  else
+    expect "$(basename "$1"): the run of $2 ends" ended "$1/$2"
+  fi
+}
 refused() {  # refused <dir> <message> <label>
   RUN_TIMEOUT=300 runin "$1"; local rc=$?
   expect "$3 (exit $rc)" eval "[ $rc != 0 ] && grep -qF -- '$2' '$1/run.log' && ! grep -q 'GAME OVER' '$1/run.log'"
@@ -209,4 +236,76 @@ refused "$d" 'and IGLOO iterates in it too' "refuse: IGLOO iterating beside them
 d=$(variant igloo-frozen "$cases/ice-igloo-burn")
 key "$d" HYDRA-Parameters N-coupling '1 1'; key "$d" HYDRA-Parameters MOSE-iter '1 50'
 go "$d"
+
+# --- igloo order ----------------------------------------------------------------------------------------------------
+# IGLOO's step binds (MOSE's is 3.75e-6 s): the step-tolerance that makes IGLOO offer 3.2e-6/n s on the initial state
+# (derive_hydra.py), then 2^(p+1) times smaller per halving
+for scheme in euler RK2 RK3; do
+  for what in drag both; do
+    for n in 1 2 4; do
+      d=$(alongside igloo-order-$what-$scheme-$n)
+      key "$d" HYDRA-Parameters time-threshold 3.2e-4
+      key "$d" MOSE-Numerics time-scheme $scheme
+      key "$d" IGLOO-Numerics step-tolerance "$(python3 -c "import math; p = {'euler': 1, 'RK2': 2, 'RK3': 3}['$scheme']
+print({1: 8.672551e-06, 2: 1.203966e-08, 3: 1.253552e-11}[p] / 2 ** ((p + 1) * round(math.log2($n))))")"
+      if [ $what = drag ]; then
+        key "$d" IGLOO-Physics heat-transfer NoHeat
+      else
+        # constant cp, mu and k: no kink of the tables as the gas cools 11 K (D8, D9)
+        python3 -B "$here/shared.py" perfect-gas "$d" 1044 400 || ko "$(basename "$d"): the gas could not be set"
+      fi
+      go "$d"
+    done
+    judge "igloo order, $scheme, $what" igloo-order $what-$scheme \
+      "$run/igloo-order-$what-$scheme-1" "$run/igloo-order-$what-$scheme-2" "$run/igloo-order-$what-$scheme-4"
+  done
+  judge "igloo books, $scheme" igloo-books "$run/igloo-order-both-$scheme-1" 1e-13 1e-11
+done
+
+# --- igloo load -----------------------------------------------------------------------------------------------------
+for scheme in euler RK3; do
+  for phi in 0.5 1.5 5 20; do
+    d=$(alongside igloo-load-$scheme-$phi "$([ $scheme = euler ] && echo 300 || echo 60)")
+    key "$d" MOSE-Numerics time-scheme $scheme; key "$d" IGLOO-Physics heat-transfer NoHeat
+    python3 -B "$cases/igloo-exchange/make_population.py" "$d" $phi 1e-6 || ko "$(basename "$d"): the cloud could not be set"
+    go "$d"
+    judge "igloo load, $scheme, $phi times the gas" igloo-load "$d"
+  done
+done
+
+# --- igloo restart --------------------------------------------------------------------------------------------------
+one=$(alongside igloo-one-go 60); two=$(alongside igloo-restart 30)
+for d in "$one" "$two"; do
+  key "$d" HYDRA-Parameters time-threshold 1.0
+  key "$d" MOSE-IO sol-diter 30; key "$d" MOSE-IO sol-overwrite true
+done
+go "$one"; go "$two"
+key "$two" MOSE-Parameters newrun false
+again "$two" run2.log
+expect "igloo restart: IGLOO reads its population back" grep -q 'IGLOO restarts with its population from' "$two/run2.log"
+judge "igloo restart" same "$one" "$two" gas-field.tec part-population.bin
+
+# --- igloo refuse ---------------------------------------------------------------------------------------------------
+d=$(alongside igloo-one-clock 5); key "$d" MOSE-Numerics time-accurate false
+refused "$d" 'and MOSE steps in pseudo-time: the two need the same clock' "igloo refuse: MOSE in pseudo-time"
+d=$(alongside igloo-iterations 5); key "$d" HYDRA-Parameters MOSE-iter 2
+refused "$d" 'Set MOSE-iter = 1 there, and the number of steps' "igloo refuse: two MOSE iterations per step"
+d=$(alongside igloo-alone 5)
+key "$d" HYDRA-Parameters N-coupling '1 5'; key "$d" HYDRA-Parameters MOSE-iter '0 1'; key "$d" HYDRA-Parameters IGLOO-coupling 'sources sources'
+refused "$d" 'Set MOSE-iter = 1 there, and the number of steps' "igloo refuse: IGLOO without MOSE in a cycle"
+d=$(alongside igloo-eulerian 5); key "$d" HYDRA-Parameters IGLOO-coupling euler
+refused "$d" 'Set IGLOO-coupling = sources there' "igloo refuse: the Eulerian mode"
+d=$(alongside igloo-relaxation 5); key "$d" HYDRA-Parameters relaxation true
+refused "$d" 'Set relaxation = false' "igloo refuse: under-relaxation"
+d=$(alongside igloo-channel 5); printf '\n[MI2-Channels]\ncond = gas:N2 IGLOO:A constant rate=1e-3\n' >> "$d/input.ini"
+refused "$d" 'and takes no mass a channel moves' "igloo refuse: a channel with an IGLOO end"
+d=$(alongside igloo-restart-refused 20); key "$d" MOSE-IO sol-diter 10; key "$d" MOSE-IO sol-overwrite true
+go "$d"
+cp -p "$d/OUTPUT/part-population.bin" "$d/population-20"
+key "$d" MOSE-Parameters newrun false
+again "$d" run2.log
+cp -p "$d/population-20" "$d/OUTPUT/part-population.bin"
+again "$d" run3.log 'is not of the gas field restored' "igloo refuse: a restart with the population of another time"
+rm -f "$d/OUTPUT/part-population.bin"
+again "$d" run4.log 'part-population.bin is missing' "igloo refuse: a restart without the population"
 finish
