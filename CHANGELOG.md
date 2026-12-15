@@ -18,10 +18,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `hydra-MI2`: IGLOO writes its particle and grid files at those outputs, at the end of each cycle in which it sweeps,
   at the sweep before each re-read of `input.ini` and at its last sweep, tagged with MOSE's output number or the
   coupling step when `[MOSE-IO] sol-overwrite = false`; the end of the run says which of its sweeps is on disk.
+- `hydra-MI2`: MOSE and a time-accurate IGLOO (`[IGLOO-Numerics] time-accurate = true`) take each time step together,
+  stage by stage at MOSE's stages; the books of such a step and IGLOO's relaxation time in the coupling report. IGLOO's
+  parcels start at MOSE's time at the first step IGLOO shares, and their time advances with the steps it shares: ICE
+  may share MOSE's steps in the cycles before, or after once IGLOO is frozen to the end of the run, and a cycle in
+  which IGLOO would share steps again after steps it sat out is refused. The population of a time-accurate IGLOO, at
+  its parcels' time, is written with MOSE's restart field and read back by a restart. Test case `igloo-exchange` and
+  the IGLOO blocks of `shared-step`. See
+  [MOSE and a time-accurate IGLOO](docs/user/mi2.md#mose-and-a-time-accurate-igloo).
 
 ### Changed
 
-- `hydra-MI2` requires IGLOO 2.1 or a later 2.x release (`cmake/Releases.cmake`): IGLOO's writes during the run.
+- `hydra-MI2` requires IGLOO 2.1 or a later 2.x release (`cmake/Releases.cmake`): IGLOO's writes during the run,
+  its time-accurate step and the time of its parcels.
 
 ### Fixed
 
