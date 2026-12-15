@@ -32,7 +32,7 @@ program hydra_MI2_program
                                      Report_Schedule, Reread_At
   use hydraMI2_Mod_Import,     only: Find_Phases, Take_Phase, Report_Phases
   use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, mdotHanded, nHanded, &
-                                     Check_Shortage, &
+                                     Check_Shortage, handed_t, IGLOO_Handed, Add_Handed, &
                                      Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches, Gas_Field_For_IGLOO, &
                                      MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE, Check_IGLOO_Sources, Check_ICE_Sources, &
                                      Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean,                   &
@@ -42,12 +42,13 @@ program hydra_MI2_program
   use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_Iteration, Law_After_MOSE,       &
                                      Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
-                                     Last_Stage_Weight, Set_IGLOO_Clock, ICE_Shares, IGLOO_Shares
+                                     Last_Stage_Weight, Set_IGLOO_Clock, ICE_Shares, IGLOO_Shares, Stage_Weight
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
                                      Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
   use hydraMI2_Report,         only: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
-                                     Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources
+                                     Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources, &
+                                     Report_Parcels
   use hydraMI2_Output,         only: Common_Output, Hydra_Output_Due, Write_MOSE_Output, Write_ICE_Output, &
                                      IGLOO_Output_Tag
 
@@ -483,6 +484,7 @@ contains
     implicit none
     type(removals_t) :: removals
     type(gen_t)      :: gen
+    type(handed_t)   :: iglooStep
     character(len=8) :: partner
     logical :: atEnd, lastMOSE, lastICE, withICE, withIGLOO
     integer :: it0
@@ -497,6 +499,7 @@ contains
     ! the sources of a solver that does not iterate in this cycle stay in force
     call Report_Frozen_Sources( IGLOO_src, ICE_src, n_cycle, n_couple )
     call Report_Block_Start( MOSE_simulation%domain(1) )
+    if ( withIGLOO ) call Report_Parcels( IGLOO, .true. )
 
     ! the gas at the start of the step, then the step; before MOSE's first iteration of the run its boundary records
     ! (the inflow mass flow MOSExIGLOO hands) are not computed yet
@@ -513,12 +516,19 @@ contains
     if ( withICE ) lastICE = atEnd .or. Last_Of_Run( hydra_MI2_obj%ICE_iter, 1 )
 
     if ( withIGLOO .or. Step_Stages(n_cycle) > 1 ) then
-      call Advance_Stages( lastMOSE, lastICE, removals )
+      call Advance_Stages( lastMOSE, lastICE, removals, iglooStep )
     else
       call Advance_Euler( lastMOSE, lastICE, removals )
     endif
-    call Report_Block_End( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, &
-                           removals, gen )
+    ! a step IGLOO shared: the books take what its stages handed, weighed as the update weighs them
+    if ( withIGLOO ) then
+      call Report_Block_End( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, &
+                             removals, gen, iglooStep )
+      call Report_Parcels( IGLOO, .false. )
+    else
+      call Report_Block_End( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, &
+                             removals, gen )
+    endif
 
     ! a solver that meets its own stop condition ends the run for both
     timeEnded = atEnd
@@ -598,8 +608,9 @@ contains
   !  IGLOO at MOSE's stages (1, 2 or 3). At each stage the condensed solver receives the gas of the stage's state and
   !  takes its stage, then MOSE takes its own with that solver's exchange of that stage. The drops that burn out leave
   !  after ICE's last stage, and the gas receives them in its last; IGLOO's parcels meet the boundaries after its last
-  !  stage. ICE's stored removals reach the gas in the last stage whichever solver shares the step.
-  subroutine Advance_Stages( lastMOSE, lastICE, removals )
+  !  stage. ICE's stored removals reach the gas in the last stage whichever solver shares the step. iglooStep: what
+  !  IGLOO's stages handed the gas, weighed as the update weighs them (Stage_Weight).
+  subroutine Advance_Stages( lastMOSE, lastICE, removals, iglooStep )
     use MOSE_Mod_Explicit,     only: MOSE_Begin => Shared_Step_Begin, MOSE_Stage => Shared_Step_Stage, &
                                      MOSE_End => Shared_Step_End
     use ICE_Mod_Explicit,      only: ICE_Begin => Shared_Step_Begin, ICE_Stage => Shared_Step_Stage, &
@@ -611,6 +622,7 @@ contains
     implicit none
     logical,          intent(in)    :: lastMOSE, lastICE
     type(removals_t), intent(inout) :: removals
+    type(handed_t),   intent(out)   :: iglooStep
     logical  :: rebuilt, withICE, withIGLOO
     integer  :: itermaxMOSE, itermaxICE, k, n
     real(R8) :: w
@@ -664,6 +676,7 @@ contains
         call IGLOO_Stage( IGLOO, k )
         ! refuse a non-finite rate before MOSE's stage applies it
         call Check_IGLOO_Sources( MOSE_simulation%domain(1), IGLOO, .false. )
+        call Add_Handed( iglooStep, IGLOO_Handed( MOSE_simulation%domain(1), IGLOO ), Stage_Weight( n, k ) )
       endif
       if ( k == n ) then
         if ( withICE ) then

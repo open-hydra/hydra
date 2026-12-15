@@ -34,7 +34,7 @@ module hydraMI2_Shared_Step
   private
 
   public :: Shares_Step, ICE_Shares, IGLOO_Shares, Set_IGLOO_Clock, Check_Shared_Cycles, Align_Clocks, Set_Shared_Step
-  public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight
+  public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight, Stage_Weight
 
   !> The two clocks agree, and the end of the run is reached, to this part of the time.
   real(R8), parameter :: TOL_TIME = 1.e-12_R8
@@ -127,6 +127,21 @@ contains
     end select
 
   end function Last_Stage_Weight
+
+
+  !> The weight the update of a step of n stages gives the residual of its stage k: the product of the Shu-Osher
+  !  coefficients of stages k to n (euler 1; RK2 1/2, 1/2; RK3 1/6, 1/6, 2/3). The step's mean of a rate is the sum of
+  !  its stage values so weighed.
+  pure real(R8) function Stage_Weight ( n, k )
+    implicit none
+    integer, intent(in) :: n, k
+    real(R8), parameter :: C(3,3) = reshape([ 1._R8, 0._R8,   0._R8,        &
+                                              1._R8, 0.5_R8,  0._R8,        &
+                                              1._R8, 0.25_R8, 2._R8/3._R8 ], shape(C), order=[2,1])
+
+    Stage_Weight = product( C(n, k:n) )
+
+  end function Stage_Weight
 
 
   !> The stages of ICE's time-scheme.

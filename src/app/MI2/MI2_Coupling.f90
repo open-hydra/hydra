@@ -32,7 +32,7 @@ module hydraMI2_Mod_Coupling
   public :: Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches
   public :: Gas_State_From_Prim, Gas_Field_For_IGLOO, MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE
   public :: Check_IGLOO_Sources, Check_ICE_Sources, Check_Shortage
-  public :: IGLOO_Handed, ICE_Handed, Removals_Handed
+  public :: IGLOO_Handed, ICE_Handed, Removals_Handed, Add_Handed
   public :: Removed_Store_Setup, Removals_Timed
   public :: Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean, Take_ICE_Removals, Add_ICE_Means
   public :: IGLOO_Gen_Accumulate, IGLOO_Gen_Deliver
@@ -1530,6 +1530,24 @@ contains
     enddo
 
   end function IGLOO_Handed
+
+
+  !> acc + w h, field by field (a mass coupling of h opens acc's species).
+  subroutine Add_Handed ( acc, h, w )
+    implicit none
+    type(handed_t), intent(inout) :: acc
+    type(handed_t), intent(in)    :: h
+    real(R8),       intent(in)    :: w
+
+    if ( allocated(h%mass) ) then
+      if ( .not. allocated(acc%mass) ) allocate(acc%mass(size(h%mass)), source=0._R8)
+      acc%mass = acc%mass + w*h%mass
+    endif
+    acc%mom    = acc%mom    + w*h%mom
+    acc%energy = acc%energy + w*h%energy
+    acc%datum  = acc%datum  + w*h%datum
+
+  end subroutine Add_Handed
 
 
   !> ICE's sources of every family, as ICExMOSE applies them without the removals and the floor guard [per s].
