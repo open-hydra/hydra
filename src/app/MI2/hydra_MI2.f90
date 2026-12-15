@@ -84,6 +84,10 @@ program hydra_MI2_program
   !> IGLOO's last sweep was the run's last as the schedule then stood; the tag of its files.
   logical :: sweptLast = .true.
   character(len=:), allocatable :: lastTag
+  !> IGLOO's last sweep: its coupling step, whether it wrote its files; the last sweep that wrote: its step and tag.
+  integer :: sweepStep = 0, wroteStep = 0
+  logical :: sweepWrote = .false.
+  character(len=:), allocatable :: wroteTag
 
   ! ---------------------------------------------------------------------------
   ! Setup
@@ -395,6 +399,12 @@ contains
     lastTag     = IGLOO_Output_Tag( sweptLast, MOSE_stepOut, n_step )
     call IGLOO%set_output( sweepWrites, lastTag )
     call IGLOO%solve()
+    sweepStep  = n_step
+    sweepWrote = sweepWrites
+    if ( sweepWrites ) then
+      wroteStep = n_step
+      wroteTag  = lastTag
+    endif
 
     ! IGLOO%source / %euler are valid from here until the next reset_state
     IGLOO_src = source_state_t( ready=.true., eulerian=eulerian, cycle=n_cycle, step=n_couple )
@@ -672,9 +682,9 @@ contains
       endif
       call Write_ICE_Exchange( ICE_simulation, ICE_src%ready, MOSE_obj_sim_param%iter_general )
     endif
-    ! IGLOO's last sweep carries a non-last tag when the sweeps after it were not made (input.ini read again, or the run
-    ! ended before them)
-    if ( IGLOO_src%ready .and. .not. sweptLast ) call Last_Sweep_Tagged()
+    ! IGLOO's last sweep is not on disk, or carries a non-last tag, when the sweeps after it were not made (input.ini
+    ! read again, or the run ended before them)
+    if ( sweepStep > 0 ) call Last_Sweep_Notice()
 
     call Report_End( MOSE_simulation%domain(1) )
 
@@ -683,15 +693,35 @@ contains
 
   !> IGLOO's last sweep was not the schedule's last when it was made: the sweeps that were to follow it were not made
   !  (input.ini, read again, removed them, or the run ended before them: an end time or a solver's stop in a shared
-  !  cycle), so its files carry the tag of a sweep that is not the last.
-  subroutine Last_Sweep_Tagged ()
+  !  cycle), so its files carry the tag of a sweep that is not the last. A last sweep that wrote no file (input.ini, read
+  !  again, set the coupling of its cycle to none before the cycle's writing sweep) is not on disk: the notice names the
+  !  files that are, those of the last sweep that wrote, whatever sol-overwrite says.
+  subroutine Last_Sweep_Notice ()
     implicit none
+    character(len=12) :: a, b
+    character(len=:), allocatable :: onDisk
 
-    if ( lastTag == '' ) return
-    write(*,'(A)') ' [MI2] IGLOO''s files of its last sweep carry the tag "'//lastTag//'": the sweeps that were to '// &
-      'follow it were not made (input.ini, read again, removed them, or the run ended before them)'
+    if ( sweepWrote ) then
+      if ( sweptLast .or. lastTag == '' ) return
+      write(*,'(A)') ' [MI2] IGLOO''s files of its last sweep carry the tag "'//lastTag//'": the sweeps that were '// &
+        'to follow it were not made (input.ini, read again, removed them, or the run ended before them)'
+      return
+    endif
+    write(a,'(I0)') sweepStep
+    if ( wroteStep == 0 ) then
+      onDisk = 'IGLOO wrote no file in this run'
+    else
+      write(b,'(I0)') wroteStep
+      if ( wroteTag == '' ) then
+        onDisk = 'IGLOO''s files on disk are those of coupling step '//trim(b)//', untagged'
+      else
+        onDisk = 'IGLOO''s files on disk are those of coupling step '//trim(b)//', tag "'//wroteTag//'"'
+      endif
+    endif
+    write(*,'(A)') ' [MI2] IGLOO''s last sweep (coupling step '//trim(a)//') is not on disk: it wrote no file, and '// &
+      'input.ini, read again, set IGLOO-coupling = none before the sweep that would have written. '//onDisk
 
-  end subroutine Last_Sweep_Tagged
+  end subroutine Last_Sweep_Notice
 
 
   !> Whether IGLOO makes a sweep in the current coupling step (a run without IGLOO has no list of cycles).

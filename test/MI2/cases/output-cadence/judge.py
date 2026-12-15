@@ -21,6 +21,12 @@
   bytes <a> <b> --upto N             O1  numbered files 1..N of MOSE (field, diagnostic; wall when either run wrote
                                          one) and ICE (field, residuals)
                                      byte-identical, whole files (the solvers' own outputs against hydra's)
+  off <dir> --sweeps N --igloo tag,... --disk TEXT
+        N1  IGLOO's sweeps in the log: N, the last one writing nothing, as many writing as tags
+        N2  IGLOO's files: the tags of every kind exactly --igloo (none: no IGLOO file), none of step N (-stepN)
+        N3  one end-of-run notice: IGLOO's last sweep (coupling step N) is not on disk, ending with TEXT (the files
+            that are)
+        N4  no notice of a last sweep's tag (a file not written)
   dtime <dir> --dtime D              T1  MOSE's and ICE's numbered solutions at exactly the MOSE iterations whose step
                                      crossed a multiple of D (the times of <mp>residual-history.dat), the last
                                      iteration of the run excepted (its end-of-run output); T0 non-vacuity
@@ -205,6 +211,29 @@ def bytes_(a):
               % (stem, a.upto, len(miss), len(bad), (' (first %d)' % (miss + bad)[0]) if miss or bad else ''))
 
 
+def off(a):
+    out = os.path.join(a.dir, 'OUTPUT')
+    log = os.path.join(a.dir, 'run.log')
+    txt = open(log, errors='replace').read() if os.path.exists(log) else ''
+    want = set('' if t in ("''", '""') else t for t in a.igloo.split(',')) if a.igloo else set()
+    sweeps = [l for l in txt.split('\n') if l.startswith(' [IGLOO] this sweep writes')]
+    nw = sum(1 for l in sweeps if l.startswith(' [IGLOO] this sweep writes its files'))
+    claim(len(sweeps) == a.sweeps and nw == len(want) and sweeps and 'writes no' in sweeps[-1],
+          'N1 IGLOO sweeps %d (expected %d), %d writing (expected %d), the last writing nothing'
+          % (len(sweeps), a.sweeps, nw, len(want)))
+    kinds = igloo_sets(out, a.gp)
+    bad = {k: sorted(v) for k, v in kinds.items() if v != want}
+    unwritten = '-step%d' % a.sweeps
+    claim(not bad and (kinds or not want) and not any(unwritten in v for v in kinds.values()),
+          'N2 IGLOO files: tags %s of every kind (%d kinds), none %s%s'
+          % (sorted(want), len(kinds), unwritten, ('; differ: %s' % bad) if bad else ''))
+    head = " [MI2] IGLOO's last sweep (coupling step %d) is not on disk" % a.sweeps
+    notes = [l.rstrip() for l in txt.split('\n') if l.startswith(" [MI2] IGLOO's last sweep")]
+    claim(len(notes) == 1 and notes[0].startswith(head) and notes[0].endswith(a.disk),
+          'N3 the notice: %s' % (notes if notes else 'none'))
+    claim('carry the tag' not in txt, 'N4 no notice of a tag of the last sweep')
+
+
 def dtime(a):
     out = os.path.join(a.dir, 'OUTPUT')
     rows = []
@@ -235,7 +264,7 @@ def main():
     for k in ('--sweeps', '--writes', '--every', '--upto'):
         p.add_argument(k, type=int, default=0)
     p.add_argument('--steady', action='store_true'); p.add_argument('--overwrite', action='store_true')
-    p.add_argument('--map'); p.add_argument('--dtime', type=float)
+    p.add_argument('--map'); p.add_argument('--dtime', type=float); p.add_argument('--disk')
     p.add_argument('--mp', default='gas-'); p.add_argument('--ip', default='partE-'); p.add_argument('--gp', default='partL-')
     a = p.parse_args()
     if a.mode == 'files':
@@ -245,6 +274,8 @@ def main():
         (same if a.mode == 'same' else bytes_)(a)
     elif a.mode == 'dtime':
         dtime(a)
+    elif a.mode == 'off':
+        off(a)
     else:
         sys.exit('judge.py: unknown mode %s' % a.mode)
     print('== judge.py %s: %d passed, %d failed' % (a.mode, npass, nfail))

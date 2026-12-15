@@ -761,7 +761,9 @@ ICE's numbered files, and IGLOO's sets tagged with MOSE's number, go on from the
 section's item `Outputs` lists what the run writes. When `input.ini`, read again,
 removes the cycles with IGLOO after the one that held its last sweep, or the run ends before them (its end time or a
 solver's stop in a shared cycle), that sweep's files keep their tag and the run's end says so (`IGLOO's files of its
-last sweep carry the tag "<tag>"`).
+last sweep carry the tag "<tag>"`). When it sets `IGLOO-coupling = none` in the cycle IGLOO sweeps in, before the
+cycle's end, IGLOO's last sweep may be one that writes nothing: the run's end gives its coupling step and the files of
+IGLOO on disk, those of its last writing sweep (`IGLOO's last sweep (coupling step <n>) is not on disk: ...`).
 
 ### End-of-run balances
 

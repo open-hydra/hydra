@@ -19,6 +19,12 @@
 #               = 2, 3 steps, then 3 more from its fields (newrun = false): the counter starts again, part 2 writes at
 #               its step 2 (MOSE iteration 500, ICE 250), not at 4 and 6 of one count (400, 200)
 #   zero      : sol-dcoupling = 0 stops at set-up
+#   off, off-k, off-over: 10 steps of MOSE-iter 100, [HYDRA-IO] ini-diter = 5; once IGLOO's first sweep is in the log,
+#               input.ini gets IGLOO-coupling = none, which the re-read of step 5 takes: IGLOO's last sweep is that of
+#               step 4, which writes nothing. off without sol-dcoupling (IGLOO writes no file), off-k with
+#               sol-dcoupling = 3 (IGLOO's last files of step 3, tag -1), off-over the same with both solvers'
+#               sol-overwrite = true (untagged): no IGLOO file of step 4, the end-of-run notice names step 4 and the
+#               files on disk, never a tag of a file not written
 # Shared steps: ice-exchange in one cycle of 40 steps that MOSE and ICE take together:
 #   shared-diter: [MOSE-IO] sol-diter = 10, [HYDRA-IO] sol-diter = 11 (the user's 10000 and 11000, scaled): MOSE at 10
 #               11 20 22 30 33 and its end 40, ICE at 11 22 33
@@ -71,6 +77,21 @@ together() {
                         key "$d" $s-IO sol-overwrite false; done
   echo "$d"
 }
+# midrun <dir> <section> <key> <value>: run in <dir>; once IGLOO's first sweep is in the log, <key> of input.ini is set
+# (a rename: the re-read sees the old file or the new one); 100 MOSE iterations a step leave the edit about three
+# steps before the re-read of step 5, and the claims count the sweeps, so a late edit is seen
+midrun() {
+  local d=$1 n=0 pid rc; shift
+  (cd "$d" && rm -rf OUTPUT && mkdir OUTPUT && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
+     && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" "$exe" > run.log 2>&1) &
+  pid=$!
+  until grep -qF ' [IGLOO] this sweep writes' "$d/run.log" 2>/dev/null; do
+    kill -0 $pid 2>/dev/null || break; n=$((n + 1)); [ $n -lt 6000 ] || break; sleep 0.1
+  done
+  key "$d" "$@"
+  wait $pid; rc=$?
+  expect "$(basename "$d"): the run ends (exit $rc)" ended "$d/run.log"
+}
 seqs() { local i out=""; for i in $(seq 1 "$1"); do out="$out,$i:$((i * $2))"; done; echo "${out#,}"; }
 tags() { local i out=""; for i in $(seq 1 "$1"); do out="$out,-$i"; done; echo "${out#,},''"; }
 # ltags <a> <b>: -a .. -b and '', the writes of the last cycle with IGLOO, the only ones with euler<fam> files
@@ -120,6 +141,17 @@ go "$d"
 judge restart-1 files "$d" --steady --mp gas- --ip part- --mose 1:200 --ice 1:100
 cp -rp "$d" "$d-2"; key "$d-2" MOSE-Parameters newrun false; key "$d-2" ICE-Parameters newrun false; keep "$d-2"
 judge restart-2 files "$d-2" --steady --mp gas- --ip part- --mose 1:200,2:500 --ice 1:100,2:250
+
+# IGLOO switched off mid-cycle by a re-read: its last sweep (step 4) writes nothing
+d=$(steady off "10" "100" "1"); key "$d" HYDRA-IO ini-diter 5; midrun "$d" HYDRA-Parameters IGLOO-coupling none
+judge off off "$d" --sweeps 4 --igloo= --disk 'IGLOO wrote no file in this run'
+d=$(steady off-k "10" "100" "1" 3); key "$d" HYDRA-IO ini-diter 5; midrun "$d" HYDRA-Parameters IGLOO-coupling none
+judge off-k off "$d" --sweeps 4 --igloo=-1 --disk 'IGLOO'"'"'s files on disk are those of coupling step 3, tag "-1"'
+judge off-k files "$d" --steady --mose 1:300,2:600,3:900 --ice 1:3,2:6,3:9
+d=$(steady off-over "10" "100" "1" 3); key "$d" HYDRA-IO ini-diter 5
+for s in MOSE ICE; do key "$d" $s-IO sol-overwrite true; done; midrun "$d" HYDRA-Parameters IGLOO-coupling none
+judge off-over off "$d" --sweeps 4 --igloo="''" \
+  --disk 'IGLOO'"'"'s files on disk are those of coupling step 3, untagged'
 
 d=$(steady zero "1" "5" "1" 0); RUN_TIMEOUT=300 runin "$d"; rc=$?
 expect "zero: sol-dcoupling = 0 stops at set-up (exit $rc)" eval "[ $rc != 0 ] && \
