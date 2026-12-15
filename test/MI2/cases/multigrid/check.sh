@@ -84,7 +84,7 @@ R='[MI2-Coupling]\nreport = true\n'
 EB=evap-gas-bc2.txt
 
 # --- coarse ---------------------------------------------------------------------------------------------------------
-d=$(mg coarse "$V/evap-box" "$L2$R" $EB gas-bc2.txt); mi=200; schedule "$d" '1 4' "0 $mi" IGLOO-iter '1 1'
+d=$(mg coarse "$V/evap-box" "$L2$R" $EB gas-bc2.txt); mi=200; schedule "$d" '1 4' "0 $mi" IGLOO-coupling 'sources sources'
 runin "$d"; rc=$?; L=$d/run.log
 expect "coarse: a start on the coarse grid runs to its end, the coupler saying what it couples" \
   eval "clean $L $rc && grep -q 'MI2: MOSE starts on its coarse grids (levels = 2)' $L"
@@ -120,7 +120,7 @@ expect "coarse-ice: the field written at the end is the finest grid filled from 
 
 # --- coarse-igloo ---------------------------------------------------------------------------------------------------
 d=$(mg coarse-igloo "$V/JPL-Lagrangian-20micron" "$LONG$R" JPL-gas-bc2.txt gas-bc2.txt)
-schedule "$d" '1 1' '10 10' IGLOO-iter '2 0'
+schedule "$d" '1 1' '10 10' IGLOO-coupling 'euler none'
 runin "$d"; rc=$?; L=$d/run.log
 expect "coarse-igloo: the run ends" clean "$L" $rc
 totals coarse-igloo "$L" 'igloo-euler(1)-mass'
@@ -203,12 +203,12 @@ if [ "${MULTIGRID_LONG:-0}" = 1 ]; then
   LL='[MOSE-Multigrid]\nlevels      = 2\nlevel2-iter = 12000\nlevel1-iter = 1000000000\n'
   for v in fine-src coarse-src fine-gas coarse-gas; do
     case $v in
-      fine-src)   d=$(mg $v "$V/JPL-Lagrangian-20micron" '');  k='0 30000'; ig='2 0';;
-      coarse-src) d=$(mg $v "$V/JPL-Lagrangian-20micron" "$LL" JPL-gas-bc2.txt gas-bc2.txt); k='0 42000'; ig='2 0';;
-      fine-gas)   d=$(mg $v "$V/JPL-Lagrangian-20micron" '');  k='0 30000'; ig='0 0';;
-      coarse-gas) d=$(mg $v "$V/JPL-Lagrangian-20micron" "$LL" JPL-gas-bc2.txt gas-bc2.txt); k='0 42000'; ig='0 0';;
+      fine-src)   d=$(mg $v "$V/JPL-Lagrangian-20micron" '');  k='0 30000'; ig='euler none';;
+      coarse-src) d=$(mg $v "$V/JPL-Lagrangian-20micron" "$LL" JPL-gas-bc2.txt gas-bc2.txt); k='0 42000'; ig='euler none';;
+      fine-gas)   d=$(mg $v "$V/JPL-Lagrangian-20micron" '');  k='0 30000'; ig='none none';;
+      coarse-gas) d=$(mg $v "$V/JPL-Lagrangian-20micron" "$LL" JPL-gas-bc2.txt gas-bc2.txt); k='0 42000'; ig='none none';;
     esac
-    schedule "$d" '1 1' "$k" IGLOO-iter "$ig"
+    schedule "$d" '1 1' "$k" IGLOO-coupling "$ig"
     runin "$d"; rc=$?
     expect "$v: runs to its end ($(iters "$d/run.log") gas iterations)" clean "$d/run.log" $rc
   done

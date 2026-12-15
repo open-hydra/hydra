@@ -152,6 +152,12 @@ for scheme in RK2 RK3; do
       key "$d" HYDRA-Parameters time-threshold 3.2e-4
       key "$d" ICE-Numerics dt-max "$(python3 -c "print(3.2e-6/$n)")"
       [ $what = drag ] && key "$d" ICE-Physics heat-transfer NoHeat
+      # The gas's h(T) is the thermo table's broken line, a kink at every kelvin, and its temperature is the exact
+      # inverse of it: a gas that crosses a node loses an order in time. 0.01 of the gas's mass, not 0.3, cools it
+      # from 400 K by 0.4 K, inside one bin, so that RK3 shows its order on the drop temperature.
+      if [ $what = both ]; then
+        python3 -B "$here/shared.py" cloud "$d" 0.01 2e-5 || ko "$(basename "$d"): the cloud could not be set"
+      fi
       go "$d"
     done
     expect "stages, $scheme, $what: stage by stage" eval "! grep -q 'different time-schemes' '$d/run.log'"

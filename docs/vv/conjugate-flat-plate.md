@@ -28,7 +28,7 @@ Within a variant the three cases differ **only** in the solid conductivity — s
 
 ## The two variants
 
-| | `MF-flatplate-Tw` | `AF-flatplate-Tw` |
+| | `test/MF/flatplate-Tw` | `test/AF/flatplate-Tw` |
 |---|---|---|
 | Executable | `hydra-MF` | `hydra-AF` |
 | Fluid solver | MOSE | ARES |

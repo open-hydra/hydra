@@ -157,7 +157,7 @@ contains
   !  IGLOO's source whole. Either way the restored gas keeps the source it had: no ramp from zero. After
   !  Setup_IGLOO_Coupling, which allocates the store.
   subroutine Restore_Relaxation ()
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
     use hydraMI2_Mod_Coupling,   only: Read_Relaxation_Store, Drop_Relaxation_Store, Relaxation_Take_Whole
     use MOSE_Config_Types_m,     only: MOSE_sim => obj_sim_param
     implicit none
@@ -167,7 +167,7 @@ contains
     integer :: u, iter, err
 
     if ( .not. hydra_MI2_obj%run_IGLOO .or. MOSE_sim%newrun ) return
-    if ( all( hydra_MI2_obj%IGLOO_iter == 0 ) ) return
+    if ( all( hydra_MI2_obj%IGLOO_coupling == IGLOO_NONE ) ) return
 
     f = Relaxation_File()
     inquire( file=f, exist=there )
@@ -262,7 +262,7 @@ contains
   !  next, so it starts empty on the restored fields. Stop when a cycle in which IGLOO iterates continues a
   !  time-accurate run (a cold IGLOO start does not); otherwise one warning; nothing when IGLOO never iterates.
   subroutine Check_IGLOO_Restart ()
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
     use MOSE_Config_Types_m,     only: MOSE_sim => obj_sim_param
     use ICE_Config_Types_m,      only: ICE_sim => obj_sim_param
     implicit none
@@ -272,9 +272,9 @@ contains
 
     iceRe = .false.
     if ( hydra_MI2_obj%run_ICE ) iceRe = .not. ICE_sim%newrun
-    if ( (MOSE_sim%newrun .and. .not. iceRe) .or. all( hydra_MI2_obj%IGLOO_iter == 0 ) ) return
+    if ( (MOSE_sim%newrun .and. .not. iceRe) .or. all( hydra_MI2_obj%IGLOO_coupling == IGLOO_NONE ) ) return
 
-    call Timed_Cycle( hydra_MI2_obj%IGLOO_iter, 'IGLOO', c, why )
+    call Timed_Cycle( hydra_MI2_obj%IGLOO_coupling, 'IGLOO', c, why )
     if ( c > 0 ) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: newrun = false with IGLOO, and IGLOO iterates in cycle ', c, ', a time-'// &
         'accurate cycle: '//why//'. IGLOO keeps no parcels and no sources from one run to the next, so it would start '// &

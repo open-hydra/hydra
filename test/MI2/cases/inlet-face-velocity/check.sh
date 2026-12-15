@@ -4,7 +4,7 @@
 # velocity of a 401/411 particle inlet: each parcel starts at kV times the velocity of the face state of MOSE's inflow
 # flux, not at kV times the gas velocity of its injection cell. validation/JPL-Lagrangian-20micron (MOSE + IGLOO,
 # dispersed 401 on face 1, kV = 1, direction normal) with its 40 gas inlet records rewritten, one IGLOO sweep before any
-# gas iteration (N-coupling 1, MOSE-iter 0, IGLOO-iter 1: the sweep sees the residual hydra-MI2 evaluates on the field
+# gas iteration (N-coupling 1, MOSE-iter 0, IGLOO-coupling sources: the sweep sees the residual hydra-MI2 evaluates on the field
 # it starts from, as in the first cycle of a production chain), 1 thread, three runs:
 #  grain   : the records a grain 502 of mode 2 (mdot_ref = 150 kg/(s m2), n = 0.35, p_ref = 1.0342e6 Pa, T_af = 555.56 K),
 #            MOSE's 404 srm_inflow: u_face = (g R T3/p) n, g = mdot_ref (p/p_ref)^n, T3 of cp T3 + u^2/2 = cp T_af,
@@ -29,7 +29,7 @@ MREF=150.0; NB=0.35; PREF=1.0342e6; TAF=555.56; ALPHA=0.2
 mk() {  # mk <name> -> scratch copy of the case: one sweep before any gas iteration, inlet records rewritten by $2
   local d=$run/$1; rm -rf "$d"; mkdir -p "$d"; cp -rpL "$S/INPUT" "$S/MESH" "$S/input.ini" "$d/"
   sed -i -e "s/^N-coupling *=.*/N-coupling    = 1/" -e "s/^MOSE-iter *=.*/MOSE-iter     = 0/" \
-         -e "s/^IGLOO-iter *=.*/IGLOO-iter    = 1/" "$d/input.ini"
+         -e "s/^IGLOO-coupling *=.*/IGLOO-coupling = sources/" "$d/input.ini"
   awk -v code="$2" -v pay="$3" 'BEGIN{pl=0}
     { if (pl==1) { print pay; pl=0; next }
       if (NF==6 && $1 ~ /^[0-9]+$/ && $6 ~ /^[0-9]+$/ && $5==1 && $6==401) { pl=1
@@ -58,13 +58,13 @@ judge grain "$d/run" "$d/INPUT/gas-ic.tec" grain $MREF $NB $PREF $TAF
 # --- restart: the grain deck from a field of 50 MOSE iterations (newrun = false) ---
 d=$(mk restart 502 "$GRAIN")
 mkdir -p "$d/run"; cp -rp "$d/INPUT" "$d/MESH" "$d/input.ini" "$d/run/"
-sed -i -e "s/^MOSE-iter *=.*/MOSE-iter     = 50/" -e "s/^IGLOO-iter *=.*/IGLOO-iter    = 0/" \
+sed -i -e "s/^MOSE-iter *=.*/MOSE-iter     = 50/" -e "s/^IGLOO-coupling *=.*/IGLOO-coupling = none/" \
        -e "s/^sol-diter *=.*/sol-diter     = 50/" "$d/run/input.ini"
 (cd "$d/run" && mkdir -p OUTPUT && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited && \
    OMP_NUM_THREADS=1 KMP_STACKSIZE=100M timeout 3600 "$exe" > part1.log 2>&1); rc=$?
 hygiene restart-part1 "$d/run/part1.log" $rc
 cp -p "$d/run/OUTPUT/gas-field.tec" "$d/restart-field.tec"
-sed -i -e "s/^MOSE-iter *=.*/MOSE-iter     = 0/" -e "s/^IGLOO-iter *=.*/IGLOO-iter    = 1/" "$d/run/input.ini"
+sed -i -e "s/^MOSE-iter *=.*/MOSE-iter     = 0/" -e "s/^IGLOO-coupling *=.*/IGLOO-coupling = sources/" "$d/run/input.ini"
 if grep -q '^newrun' "$d/run/input.ini"; then sed -i "s/^newrun *=.*/newrun = false/" "$d/run/input.ini"
 else sed -i '/^\[MOSE-Parameters\]/a newrun = false' "$d/run/input.ini"; fi
 (cd "$d/run" && ulimit -s unlimited && OMP_NUM_THREADS=1 KMP_STACKSIZE=100M timeout 3600 "$exe" > part2.log 2>&1); rc=$?

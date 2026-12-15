@@ -7,7 +7,7 @@ module hydraMI2_Read_Params
 contains
 
   !> Register the MI2-only keys: the schedule under [HYDRA-Parameters] and the switches under
-  !  [MI2-Coupling]. All optional, an absent X-iter disables that solver. The arrays must already
+  !  [MI2-Coupling]. All optional, an absent ICE-iter or IGLOO-coupling disables that solver. The arrays must already
   !  be sized by Scan_Ini_MI2.
   subroutine Register_MI2_Params()
     use hydra_Input_Registry
@@ -21,9 +21,9 @@ contains
                  'Number of ICE iterations per coupling iteration (absent => ICE disabled)', &
                  'integer array', .false. )
 
-    call reg%add(section,'IGLOO-iter', hydra_MI2_obj%IGLOO_iter, '0', &
-                 'IGLOO mode per cycle: 0=off, 1=source coupling, 2=Eulerian coupling '// &
-                 '(absent => IGLOO disabled)', 'integer array', .false. )
+    call reg%add(section,'IGLOO-coupling', hydra_MI2_obj%IGLOO_coupling_str, 'none', &
+                 'IGLOO coupling per cycle: none, sources (source coupling) or euler (Eulerian coupling) '// &
+                 '(absent => IGLOO disabled)', '', .false. )
 
     call reg%add(section,'relaxation', hydra_MI2_obj%relaxation, '.false.', &
                  'Under-relax the IGLOO->MOSE source term', 'logical', .false. )

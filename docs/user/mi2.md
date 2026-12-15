@@ -168,13 +168,13 @@ its own in `[HYDRA-Parameters]`. Lists hold one value per **cycle**; the number 
 | `N-coupling` | `1000000000` | Coupling steps of each cycle (one value per cycle) |
 | `MOSE-iter` | `1` | MOSE iterations per coupling step (one value per cycle; `0` = MOSE not advanced) |
 | `ICE-iter` | `0` | ICE iterations per coupling step (one value per cycle). **Absent: ICE is not run.** `0` in a cycle: ICE is not advanced |
-| `IGLOO-iter` | `0` | IGLOO mode per cycle: `0` off, `1` source coupling, `2` Eulerian coupling. **Absent: IGLOO is not run.** Values below 1 are taken as `0`, above 1 as `2` |
+| `IGLOO-coupling` | `none` | IGLOO's coupling per cycle: `none` (not advanced), `sources` (source coupling) or `euler` (Eulerian coupling). **Absent: IGLOO is not run.** |
 | `relaxation` | `false` | Under-relax IGLOO's source on the gas |
 | `relaxation-coeff` | `0.5` | Under-relaxation coefficient: one value, or one per cycle |
 | `time-accurate` | `false` | Labels the end-of-run balances only (see [Steady and time-accurate runs](#steady-and-time-accurate-runs)) |
 | `time-threshold` | `1e30` | The end of a run that advances MOSE and ICE together [in physical time](#mose-and-ice-in-physical-time) [s] |
 
-`ICE-iter` and `IGLOO-iter` must hold as many values as `MOSE-iter`; with `relaxation = true`, `relaxation-coeff` holds
+`ICE-iter` and `IGLOO-coupling` must hold as many values as `MOSE-iter`; with `relaxation = true`, `relaxation-coeff` holds
 one value or one per cycle. The keys must be in `[HYDRA-Parameters]`, whose name is case-sensitive.
 
 ### One coupling step
@@ -183,7 +183,7 @@ Each coupling step runs, in this order:
 
 1. **MOSE**: `MOSE-iter` iterations, with the sources the condensed solvers produced last applied to the gas at every
    Runge-Kutta stage.
-2. **IGLOO** (when `IGLOO-iter` ≠ 0): the gas state is handed to IGLOO, which tracks its parcels through the whole
+2. **IGLOO** (when `IGLOO-coupling` ≠ `none`): the gas state is handed to IGLOO, which tracks its parcels through the whole
    field once and produces new sources.
 3. **ICE** (when `ICE-iter` ≠ 0): the gas state is handed to ICE, which makes `ICE-iter` iterations and produces new
    sources.
@@ -205,11 +205,11 @@ solution counted twice when one was due there: the end-of-run output repeats it 
 ### Frozen sources
 
 A solver that has produced sources keeps them in force when a later cycle does not advance it (`ICE-iter = 0` or
-`IGLOO-iter = 0`): the gas goes on receiving them. The run says so at the first coupling step of such a cycle, then
+`IGLOO-coupling = none`): the gas goes on receiving them. The run says so at the first coupling step of such a cycle, then
 each time the cumulative MOSE iteration count crosses a multiple of `[MOSE-IO] shell-diter`:
 
 ```text
- [MI2] IGLOO source FROZEN this cycle (IGLOO-iter = 0): the gas keeps the sources produced in cycle 1, coupling step 3  [cycle 2, step 1, MOSE iter 150]
+ [MI2] IGLOO source FROZEN this cycle (IGLOO-coupling = none): the gas keeps the sources produced in cycle 1, coupling step 3  [cycle 2, step 1, MOSE iter 150]
 ```
 
 After an ICE [restart](#restart), ICE's sources not yet renewed are those read at the restart, and the notice says so.
@@ -255,7 +255,7 @@ A steady three-solver schedule (`test/JPL-3solver-20micron`):
 [HYDRA-Parameters]
 N-coupling    = 50
 MOSE-iter     = 500
-IGLOO-iter    = 2
+IGLOO-coupling = euler
 ICE-iter      = 250
 relaxation    = false
 time-accurate = false
@@ -358,7 +358,7 @@ have): without it the run stops after MOSE's set-up. IGLOO and ICE always see th
   flow IGLOO takes), with no time step and without the condensed phases' sources. On the level MOSE steps the coupler
   adds the finest grid's sources summed over each coarse cell's sub-cells: IGLOO's rates summed; ICE's per-volume
   rates times the sub-cells' volumes (on a curved mesh a coarse cell's own volume is not its sub-cells'); IGLOO's
-  Eulerian field (`IGLOO-iter = 2`) as density and number per volume, velocity and temperature per mass, evaluated with
+  Eulerian field (`IGLOO-coupling = euler`) as density and number per volume, velocity and temperature per mass, evaluated with
   the coarse gas; the generated mass of an IGLOO material withheld from the gas with the rates of each sub-cell, summed (they
   are not linear in IGLOO's columns). The level's totals are the finest grid's (for a material whose cp varies with
   T, those of density x temperature, not of its enthalpy). A run that ends on a coarse level writes its final field,
@@ -382,8 +382,8 @@ have): without it the run stops after MOSE's set-up. IGLOO and ICE always see th
   ([MOSE's grid levels](#moses-grid-levels)).
 - `[ICE-Multigrid] levels` above 1 stops the run: the coupler hands the gas to ICE's finest grid and takes ICE's source
   from it, while ICE steps a coarse level on that level's own grid (and needs ATLAS's `<name>-bc<level>.txt` for it).
-- `IGLOO-iter = 2` in any cycle while an IGLOO material evaporates or burns: the Eulerian coupling hands the gas
-  momentum and energy only. Use `IGLOO-iter = 1` in every cycle that runs IGLOO.
+- `IGLOO-coupling = euler` in any cycle while an IGLOO material evaporates or burns: the Eulerian coupling hands the
+  gas momentum and energy only. Use `sources` in every cycle that runs IGLOO.
 
 ### Reading `input.ini` again
 
@@ -461,10 +461,10 @@ numbered fields and no hand-off: the rule below applies to it.
 
 Two things make a restart other than the run in one go:
 
-- **IGLOO iterates** (`IGLOO-iter` ≠ 0 in some cycle, and `newrun = false` in MOSE or ICE). IGLOO keeps neither its
+- **IGLOO iterates** (`IGLOO-coupling` ≠ `none` in some cycle, and `newrun = false` in MOSE or ICE). IGLOO keeps neither its
   parcels nor the sources it hands the gas from one run to the next, so it starts empty on the restored fields: the
   gas receives no source of IGLOO until IGLOO's first sweep of the restart (start the schedule with a cycle of
-  `MOSE-iter = 0`, `IGLOO-iter = 1`). Only the under-relaxation store is carried over (above).
+  `MOSE-iter = 0`, `IGLOO-coupling = sources`). Only the under-relaxation store is carried over (above).
 - **ICE's hand-off cannot be used.** This happens when the file
   - is missing (a run stopped before its first step end with both outputs, or fields of an older binary);
   - is of another coupling step than the fields (the run stopped after a solver wrote its field in the middle of a
@@ -485,7 +485,7 @@ which IGLOO (or ICE) iterates is time-accurate and the solver that keeps that ti
 - ICE iterates in that cycle with `[ICE-Numerics] time-accurate = true`, and ICE resumes its counters.
 
 `[HYDRA-Parameters] time-accurate` is not read for this (it only labels the end-of-run balances), nor is IGLOO's
-coupling mode (`IGLOO-iter` 1 or 2): IGLOO's own solve has no time step. A time-accurate run started from a steady
+coupling mode (`IGLOO-coupling` `sources` or `euler`): IGLOO's own solve has no time step. A time-accurate run started from a steady
 field resumes no counters: it is a new run from that field, not a continuation.
 
 - **Stop**, in a time-accurate continuation. The message names the cycle, the reason and the way out: a new run from
@@ -561,8 +561,8 @@ When IGLOO runs, the gas boundary records of `INPUT/<gas>-bc.txt` must be groupe
 
 The sources are applied to MOSE's residual at every Runge-Kutta stage:
 
-| Exchange | IGLOO, `IGLOO-iter = 1` (source) | IGLOO, `IGLOO-iter = 2` (Eulerian) | ICE |
-|----------|----------------------------------|------------------------------------|-----|
+| Exchange | IGLOO, `IGLOO-coupling = sources` | IGLOO, `IGLOO-coupling = euler` | ICE |
+|----------|-----------------------------------|---------------------------------|-----|
 | Momentum, energy | IGLOO's source field | from IGLOO's Eulerian fields (velocity, temperature, density, number density of each family) at the current gas state | ICE's momentum and energy sources of every family |
 | Mass, species | each converting material's mass through its reaction of `coupling.txt` | none (refused with a converting material) | each converting material's mass through its reaction of `coupling.txt` |
 | Enthalpy datum | offset on the converted mass | — | offset on the converted mass |
@@ -572,7 +572,7 @@ The sources are applied to MOSE's residual at every Runge-Kutta stage:
 A material **converts** when it evaporates or burns. A material that does neither hands the gas momentum and energy
 only. A reaction of `coupling.txt` gives the kg of each gas species per kg converted (negative: consumed).
 When IGLOO runs in the last cycle that runs it, IGLOO computes both its source field and its Eulerian fields, so its
-output carries both; the gas receives the mode of that cycle's `IGLOO-iter`.
+output carries both; the gas receives the mode of that cycle's `IGLOO-coupling`.
 
 **Consumed species.** A species a reaction consumes cannot leave a cell faster than the rate that empties the cell
 over the stage's step (shared between the families, or the IGLOO materials, that consume a species). Where it would,
@@ -689,7 +689,7 @@ For a burning material of either solver the run stops unless:
 - it has exactly one family, of closure `MK`, and neither evaporates nor burns;
 - the burning material has `d-gen` > 0, the diameter the new drops are born with.
 
-When an IGLOO material generates it, the run also needs ICE, `relaxation = false`, and `IGLOO-iter = 1` in every cycle
+When an IGLOO material generates it, the run also needs ICE, `relaxation = false`, and `IGLOO-coupling = sources` in every cycle
 that runs IGLOO.
 
 The mass an IGLOO material generates is born with the velocity and temperature of the parcels that burnt in the cell;
@@ -792,8 +792,8 @@ table quotes their characteristic words.
 | When | Message (start) | Cause |
 |------|-----------------|-------|
 | input | `"<key>" is not an option of section [HYDRA-Parameters], or it holds no value` | a list key outside `[HYDRA-Parameters]` or empty |
-| input | `ICE-iter has <n> values but MOSE-iter has <m>` (same for `IGLOO-iter`) | list lengths differ |
-| input | `relaxation-coeff must have either 1 value or one per IGLOO-iter cycle` | |
+| input | `ICE-iter has <n> values but MOSE-iter has <m>` (same for `IGLOO-coupling`) | list lengths differ |
+| input | `relaxation-coeff must have either 1 value or one per IGLOO-coupling cycle` | |
 | input | `hydra-MI2 does not support multigrid` | `[HYDRA-Multigrid] levels` > 1 |
 | input | `[HYDRA-Multigrid] cycle is available in hydra-AF and hydra-MF only: use cycle = none.` | `[HYDRA-Multigrid] cycle` ≠ `none` |
 | phases | `no INPUT/*phase.txt listed in filelist.txt`; `cannot open phase file`; `phase file ... is empty` | |
@@ -806,8 +806,10 @@ table quotes their characteristic words.
 | coupling file | `material <m> converts and INPUT/<name>-coupling.txt is missing`; `has no ... reaction for the ... material` | [the coupling file](#the-coupling-file) |
 | coupling file | `INPUT/<name>-coupling.txt line <n> ...`; `... is of another gas`; `... that does not close the mass` | the file is not of this case, or was edited: run ATLAS GPB again |
 | coupling file | `the carry reaction of IGLOO material ... forms ... kg per kg, and IGLOO has yield = ...` | [carried material](#carried-material-igloo) |
-| setup | `an IGLOO material evaporates or burns and a cycle has IGLOO-iter = 2` | |
-| setup, or `input.ini` read again | `[MI2-Channels] <name>: IGLOO absorbs and gives up mass with IGLOO-iter = 1 only` | a channel with `birth-d` into IGLOO runs with both |
+| input | `IGLOO-coupling takes none, sources or euler, one per cycle` | a word that is none of them |
+| `input.ini` read again | `IGLOO-coupling has <n> values; it had <m> when the run started` | |
+| setup | `an IGLOO material evaporates or burns and a cycle has IGLOO-coupling = euler` | |
+| setup, or `input.ini` read again | `[MI2-Channels] <name>: IGLOO absorbs and gives up mass with IGLOO-coupling = sources only` | a channel with `birth-d` into IGLOO runs with both |
 | setup | `its combustion row gives no d-gen`; `cannot be born in ICE: ...`; `is born in the phase of INPUT/..., and ICE runs that of INPUT/...`; `born in ICE, and ICE is not run`; `relaxation = true blends two coupling steps` | [generated mass](#generated-mass) |
 | setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together, and only ... is time-accurate` | set `time-accurate` alike in both |
 | setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together in physical time: ...`; `..., and IGLOO runs too` | [MOSE and ICE in physical time](#mose-and-ice-in-physical-time) |
@@ -849,7 +851,7 @@ Warnings and notes do not stop the run:
 | `[MI2] MOSE starts anew: OUTPUT/<prefix>igloo-relaxation.bin of an earlier run removed` | [restart](#restart) |
 | `[MI2] MOSE (ICE) made no iteration in this run` | a restarted solver writes no end-of-run output |
 | `[WARNING] MI2: [MI2-Channels] <name>: IGLOO took in more <species> than the gas could give` | once per channel: IGLOO absorbs before the gas gives, and the gas ran short |
-| `[WARNING] MI2: [MI2-Channels] <name>: ICE holds no drops where IGLOO's last sweep moved a mass` | once per channel, in a cycle with `IGLOO-iter = 0`: that mass is left out |
+| `[WARNING] MI2: [MI2-Channels] <name>: ICE holds no drops where IGLOO's last sweep moved a mass` | once per channel, in a cycle with `IGLOO-coupling = none`: that mass is left out |
 | `[MI2] WARNING: [MI2-Channels]: <n> (species,cell,iteration) limits` | end of run: the gas could not give all that the laws asked for |
 | `[MI2] WARNING: the reaction guard scaled <n> (cell, stage) reactions down` | end of run: a reaction short of a species it consumes, below `shortage-limit` |
 | `[ERROR] MI2: a cell lacked <s> of a gas species a reaction consumes` | a shortage above `shortage-limit`: shorten the step |

@@ -69,7 +69,7 @@ is the number of values of `MOSE-iter` (see [Multiphase Coupling](mi2.md#couplin
 | Parameter | Default | Meaning |
 |----------|---------|---------|
 | `ICE-iter` | `0` | Number of ICE iterations per coupling step (array, one value per cycle; absent: ICE is not run, `hydra-MI2`) |
-| `IGLOO-iter` | `0` | IGLOO mode per cycle: `0` off, `1` source coupling, `2` Eulerian coupling (array; absent: IGLOO is not run, `hydra-MI2`) |
+| `IGLOO-coupling` | `none` | IGLOO's coupling per cycle: `none`, `sources` or `euler` (one word per cycle; absent: IGLOO is not run, `hydra-MI2`) |
 | `relaxation` | `false` | Under-relax IGLOO's source on the gas (`hydra-MI2`) |
 | `relaxation-coeff` | `0.5` | Under-relaxation coefficient: one value, or one per cycle (`hydra-MI2`) |
 

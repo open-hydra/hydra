@@ -128,7 +128,7 @@ contains
       endif
       if ( hydra_MI2_obj%run_IGLOO ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together in physical time, and IGLOO runs '// &
-          'too: the three are not coupled in physical time. Remove IGLOO-iter, or advance MOSE and ICE in separate '// &
+          'too: the three are not coupled in physical time. Remove IGLOO-coupling, or advance MOSE and ICE in separate '// &
           'cycles'
         error stop 1
       endif

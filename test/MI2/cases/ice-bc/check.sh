@@ -3,9 +3,8 @@
 # The ICE BC reader (validation/JPL-Eulerian-20micron, short schedule, 1 thread):
 #  301 : face 4, the nozzle contour, is a wall ([noz] type = wall): its records are the dispersed-phase wall 301 and
 #        the drops reaching it leave the domain -> the peak of rho_p is not in the outer row (j = nj)
-#  300 : face-4 records 301 -> 300 (symmetry) -> run OK. Not compared with the 301 run: ICE 2.0.2 and earlier lets drops
-#        moving out leave through a 300 face as through 301 (byte-identical runs), ICE's symmetry fix mirrors them there
-#        (they gather in the outer row); the outer row's peak is printed
+#  300 : face-4 records 301 -> 300 (symmetry: ICE 3 reflects the drops) -> run OK and OUTPUT differs from the 301
+#        run; the outer row's peak is printed
 #  403 : face-1 records 401 -> 403 with gp = 91.811 kg/m2/s (= krho/(1-krho)*mean(rho_g u_g)|inlet of the CONVERGED
 #        401 run) -> the inlet-column condensed flux must equal gp within 1 %. The 401 run is checked against ITS OWN
 #        prescription, krho/(1-krho)*mean(rho_g u_g) from the same run's gas field (a short run is not converged to
@@ -62,6 +61,7 @@ bash "$M2/run_case.sh" "$d" "$d/run" 1 "$d/run.log" "$exe" > /dev/null 2>&1; rc=
 [ $rc = 0 ] && ok "300 (symmetry) on face 4 accepted by ICE" || { ko "300 run exit=$rc"; grep -n "unsupported\|ERROR" "$d/run.log" | head -2; }
 read o300 p300 <<< "$(outer "$d/run/OUTPUT/part-field.tec")"
 echo "  300: outer-row peak of rho_p $o300, field peak $p300"
+diff -rq "$run/ref401/run/OUTPUT" "$d/run/OUTPUT" > /dev/null && ko "300 run byte-identical to the 301 run" || ok "300 run differs from the 301 run (300 reflects, 301 lets the drops out)"
 
 # --- 403 equivalent gp ---
 d=$(mk inlet403); awk -v gp=$GP -v tp=555.56 'BEGIN{pl=0} { if (pl==1) { $1=sprintf("%.5E",gp); $5=sprintf("%.5E",tp); printf "  %13s  %13s %15s %15s  %13s  %13s  %13s %s  %13s\n",$1,$2,$3,$4,$5,$6,$7,$8,$9; pl=0; next }

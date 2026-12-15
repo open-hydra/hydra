@@ -27,21 +27,21 @@ TOL=1e-12; FAR=0.1
 READ="IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration $M, read from $F"
 WHOLE="The first relaxed MOSE block takes the source of IGLOO's sweep whole, not ramped from zero"
 
-deck() {  # deck <name> <N-coupling> <MOSE-iter> <IGLOO-iter>: evap-box with relaxation = true on that schedule
+deck() {  # deck <name> <N-coupling> <MOSE-iter> <IGLOO-coupling>: evap-box with relaxation = true on that schedule
   local d; d=$(variant "$1" "$V/evap-box")
   sed -i -e "s/^N-coupling *=.*/N-coupling    = $2/" -e "s/^MOSE-iter *=.*/MOSE-iter     = $3/" \
-         -e "s/^IGLOO-iter *=.*/IGLOO-iter    = $4/" -e "s/^relaxation *=.*/relaxation    = true/" "$d/input.ini"
+         -e "s/^IGLOO-coupling *=.*/IGLOO-coupling = $4/" -e "s/^relaxation *=.*/relaxation    = true/" "$d/input.ini"
   echo "$d"; }
 again() {  # again <name> [command on the store, run in the copy]: part1 restarted for a sweep and M iterations
   local d=$run/$1; rm -rf "$d"; cp -rp "$p1" "$d"
-  sed -i -e 's/^IGLOO-iter *=.*/IGLOO-iter    = 1 0/' -e '/^\[MOSE-Parameters\]/a newrun = false' "$d/input.ini"
+  sed -i -e 's/^IGLOO-coupling *=.*/IGLOO-coupling = sources none/' -e '/^\[MOSE-Parameters\]/a newrun = false' "$d/input.ini"
   [ -n "${2:-}" ] && (cd "$d" && eval "$2")
   (cd "$d" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" "$exe" > run.log 2>&1); }
 dist() { python3 -B "$here/fields.py" "$one/OUTPUT/gas-field.tec" "$run/$1/OUTPUT/gas-field.tec"; }
 says() { grep -qF -- "$2" "$run/$1/run.log"; }
 
-one=$(deck one-go "1 1 1" "0 $M $M" "1 1 0"); runin "$one"; expect "one-go: the run ends" ended "$one/run.log"
-p1=$(deck part1 "1 1" "0 $M" "1 1"); runin "$p1"; expect "part1: the run ends" ended "$p1/run.log"
+one=$(deck one-go "1 1 1" "0 $M $M" "sources sources none"); runin "$one"; expect "one-go: the run ends" ended "$one/run.log"
+p1=$(deck part1 "1 1" "0 $M" "sources sources"); runin "$p1"; expect "part1: the run ends" ended "$p1/run.log"
 expect "part1: the under-relaxation store is left with the field ($F, $(stat -c %s "$p1/$F" 2>/dev/null) bytes)" test -s "$p1/$F"
 
 again restart
