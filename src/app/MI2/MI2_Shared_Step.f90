@@ -195,7 +195,7 @@ contains
       if ( hydra_MI2_obj%run_IGLOO ) then
         if ( hydra_MI2_obj%IGLOO_coupling(c) /= IGLOO_NONE ) then
           write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together in physical time, and IGLOO '// &
-            'iterates in it too: the three are not coupled in physical time. Set IGLOO-coupling = none there, or '// &
+            'iterates in it too: a step the three share is not available. Set IGLOO-coupling = none there, or '// &
             'advance MOSE and ICE in separate cycles'
           error stop 1
         endif
@@ -276,19 +276,32 @@ contains
   end subroutine Check_IGLOO_Cycles
 
 
-  !> Before each step a time-accurate IGLOO shares, ahead of its offer: once in the run, MOSE's time handed to IGLOO
-  !  (set_time). A text population has no time of its own until then, whichever cycles came first (a new run, a run on
-  !  restored fields, a first IGLOO cycle after others): its parcels start at MOSE's time. A population a restart read
-  !  back has its own, which IGLOO checks against MOSE's.
-  subroutine Align_IGLOO_Clock ( MOSE_domain, IGLOO )
+  !> Before each step of cycle c a time-accurate IGLOO shares, ahead of its offer. Once in the run, MOSE's time handed
+  !  to IGLOO (set_time): a text population has no time of its own until then, whichever cycles came first (a new run,
+  !  a run on restored fields, a first IGLOO cycle after others), so its parcels start at MOSE's time. Once they have a
+  !  time (that, or a population a restart read back), it advances only with the steps IGLOO shares: a step where it
+  !  is not MOSE's follows steps IGLOO sat out, and is refused.
+  subroutine Align_IGLOO_Clock ( MOSE_domain, IGLOO, c )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use IGLOO_module,          only: obj_IGLOO
-    use IGLOO_Mod_Step,        only: set_time
+    use IGLOO_Mod_Step,        only: set_time, run_time
     implicit none
     type(MOSE_domain_type), intent(in)    :: MOSE_domain
     type(obj_IGLOO),        intent(inout) :: IGLOO
+    integer,                intent(in)    :: c
 
-    if ( .not. iglooTA .or. iglooTimeGiven ) return
+    if ( .not. iglooTA ) return
+    if ( iglooClock ) then
+      if ( .not. Same_Time( MOSE_domain%time, run_time(IGLOO) ) ) then
+        write(*,'(A,I0,2(A,ES23.15),A)') E_//'cycle ', c, ' advances MOSE and a time-accurate IGLOO together in '// &
+          'physical time, and MOSE is at ', MOSE_domain%time, ' s while IGLOO''s parcels are at ', run_time(IGLOO), &
+          ' s: IGLOO sat out the steps between (a cycle with IGLOO-coupling = none, or one MOSE shares with ICE), '// &
+          'and a time-accurate IGLOO resuming after steps it sat out is not available. Let IGLOO share every step '// &
+          'from its first shared cycle on, or leave it frozen to the end of the run'
+        error stop 1
+      endif
+    endif
+    if ( iglooTimeGiven ) return
     if ( .not. iglooClock ) write(*,'(A,ES15.7,A)') ' [MI2] IGLOO''s parcels start at MOSE''s time, ', &
                                                    MOSE_domain%time, ' s'
     call set_time( IGLOO, MOSE_domain%time )

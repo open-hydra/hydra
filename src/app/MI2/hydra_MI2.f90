@@ -504,7 +504,7 @@ contains
     withIGLOO = IGLOO_Shares( n_cycle )
     partner   = trim(merge('ICE  ', 'IGLOO', withICE))
     if ( withICE ) call Align_Clocks( MOSE_simulation%domain(1), ICE_simulation%domain(1), n_cycle )
-    if ( withIGLOO ) call Align_IGLOO_Clock( MOSE_simulation%domain(1), IGLOO )
+    if ( withIGLOO ) call Align_IGLOO_Clock( MOSE_simulation%domain(1), IGLOO, n_cycle )
     it0 = MOSE_simulation%domain(1)%iter
     t0  = MOSE_simulation%domain(1)%time
     ! the sources of a solver that does not iterate in this cycle stay in force

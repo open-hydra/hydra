@@ -35,7 +35,8 @@
 #   igloo clock   : a first IGLOO cycle after MOSE alone or MOSE and ICE: the parcels start at MOSE's time, the exit
 #                   records and the population carry it
 #   igloo refuse  : one clock, one MOSE iteration per step, the source mode, no under-relaxation, no channel with an
-#                   IGLOO end; a restart without the population, or with one of another time
+#                   IGLOO end; IGLOO sharing steps again after a cycle it sat out (MOSE alone, or MOSE and ICE); a
+#                   restart without the population, or with one of another time
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -243,7 +244,8 @@ d=$(together iterations ice-exchange 5); key "$d" HYDRA-Parameters MOSE-iter 2
 refused "$d" 'Set MOSE-iter = 1 and ICE-iter = 1 there' "refuse: two MOSE iterations per step"
 d=$(variant igloo "$cases/ice-igloo-burn")
 key "$d" HYDRA-Parameters MOSE-iter '1 50'; key "$d" HYDRA-Parameters IGLOO-coupling 'sources sources'
-refused "$d" 'and IGLOO iterates in it too' "refuse: IGLOO iterating beside them"
+refused "$d" 'and IGLOO iterates in it too: a step the three share is not available' \
+  "refuse: IGLOO iterating beside them"
 d=$(variant igloo-frozen "$cases/ice-igloo-burn")
 key "$d" HYDRA-Parameters N-coupling '1 1'; key "$d" HYDRA-Parameters MOSE-iter '1 50'
 go "$d"
@@ -445,6 +447,17 @@ d=$(alongside igloo-relaxation 5); key "$d" HYDRA-Parameters relaxation true
 refused "$d" 'Set relaxation = false' "igloo refuse: under-relaxation"
 d=$(alongside igloo-channel 5); printf '\n[MI2-Channels]\ncond = gas:N2 IGLOO:A constant rate=1e-3\n' >> "$d/input.ini"
 refused "$d" 'and takes no mass a channel moves' "igloo refuse: a channel with an IGLOO end"
+# a time-accurate IGLOO sharing steps again after a cycle it sat out: MOSE alone (alone) or MOSE and ICE (ice) between
+for how in alone ice; do
+  d=$(alongside igloo-gap-$how '5 5 5'); key "$d" HYDRA-Parameters MOSE-iter '1 1 1'
+  key "$d" HYDRA-Parameters IGLOO-coupling 'sources none sources'
+  if [ $how = ice ]; then drops "$d"; key "$d" HYDRA-Parameters ICE-iter '0 1 0'; fi
+  refused "$d" 'cycle 3 advances MOSE and a time-accurate IGLOO together in physical time' \
+    "igloo refuse: IGLOO sharing steps again after a cycle it sat out, $how"
+  expect "igloo refuse, $how: at the first step of cycle 3, as a resume that is not available" \
+    eval "! grep -q 'cycle 3 step 1 ' '$d/run.log' && \
+          grep -q 'IGLOO sat out the steps between.*is not available' '$d/run.log'"
+done
 d=$(alongside igloo-restart-refused 20); key "$d" MOSE-IO sol-diter 10; key "$d" MOSE-IO sol-overwrite true
 go "$d"
 cp -p "$d/OUTPUT/part-population.bin" "$d/population-20"
