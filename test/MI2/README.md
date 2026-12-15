@@ -50,7 +50,7 @@ The cases below test what is not a path of mass: the solvers against each other,
 | `gas-fraction` | the vapour and the oxidiser each material reads of the local gas, in ICE and IGLOO | no evaporation into a saturated gas, less into a half-saturated one; no burning without oxidiser; the setup's refusals |
 | `multigrid` | MOSE's start on its coarse grids and its V cycle, with IGLOO, ICE and the law channels | what each hands the gas on the coarse level against the finest grid; the refusals |
 | `chimera` | an overset mesh | one warning with MOSE's chimera-cell count |
-| `ice-bc` | ICE boundary types 300, 301 and 403; the population count | 301 runs, 300 differs from it (300 reflects the drops, 301 lets them out); the prescribed inflow |
+| `ice-bc` | ICE boundary types 301, 300 and 403; the population count | the drops leave at the 301 wall; 300 differs from it (300 reflects the drops, 301 lets them out); the prescribed inflow |
 | `mass-flux-inlet` | the gas inflow handed to IGLOO at a 401 or 403 inlet, also before the first gas iteration | the report against g x area; IGLOO's injected flux |
 | `inlet-face-velocity` | the gas velocity of the face handed to IGLOO (MOSE's `bc%u_face`): a grain of mode 2 before the first gas iteration, the same from a restart, a 404 with an angle | each parcel's first row against kV times the face state computed apart |
 | `restart` | MOSE + ICE restarts (`newrun = false`), killed runs, IGLOO restarts | every value equal to the run in one go; the stops and their way out |

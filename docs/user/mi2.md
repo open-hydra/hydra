@@ -115,6 +115,28 @@ The models (evaporation, combustion, solidification, ...) are chosen in `[ICE-Ph
 constants come from the material lines of `phase.txt`, which ATLAS writes, or from the sections of `input.ini`, which
 win.
 
+### Boundary types of the condensed phases
+
+ATLAS writes the boundary file of every phase from the face types of `[BCB-Block*]`. Two types give the gas the same
+record and the condensed phases different ones:
+
+| Face type in `[BCB-*]` | gas | condensed phases | ICE | IGLOO |
+|------------------------|-----|------------------|-----|-------|
+| `symmetry` | 300 | 300 | mirrors the drops (2.0.2 and earlier: as 301, see the note below) | reflects the parcels |
+| `wall` without `q` or `T` | 300 | 301 | the drops moving out leave the domain, the others are mirrored | the parcels hitting it leave the domain |
+
+A face the drops cross out of the domain, such as the contour of a nozzle with an inviscid gas, is a `wall`; a plane of
+symmetry is a `symmetry`. ATLAS gives the same record to every condensed phase of a face (the per-phase
+`<phase>-type` is read on an axisymmetric face only): a `wall` also takes IGLOO's parcels out where a `symmetry`
+reflects them.
+
+!!! note "Cases written for ICE 2.0.2 and earlier"
+    ICE 2.0.2 and earlier lets the drops moving out leave through a 300 face too (face 3 excepted), as through 301. A face
+    tagged `symmetry` that the drops reach and leave through (a nozzle contour, an outer or far-field face) must become
+    a `wall` to keep that behaviour once ICE mirrors the drops at 300: otherwise they gather in the row of cells along
+    it. With ICE 2.0.2 and earlier the change gives the same run byte for byte when no IGLOO phase reaches the face: the
+    gas's records do not change, and ICE treats 300 and 301 alike.
+
 ### Naming rules
 
 A phase file is `INPUT/<name>-phase.txt`, or `INPUT/phase.txt` for an unnamed phase. No name may contain `-` (the

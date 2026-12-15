@@ -1,8 +1,10 @@
 #!/bin/bash
 # check.sh <run-dir> <exe>
 # The ICE BC reader (validation/JPL-Eulerian-20micron, short schedule, 1 thread):
-#  300 : the shipped deck carries 301 on face 4 (ATLAS dispersed wall: drops moving out leave); face-4 records
-#        301 -> 300 (symmetry: ICE 3 reflects the drops) -> run OK and OUTPUT differs from the 301 run
+#  301 : face 4, the nozzle contour, is a wall ([noz] type = wall): its records are the dispersed-phase wall 301 and
+#        the drops reaching it leave the domain -> the peak of rho_p is not in the outer row (j = nj)
+#  300 : face-4 records 301 -> 300 (symmetry: ICE 3 reflects the drops) -> run OK and OUTPUT differs from the 301
+#        run; the outer row's peak is printed
 #  403 : face-1 records 401 -> 403 with gp = 91.811 kg/m2/s (= krho/(1-krho)*mean(rho_g u_g)|inlet of the CONVERGED
 #        401 run) -> the inlet-column condensed flux must equal gp within 1 %. The 401 run is checked against ITS OWN
 #        prescription, krho/(1-krho)*mean(rho_g u_g) from the same run's gas field (a short run is not converged to
@@ -30,6 +32,12 @@ from tec_cc import read_cc
 g = read_cc(sys.argv[1]); print('%.6e' % (0.3/0.7*(g['rho(1)'][0,:,0]*g['u'][0,:,0]).mean()))
 EOF
 }
+outer() { python3 - "$1" "$M2" <<'EOF'
+import sys; sys.path.insert(0, sys.argv[2])
+from tec_cc import read_cc
+r = read_cc(sys.argv[1])['rho_p1']; print('%.6e %.6e' % (r[0,-1,:].max(), r.max()))
+EOF
+}
 
 # --- reference (401, face-4 301) ---
 d=$(mk ref401); bash "$M2/run_case.sh" "$d" "$d/run" 1 "$d/run.log" "$exe" > /dev/null 2>&1; rc=$?
@@ -39,11 +47,20 @@ echo "  401 inlet-column condensed flux: $f401   prescribed krho/(1-krho)*rho_g*
 python3 -c "import sys; a,b=float('$f401'),float('$e401'); sys.exit(0 if abs(a-b)/b < 0.02 else 1)" && ok "401 inlet reproduces its krho prescription within 2 %" || ko "401 inlet flux off its prescription"
 grep -q "WARNING.*phase.txt declares" "$d/run.log" && ko "spurious group-count warning on the shipped case" || ok "no group-count warning on the shipped case"
 
+# --- 301: the reference's face 4 ---
+n301=$(awk 'NF==6 && $5==4 && $6==301' "$S/INPUT/part-bc.txt" | wc -l); n4=$(awk 'NF==6 && $5==4' "$S/INPUT/part-bc.txt" | wc -l)
+[ "$n301" -gt 0 ] && [ "$n301" = "$n4" ] && ok "face 4 is the dispersed-phase wall: $n301 of $n4 records 301" || ko "face 4: $n301 of $n4 records 301"
+read o301 p301 <<< "$(outer "$run/ref401/run/OUTPUT/part-field.tec")"
+echo "  301: outer-row peak of rho_p $o301, field peak $p301"
+python3 -c "import sys; sys.exit(0 if float('$o301') < float('$p301') else 1)" && ok "301 lets the drops leave: the outer row does not hold the peak of rho_p" || ko "301: the drops gather in the outer row"
+
 # --- 300 ---
 d=$(mk sym300); awk '{ if ($5==4 && $6==301) $6=300; if (NF==6) printf "%8d%8d%8d%8d%8d%8d\n",$1,$2,$3,$4,$5,$6; else print }' "$S/INPUT/part-bc.txt" > "$d/INPUT/part-bc.txt"
-echo "  face-4 300 records: $(awk '$5==4 && $6==300' "$d/INPUT/part-bc.txt" | wc -l)"
+echo "  300 records on face 4: $(awk 'NF==6 && $5==4 && $6==300' "$d/INPUT/part-bc.txt" | wc -l)"
 bash "$M2/run_case.sh" "$d" "$d/run" 1 "$d/run.log" "$exe" > /dev/null 2>&1; rc=$?
-[ $rc = 0 ] && ok "300 (symmetry) on the wall accepted by ICE" || { ko "300 run exit=$rc"; grep -n "unsupported\|ERROR" "$d/run.log" | head -2; }
+[ $rc = 0 ] && ok "300 (symmetry) on face 4 accepted by ICE" || { ko "300 run exit=$rc"; grep -n "unsupported\|ERROR" "$d/run.log" | head -2; }
+read o300 p300 <<< "$(outer "$d/run/OUTPUT/part-field.tec")"
+echo "  300: outer-row peak of rho_p $o300, field peak $p300"
 diff -rq "$run/ref401/run/OUTPUT" "$d/run/OUTPUT" > /dev/null && ko "300 run byte-identical to the 301 run" || ok "300 run differs from the 301 run (300 reflects, 301 lets the drops out)"
 
 # --- 403 equivalent gp ---
