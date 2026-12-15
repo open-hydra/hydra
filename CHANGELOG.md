@@ -11,6 +11,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
   in which the others took mass: none, as the first are served first.
+- `hydra-MI2`, `[HYDRA-IO]`: outputs the solvers write together. `sol-dcoupling` sets the coupling steps of the run
+  between those of MOSE, ICE and IGLOO in the cycles that do not share their steps; `sol-diter` and `sol-dtime` set the
+  MOSE iterations and the physical time between those of MOSE and ICE in the cycles that do. `hydra-MF` and
+  `hydra-AF` refuse the three keys. See [Output files](docs/user/mi2.md#output-files).
+- `hydra-MI2`: IGLOO writes its particle and grid files at those outputs, at the end of each cycle in which it sweeps,
+  at the sweep before each re-read of `input.ini` and at its last sweep, tagged with MOSE's output number or the
+  coupling step when `[MOSE-IO] sol-overwrite = false`; the end of the run says which of its sweeps is on disk.
+
+### Changed
+
+- `hydra-MI2` requires IGLOO 2.1 or a later 2.x release (`cmake/Releases.cmake`): IGLOO's writes during the run.
 
 ### Fixed
 
