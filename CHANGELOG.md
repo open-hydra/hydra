@@ -14,9 +14,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `hydra-MI2` on cut-overlap meshes (boundary codes 105/106: blocks ATLAS BCB joins by `chimera-cut` faces): the
   coupler takes from MOSE which cells are cut, merged in pairs or retired, and every sum it prints counts each point
   once (the gas content at set-up, the coupling report, the end-of-run balances); the set-up prints the counts and the
-  volume. IGLOO or ICE in the schedule stops such a run after MOSE's set-up, and MOSE refuses more than one grid
-  level there. Needs the cut-overlap branches of MOSE and ATLAS, not yet released. See
+  volume. IGLOO in the schedule stops such a run after MOSE's set-up, and MOSE refuses more than one grid level
+  there. Needs the cut-overlap branches of MOSE and ATLAS, not yet released. See
   [Cut-overlap meshes](docs/user/mi2.md#cut-overlap-meshes-105106).
+- `hydra-MI2` on cut-overlap meshes: ICE runs with the gas. After ICE's set-up the coupler checks that ICE holds
+  MOSE's cut cells (the class, the cell holding each, the volume of each pair and cut cell, to 1e-12) and stops at the
+  first difference, naming the cell and the two cut files; ICE's sources and removals and the law channels with an ICE
+  end are read and written at the cell holding a merged pair, with the pair's volume, and nothing at a retired cell. A
+  restart whose hand-off holds other cut cells than ICE's set-up stops. ICE runs on one grid level there (its own
+  refusal). Needs the cut-overlap branches of MOSE, ICE and ATLAS, not yet released.
 
 ### Fixed
 
