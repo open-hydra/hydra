@@ -55,6 +55,7 @@ The cases below test what is not a path of mass: the solvers against each other,
 | `inlet-face-velocity` | the gas velocity of the face handed to IGLOO (MOSE's `bc%u_face`): a grain of mode 2 before the first gas iteration, the same from a restart, a 404 with an angle | each parcel's first row against kV times the face state computed apart |
 | `restart` | MOSE + ICE restarts (`newrun = false`), killed runs, IGLOO restarts | every value equal to the run in one go; the stops and their way out |
 | `relax-restart` | IGLOO's under-relaxation across a MOSE restart (`relaxation = true`) | the gas field equal to the run in one go with the store read back; the first source taken whole without it, never ramped from zero |
+| `output-cadence` | `[HYDRA-IO] sol-dcoupling` (MOSE, ICE and IGLOO every K coupling steps of the run; IGLOO at each cycle's end and its last sweep) and `sol-diter`, `sol-dtime` (the shared steps) | the files each solver leaves, their numbers, iterations and tags; the fields, histories and IGLOO's files against the run that writes every sweep, byte for byte; the solvers' own outputs against hydra's; a restart; the refusal of 0 |
 | `fpe` | `igloo-evap` at gas-order 2 under `-fpe0` | no trap |
 
 A variant case holds its own `input.ini` and links to its base's `INPUT/` and `MESH/`. A `check.sh` builds its decks

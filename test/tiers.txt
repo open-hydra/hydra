@@ -37,6 +37,7 @@ MI2.mass-flux-inlet            heavy  141.5
 MI2.inlet-face-velocity        medium -
 MI2.restart                    heavy  335.4
 MI2.relax-restart              medium 8.6
+MI2.output-cadence             heavy  -
 MI2.fpe                        heavy  160
 MI2.validation.jpl             heavy  583
 MI2.validation.evap-box        heavy  633
