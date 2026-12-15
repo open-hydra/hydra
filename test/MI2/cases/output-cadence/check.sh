@@ -27,14 +27,17 @@
 #               its step 2 (MOSE iteration 500, ICE 250), not at 4 and 6 of one count (400, 200)
 #   k-add, k-change: 10 steps of MOSE-iter 100, ini-diter = 5; once IGLOO's first sweep is in the log, sol-dcoupling is
 #               added (3) or changed (4 -> 3), which the re-read of step 5 takes: the count of coupling steps runs on
-#               from the run's start, so the writes fall at steps 6 and 9 (k-change: and 4 before), not at 8
+#               from the run's start, so the writes fall at steps 6 and 9 (k-change: and 4 before), not at 8; k-add's
+#               sweep of step 4, before the re-read, writes too (-step4)
 #   zero      : sol-dcoupling = 0 stops at set-up
-#   off, off-k, off-over: 10 steps of MOSE-iter 100, [HYDRA-IO] ini-diter = 5; once IGLOO's first sweep is in the log,
-#               input.ini gets IGLOO-coupling = none, which the re-read of step 5 takes: IGLOO's last sweep is that of
-#               step 4, which writes nothing. off without sol-dcoupling (IGLOO writes no file), off-k with
-#               sol-dcoupling = 3 (IGLOO's last files of step 3, tag -1), off-over the same with both solvers'
-#               sol-overwrite = true (untagged): no IGLOO file of step 4, the end-of-run notice names step 4 and the
-#               files on disk, never a tag of a file not written
+#   reread    : 10 steps of MOSE-iter 100, [HYDRA-IO] ini-diter = 5: the sweeps before the re-reads of steps 5 and 10
+#               write (-step4, -step9) and the last, untagged; their files are those of the same sweeps with ini-diter
+#               = 1 (every sweep writes), byte for byte
+#   off, off-k, off-over: reread's deck; once IGLOO's first sweep is in the log, input.ini gets IGLOO-coupling = none,
+#               which the re-read of step 5 takes: IGLOO's last sweep is that of step 4, before the re-read, and it
+#               writes. off without sol-dcoupling (-step4 only), off-k with sol-dcoupling = 3 (-1 of step 3 and
+#               -step4), off-over the same with both solvers' sol-overwrite = true (steps 3 and 4 write, untagged): the
+#               end-of-run notice names the tag of step 4's files (none when untagged), never a sweep not on disk
 # Shared steps: ice-exchange in one cycle of 40 steps that MOSE and ICE take together:
 #   shared-diter: [MOSE-IO] sol-diter = 10, [HYDRA-IO] sol-diter = 11 (the user's 10000 and 11000, scaled): MOSE at 10
 #               11 20 22 30 33 and its end 40, ICE at 11 22 33
@@ -161,20 +164,26 @@ judge restart-1 files "$d" --steady --mp gas- --ip part- --mose 1:200 --ice 1:10
 cp -rp "$d" "$d-2"; key "$d-2" MOSE-Parameters newrun false; key "$d-2" ICE-Parameters newrun false; keep "$d-2"
 judge restart-2 files "$d-2" --steady --mp gas- --ip part- --mose 1:200,2:500 --ice 1:100,2:250
 
-# IGLOO switched off mid-cycle by a re-read: its last sweep (step 4) writes nothing
+# the sweep before each re-read of input.ini writes; its files are those of the same sweep when every sweep writes
+d=$(steady reread "10" "100" "1"); key "$d" HYDRA-IO ini-diter 5; go "$d"
+judge reread files "$d" --sweeps 10 --igloo="-step4,-step9,''"
+e=$(steady reread-every "10" "100" "1"); key "$e" HYDRA-IO ini-diter 1; go "$e"
+judge reread-every files "$e" --sweeps 10 --igloo="-step1,-step2,-step3,-step4,-step5,-step6,-step7,-step8,-step9,''"
+judge reread igloo-same "$d" "$e"
+
+# IGLOO switched off mid-cycle by a re-read: its last sweep (step 4), the one before the re-read, writes
 d=$(steady off "10" "100" "1"); key "$d" HYDRA-IO ini-diter 5; midrun "$d" HYDRA-Parameters IGLOO-coupling none
-judge off off "$d" --sweeps 4 --igloo= --disk 'IGLOO wrote no file in this run'
+judge off off "$d" --sweeps 4 --igloo=-step4 --disk=-step4
 d=$(steady off-k "10" "100" "1" 3); key "$d" HYDRA-IO ini-diter 5; midrun "$d" HYDRA-Parameters IGLOO-coupling none
-judge off-k off "$d" --sweeps 4 --igloo=-1 --disk 'IGLOO'"'"'s files on disk are those of coupling step 3, tag "-1"'
+judge off-k off "$d" --sweeps 4 --igloo=-1,-step4 --disk=-step4
 judge off-k files "$d" --steady --mose 1:300,2:600,3:900 --ice 1:3,2:6,3:9
 d=$(steady off-over "10" "100" "1" 3); key "$d" HYDRA-IO ini-diter 5
 for s in MOSE ICE; do key "$d" $s-IO sol-overwrite true; done; midrun "$d" HYDRA-Parameters IGLOO-coupling none
-judge off-over off "$d" --sweeps 4 --igloo="''" \
-  --disk 'IGLOO'"'"'s files on disk are those of coupling step 3, untagged'
+judge off-over off "$d" --sweeps 4 --writes 2 --igloo="''"
 
 # sol-dcoupling added and changed by a re-read: the count of coupling steps runs on
 d=$(steady k-add "10" "100" "1"); key "$d" HYDRA-IO ini-diter 5; midrun "$d" HYDRA-IO sol-dcoupling 3
-judge k-add files "$d" --steady --sweeps 10 --mose 1:600,2:900 --ice 1:6,2:9 --igloo="-1,-2,''"
+judge k-add files "$d" --steady --sweeps 10 --mose 1:600,2:900 --ice 1:6,2:9 --igloo="-step4,-1,-2,''"
 d=$(steady k-change "10" "100" "1" 4); key "$d" HYDRA-IO ini-diter 5; midrun "$d" HYDRA-IO sol-dcoupling 3
 judge k-change files "$d" --steady --sweeps 10 --mose 1:400,2:600,3:900 --ice 1:4,2:6,3:9 --igloo="-1,-2,-3,''"
 

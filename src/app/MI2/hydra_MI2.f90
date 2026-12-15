@@ -28,7 +28,7 @@ program hydra_MI2_program
                                      Print_Game_Over
   use hydraMI2_Read_Ini,       only: Read_Inifile_MI2, Read_Inifile_MI2_Runtime, Check_MOSE_Grid_Levels,    &
                                      Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter, &
-                                     Report_Schedule
+                                     Report_Schedule, Reread_At
   use hydraMI2_Mod_Import,     only: Find_Phases, Take_Phase, Report_Phases
   use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, mdotHanded, nHanded, &
                                      Check_Shortage, &
@@ -392,10 +392,11 @@ contains
     call Evaluate_Gas_Once( MOSE_simulation%domain(1) )
     call MOSExIGLOO( MOSE_simulation%domain(1), IGLOO )
     call Report_Inlet( mdotHanded, nHanded )
-    ! IGLOO writes at a common output and at the end of its cycle; the run's last sweep is untagged
+    ! IGLOO writes at a common output, at the end of its cycle, and before a re-read of input.ini (which may switch it
+    ! off); the run's last sweep is untagged
     cycleEnd    = n_couple >= hydra_obj_sim_param%N_Coupling(n_cycle)
     sweptLast   = cycleEnd .and. all( hydra_MI2_obj%IGLOO_coupling(n_cycle+1:) == IGLOO_NONE )
-    sweepWrites = commonOut .or. cycleEnd
+    sweepWrites = commonOut .or. cycleEnd .or. Reread_At( n_couple + 1 )
     lastTag     = IGLOO_Output_Tag( sweptLast, MOSE_stepOut, n_step )
     call IGLOO%set_output( sweepWrites, lastTag )
     call IGLOO%solve()
@@ -693,9 +694,9 @@ contains
 
   !> IGLOO's last sweep was not the schedule's last when it was made: the sweeps that were to follow it were not made
   !  (input.ini, read again, removed them, or the run ended before them: an end time or a solver's stop in a shared
-  !  cycle), so its files carry the tag of a sweep that is not the last. A last sweep that wrote no file (input.ini, read
-  !  again, set the coupling of its cycle to none before the cycle's writing sweep) is not on disk: the notice names the
-  !  files that are, those of the last sweep that wrote, whatever sol-overwrite says.
+  !  cycle), so its files carry the tag of a sweep that is not the last. A last sweep that wrote no file is not on disk:
+  !  the notice names the files that are, those of the last sweep that wrote, whatever sol-overwrite says (a guard: the
+  !  sweep before a re-read of input.ini writes, so a re-read that switches IGLOO off finds its last sweep on disk).
   subroutine Last_Sweep_Notice ()
     implicit none
     character(len=12) :: a, b

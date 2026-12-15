@@ -742,7 +742,9 @@ end-of-run output. `[HYDRA-IO]` adds the outputs the solvers write together:
   multiple of K that falls in a cycle where MOSE and ICE share their steps writes nothing: `sol-diter` and `sol-dtime`
   time those cycles.
 - IGLOO writes its particle and grid files only at those steps, at the end of each cycle in which it sweeps, and at its
-  last sweep: with `N-coupling = 1 20 10 100`, at steps 1, 21, 31 and 131. Its other sweeps write nothing.
+  last sweep: with `N-coupling = 1 20 10 100`, at steps 1, 21, 31 and 131. The sweep before each re-read of
+  `input.ini` (`[HYDRA-IO] ini-diter`) writes too, so a re-read that switches IGLOO off finds its last sweep on disk;
+  with `ini-diter = 1` every sweep writes. Its other sweeps write nothing.
   `[HYDRA-IO] sol-diter` and `[MOSE-IO] sol-diter` do not time IGLOO's sweeps.
 - In the cycles where MOSE and ICE share their steps, `sol-diter` (MOSE iterations) and `sol-dtime` (MOSE's time, its
   multiples from 0) make MOSE and ICE write at their multiples, beside their own intervals: with `[MOSE-IO] sol-diter =
@@ -763,8 +765,8 @@ section's item `Outputs` lists what the run writes. When `input.ini`, read again
 removes the cycles with IGLOO after the one that held its last sweep, or the run ends before them (its end time or a
 solver's stop in a shared cycle), that sweep's files keep their tag and the run's end says so (`IGLOO's files of its
 last sweep carry the tag "<tag>"`). When it sets `IGLOO-coupling = none` in the cycle IGLOO sweeps in, before the
-cycle's end, IGLOO's last sweep may be one that writes nothing: the run's end gives its coupling step and the files of
-IGLOO on disk, those of its last writing sweep (`IGLOO's last sweep (coupling step <n>) is not on disk: ...`).
+cycle's end, IGLOO's last sweep is the one before that re-read, which writes (`-step<n>`, or MOSE's number), and the
+run's end names its tag in the same way.
 
 ### End-of-run balances
 

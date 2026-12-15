@@ -6,7 +6,7 @@ module hydraMI2_Read_Ini
 
   implicit none
   private
-  public :: Read_Inifile_MI2, Read_Inifile_MI2_Runtime
+  public :: Read_Inifile_MI2, Read_Inifile_MI2_Runtime, Reread_At
   public :: Check_MOSE_Grid_Levels, Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter
   public :: Report_Schedule
 
@@ -73,8 +73,7 @@ contains
     type(file_ini) :: fini
     character(len=1024) :: out
 
-    if (hydra_obj_io%ini_diter <= 0) return
-    if (mod(n_couple, hydra_obj_io%ini_diter) /= 0) return
+    if (.not. Reread_At(n_couple)) return
 
     call fini%load(filename='input.ini')
     call Load_Ini(fini)
@@ -90,6 +89,18 @@ contains
     if (hydra_MI2_obj%coarse_start) call Check_Coarse_Start()
 
   end subroutine Read_Inifile_MI2_Runtime
+
+
+  !> Coupling step n of a cycle reads input.ini again ([HYDRA-IO] ini-diter).
+  logical function Reread_At(n) result(due)
+    use hydra_Config_Types_m, only: hydra_obj_io
+    implicit none
+    integer, intent(in) :: n
+
+    due = .false.
+    if (hydra_obj_io%ini_diter > 0) due = mod(n, hydra_obj_io%ini_diter) == 0
+
+  end function Reread_At
 
 
   !> The shared keys of solvers MI2 does not run (FUSS, the multigrid levels) are not required.

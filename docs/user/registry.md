@@ -29,7 +29,7 @@ Coupling-output and runtime reload settings.
 | `coupling-dtime` | `1e30` | Coupling output frequency by physical time |
 | `coupling-overwrite` | `true` | Overwrite or append coupling wall output |
 | `coupling-wall` | `false` | Enables coupled wall exchange/output |
-| `ini-diter` | `1000` | Frequency for re-reading `input.ini` at runtime |
+| `ini-diter` | `1000` | Coupling steps between re-reads of `input.ini` at runtime (> 0; a value beyond the run's steps: none); `hydra-MI2`: IGLOO's sweep before each re-read writes its files |
 | `sol-dcoupling` | `1000000000` | `hydra-MI2`: coupling steps of the run between the outputs MOSE, IGLOO and ICE write together (cycles that do not share their steps) |
 | `sol-diter` | `1000000000` | `hydra-MI2`: MOSE iterations between the outputs MOSE and ICE write together (shared steps) |
 | `sol-dtime` | `1e30` | `hydra-MI2`: MOSE physical time between them (shared steps) |

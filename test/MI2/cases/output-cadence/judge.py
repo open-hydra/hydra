@@ -23,12 +23,14 @@
   bytes <a> <b> --upto N             O1  numbered files 1..N of MOSE (field, diagnostic; wall when either run wrote
                                          one) and ICE (field, residuals)
                                      byte-identical, whole files (the solvers' own outputs against hydra's)
-  off <dir> --sweeps N --igloo tag,... --disk TEXT
-        N1  IGLOO's sweeps in the log: N, the last one writing nothing, as many writing as tags
-        N2  IGLOO's files: the tags of every kind exactly --igloo (none: no IGLOO file), none of step N (-stepN)
-        N3  one end-of-run notice: IGLOO's last sweep (coupling step N) is not on disk, ending with TEXT (the files
-            that are)
-        N4  no notice of a last sweep's tag (a file not written)
+  off <dir> --sweeps N --igloo tag,... [--writes W] [--disk TAG]
+        N1  IGLOO's sweeps in the log: N, as many writing as tags (or W), the last one (the sweep before the re-read
+            that switched IGLOO off) writing
+        N2  IGLOO's files: the tags of every kind exactly --igloo
+        N3  the end-of-run notice of the last sweep's tag: one, naming TAG (--disk), or none (no --disk)
+        N4  no notice of a last sweep that is not on disk
+  igloo-same <a> <b>
+        R1  every IGLOO file of a (every kind and tag) is in b, byte for byte
   dtime <dir> --dtime D              T1  MOSE's and ICE's numbered solutions at exactly the MOSE iterations whose step
                                      crossed a multiple of D (the times of <mp>residual-history.dat), the last
                                      iteration of the run excepted (its end-of-run output); T0 non-vacuity
@@ -225,20 +227,32 @@ def off(a):
     want = set('' if t in ("''", '""') else t for t in a.igloo.split(',')) if a.igloo else set()
     sweeps = [l for l in txt.split('\n') if l.startswith(' [IGLOO] this sweep writes')]
     nw = sum(1 for l in sweeps if l.startswith(' [IGLOO] this sweep writes its files'))
-    claim(len(sweeps) == a.sweeps and nw == len(want) and sweeps and 'writes no' in sweeps[-1],
-          'N1 IGLOO sweeps %d (expected %d), %d writing (expected %d), the last writing nothing'
-          % (len(sweeps), a.sweeps, nw, len(want)))
+    writes = a.writes or len(want)
+    claim(len(sweeps) == a.sweeps and nw == writes and sweeps and 'writes its files' in sweeps[-1],
+          'N1 IGLOO sweeps %d (expected %d), %d writing (expected %d), the last (before the re-read) writing'
+          % (len(sweeps), a.sweeps, nw, writes))
     kinds = igloo_sets(out, a.gp)
     bad = {k: sorted(v) for k, v in kinds.items() if v != want}
-    unwritten = '-step%d' % a.sweeps
-    claim(not bad and (kinds or not want) and not any(unwritten in v for v in kinds.values()),
-          'N2 IGLOO files: tags %s of every kind (%d kinds), none %s%s'
-          % (sorted(want), len(kinds), unwritten, ('; differ: %s' % bad) if bad else ''))
-    head = " [MI2] IGLOO's last sweep (coupling step %d) is not on disk" % a.sweeps
-    notes = [l.rstrip() for l in txt.split('\n') if l.startswith(" [MI2] IGLOO's last sweep")]
-    claim(len(notes) == 1 and notes[0].startswith(head) and notes[0].endswith(a.disk),
-          'N3 the notice: %s' % (notes if notes else 'none'))
-    claim('carry the tag' not in txt, 'N4 no notice of a tag of the last sweep')
+    claim(not bad and (kinds or not want), 'N2 IGLOO files: tags %s of every kind (%d kinds)%s'
+          % (sorted(want), len(kinds), ('; differ: %s' % bad) if bad else ''))
+    notes = [l.rstrip() for l in txt.split('\n') if l.startswith(" [MI2] IGLOO's files of its last sweep carry")]
+    if a.disk:
+        ok = len(notes) == 1 and ('carry the tag "%s"' % a.disk) in notes[0]
+    else:
+        ok = not notes
+    claim(ok, 'N3 the notice of the last sweep\'s tag: %s (expected %s)' % (notes if notes else 'none',
+                                                                          a.disk or 'none'))
+    claim("[MI2] IGLOO's last sweep (coupling step" not in txt, 'N4 no notice of a last sweep not on disk')
+
+
+def igloo_same(a):
+    oa, ob = os.path.join(a.a, 'OUTPUT'), os.path.join(a.b, 'OUTPUT')
+    names = sorted(os.path.basename(f) for f in glob.glob(os.path.join(glob.escape(oa), glob.escape(a.gp) + '*'))
+                   if os.path.basename(f)[len(a.gp):].startswith(KINDS))
+    bad = [n for n in names if not (os.path.exists(os.path.join(ob, n))
+                                    and open(os.path.join(oa, n), 'rb').read() == open(os.path.join(ob, n), 'rb').read())]
+    claim(names and not bad, 'R1 IGLOO files of %s in %s, byte for byte: %d files%s'
+          % (os.path.basename(a.a), os.path.basename(a.b), len(names), ('; differ or missing: %s' % bad[:4]) if bad else ''))
 
 
 def dtime(a):
@@ -277,9 +291,9 @@ def main():
     a = p.parse_args()
     if a.mode == 'files':
         files(a)
-    elif a.mode in ('same', 'bytes'):
+    elif a.mode in ('same', 'bytes', 'igloo-same'):
         a.a = a.dir
-        (same if a.mode == 'same' else bytes_)(a)
+        {'same': same, 'bytes': bytes_, 'igloo-same': igloo_same}[a.mode](a)
     elif a.mode == 'dtime':
         dtime(a)
     elif a.mode == 'off':
