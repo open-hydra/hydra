@@ -26,6 +26,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   its parcels' time, is written with MOSE's restart field and read back by a restart. Test case `igloo-exchange` and
   the IGLOO blocks of `shared-step`. See
   [MOSE and a time-accurate IGLOO](docs/user/mi2.md#mose-and-a-time-accurate-igloo).
+- `hydra-MI2`: MOSE, ICE and a time-accurate IGLOO take each time step of a cycle together, stage by stage at MOSE's
+  stages, both condensed solvers on the gas of each stage; the step bounds the two loads together (1/dt = 1/ICE's
+  relaxation step + 1/IGLOO's offer). Such a cycle needs ICE's time-scheme equal to MOSE's and `tau-factor` above 0;
+  the clocks of the solvers that share a step are checked after it. ICE and IGLOO exchange no mass with each other in
+  such a cycle. Test case `three-exchange` and the three's blocks of `shared-step`. See
+  [MOSE, ICE and a time-accurate IGLOO](docs/user/mi2.md#mose-ice-and-a-time-accurate-igloo).
 
 ### Changed
 
