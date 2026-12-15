@@ -28,7 +28,7 @@ MI2.twins                      medium 16.9
 MI2.burnout                    medium 7.7
 MI2.routing                    medium 5.8
 MI2.coupling-file              medium -
-MI2.shared-step                heavy  198
+MI2.shared-step                heavy  346
 MI2.ini-reread                 medium 22.3
 MI2.floor-guard                medium 22.1
 MI2.gas-fraction               medium -
