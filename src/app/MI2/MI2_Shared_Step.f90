@@ -34,7 +34,7 @@ module hydraMI2_Shared_Step
   private
 
   public :: Shares_Step, ICE_Shares, IGLOO_Shares, Set_IGLOO_Clock, Check_Shared_Cycles, Align_Clocks, Set_Shared_Step
-  public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight, Stage_Weight
+  public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight, Stage_Weight, Align_IGLOO_Clock, iglooClock
 
   !> The two clocks agree, and the end of the run is reached, to this part of the time.
   real(R8), parameter :: TOL_TIME = 1.e-12_R8
@@ -43,6 +43,9 @@ module hydraMI2_Shared_Step
 
   !> IGLOO is time-accurate (Set_IGLOO_Clock, after IGLOO's setup).
   logical :: iglooTA = .false.
+  !> A time-accurate IGLOO's parcels have a time: MOSE's, given at the first step IGLOO shares (Align_IGLOO_Clock), or
+  !  that of the population a restart read back (Restore_Population); MOSE's time handed to IGLOO (set_time).
+  logical :: iglooClock = .false., iglooTimeGiven = .false.
 
 contains
 
@@ -271,6 +274,28 @@ contains
     enddo
 
   end subroutine Check_IGLOO_Cycles
+
+
+  !> Before each step a time-accurate IGLOO shares, ahead of its offer: once in the run, MOSE's time handed to IGLOO
+  !  (set_time). A text population has no time of its own until then, whichever cycles came first (a new run, a run on
+  !  restored fields, a first IGLOO cycle after others): its parcels start at MOSE's time. A population a restart read
+  !  back has its own, which IGLOO checks against MOSE's.
+  subroutine Align_IGLOO_Clock ( MOSE_domain, IGLOO )
+    use MOSE_Advanced_Types_m, only: MOSE_domain_type
+    use IGLOO_module,          only: obj_IGLOO
+    use IGLOO_Mod_Step,        only: set_time
+    implicit none
+    type(MOSE_domain_type), intent(in)    :: MOSE_domain
+    type(obj_IGLOO),        intent(inout) :: IGLOO
+
+    if ( .not. iglooTA .or. iglooTimeGiven ) return
+    if ( .not. iglooClock ) write(*,'(A,ES15.7,A)') ' [MI2] IGLOO''s parcels start at MOSE''s time, ', &
+                                                   MOSE_domain%time, ' s'
+    call set_time( IGLOO, MOSE_domain%time )
+    iglooClock     = .true.
+    iglooTimeGiven = .true.
+
+  end subroutine Align_IGLOO_Clock
 
 
   !> Before the first step of a cycle that shares it: MOSE and ICE are at the same time. ICE takes MOSE's when it has

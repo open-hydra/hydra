@@ -27,10 +27,17 @@ MOSE and a time-accurate IGLOO (igloo-exchange: the parcels in INPUT/part-popula
                                   (L2 over the cells)
   igloo-travel <run> <c>          the parcels travel more than c cells (c > 0), or less than -c (c < 0)
   igloo-lands <run>               one step: each cell's gas momentum gain, as a share of the box's, is the share of
-                                  IGLOO's source (OUTPUT/part-source.tec) in that cell"""
+                                  IGLOO's source (OUTPUT/part-source.tec) in that cell
+  exits <run> <u> <lo> <hi>       the parcels in the band lo L < x < hi L only, at u [m/s]; the faces 1 and 2 of IGLOO's
+                                  phase outlets (400) instead of periodic (201)
+  igloo-clock <run> <c> <s>       IGLOO's first shared step follows step s of cycle c: its parcels start at MOSE's time
+                                  then; the population's time is the run's end; every exit record's time is the end of
+                                  a step IGLOO shared"""
+import glob
 import math
 import os
 import re
+import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
@@ -227,6 +234,33 @@ elif mode == 'cross':
         x[c['x']], x[c['y']] = repr(float(x[c['x']]) + s * dx), repr(float(x[c['y']]) + s * dx)
     open(pop, 'w').write('\n'.join(' '.join(x) for x in [lines[0]] + rows) + '\n')
     sys.exit(0)
+elif mode == 'exits':
+    run, up, lo, hi = args[0], float(args[1]), float(args[2]), float(args[3])
+    pop = run + '/INPUT/part-population.txt'
+    lines = [l.split() for l in open(pop).read().split('\n') if l.strip()]
+    c = {k: i for i, k in enumerate(lines[0])}
+    xs = [float(x[c['x']]) for x in lines[1:]]
+    L = min(xs) + max(xs)                          # parcels at the cell centres, one per cell
+    rows = [x for x in lines[1:] if lo * L < float(x[c['x']]) < hi * L]
+    for x in rows:
+        x[c['u']] = repr(up)
+    open(pop, 'w').write('\n'.join(' '.join(x) for x in [lines[0]] + rows) + '\n')
+    bc = run + '/INPUT/part-bc.txt'
+    if os.path.islink(bc):
+        m.die('exits: %s is a link' % bc)
+    src, out, k, n = open(bc).read().split('\n'), [], 0, 0
+    while k < len(src):
+        f = src[k].split()
+        if len(f) == 6 and f[5] == '201' and f[4] in ('1', '2'):
+            out.append(' '.join('%7s' % v for v in f[:5] + ['400']))
+            k, n = k + 2, n + 1                    # a periodic record holds its partner on the next line
+            continue
+        out.append(src[k])
+        k += 1
+    if n == 0:
+        m.die('exits: no periodic record on the faces 1 and 2 of ' + bc)
+    open(bc, 'w').write('\n'.join(out))
+    sys.exit(0)
 elif mode.startswith('igloo-'):
     def gas(r):
         """The gas's mean speed and temperature at the end of run r."""
@@ -289,6 +323,33 @@ elif mode.startswith('igloo-'):
             m.claim(x > lim * dx, 'the parcels travel %.3e m, %.2f cells: each crosses a face' % (x, x / dx))
         else:
             m.claim(x < -lim * dx, 'the parcels travel %.3e m, %.2f cells: none leaves its dual cell' % (x, x / dx))
+    elif mode == 'igloo-clock':
+        run, c0, s0 = args[0], int(args[1]), int(args[2])
+        txt = m.read_log(run + '/run.log')
+        st = m.report(txt)
+        t0 = [s['t1'] for s in st if s['cycle'] == c0 and s['step'] == s0]
+        shared = [s for s in st if 'parcels0' in s]
+        starts = re.findall(r"\[MI2\] IGLOO's parcels start at MOSE's time, +(\S+) s", txt)
+        m.claim(len(t0) == 1 and t0[0] > 0.0 and len(starts) == 1 and abs(float(starts[0]) - t0[0]) <= 1e-6 * t0[0],
+                'IGLOO\'s parcels start at MOSE\'s time %s s, the end of cycle %d step %d (%s s), once'
+                % (starts, c0, s0, t0))
+        raw = open(run + '/OUTPUT/part-population.bin', 'rb').read()
+        tp = struct.unpack('<d', raw[12:20])[0]
+        m.judge('population', tp, st[-1]['t1'], 1e-12, 'its time vs the end of the run\'s last step')
+        ends = sorted(s['t1'] for s in shared)
+        rec = []
+        for f in glob.glob(run + '/OUTPUT/part-outloc-*.dat'):
+            for line in open(f):
+                v = line.split()
+                if len(v) >= 12 and re.match(r'^[-+0-9.]', v[0]):
+                    rec.append(v[9])
+        bad = []
+        for r in rec:
+            t, d = float(r), len(re.sub(r'[^0-9]', '', r.split('E')[0].split('e')[0])) - 1
+            if not any(abs(t - e) <= max(1e-12, 0.6 * 10.0 ** -d) * e for e in ends) or t <= t0[0]:
+                bad.append(r)
+        m.claim(len(rec) > 0 and not bad, '%d exit records, each at the end of a step IGLOO shared (%.6e to %.6e s), '
+                'after its start%s' % (len(rec), ends[0], ends[-1], ('; not: %s' % bad[:3]) if bad else ''))
     elif mode == 'igloo-lands':
         run = args[0]
         g, vol = m.field(run + '/OUTPUT/gas-field.tec')

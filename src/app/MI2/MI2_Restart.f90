@@ -346,8 +346,9 @@ contains
   !  clock: it is the field's only when IGLOO shared the step of that field; an earlier one means IGLOO sat out the
   !  steps since (or the file is an older run's), and a time-accurate IGLOO does not resume after steps it sat out.
   subroutine Restore_Population ( IGLOO, time, lost )
-    use IGLOO_module,   only: obj_IGLOO
-    use IGLOO_Mod_Step, only: read_population
+    use IGLOO_module,          only: obj_IGLOO
+    use IGLOO_Mod_Step,        only: read_population
+    use hydraMI2_Shared_Step,  only: iglooClock
     implicit none
     type(obj_IGLOO),               intent(inout) :: IGLOO
     real(R8),                      intent(in)    :: time
@@ -377,6 +378,7 @@ contains
       return
     endif
     lost = ''
+    iglooClock = .true.
     write(*,'(A,ES23.15,A)') ' [MI2] IGLOO restarts with its population from '//Population_File()//' (t = ', tPop, ' s)'
 
   end subroutine Restore_Population
@@ -596,17 +598,19 @@ contains
 
   !> A time-accurate IGLOO's population to Population_File at IGLOO's clock (run_time: the time its parcels are at, the
   !  gas's while IGLOO shares the steps, earlier once it sits them out): to <file>.part, then renamed, so that a run
-  !  killed during the write keeps the population it had. Nothing for a steady IGLOO.
+  !  killed during the write keeps the population it had. Nothing for a steady IGLOO, nor before the parcels have a
+  !  time (IGLOO's first shared step, Align_IGLOO_Clock): the population is then the one IGLOO starts from.
   subroutine Write_Population ( IGLOO )
     use, intrinsic :: iso_c_binding, only: c_null_char
-    use IGLOO_module,   only: obj_IGLOO
-    use IGLOO_Mod_Step, only: time_accurate, run_time, IGLOO_write_population => write_population
+    use IGLOO_module,          only: obj_IGLOO
+    use IGLOO_Mod_Step,        only: time_accurate, run_time, IGLOO_write_population => write_population
+    use hydraMI2_Shared_Step,  only: iglooClock
     implicit none
     type(obj_IGLOO), intent(inout) :: IGLOO
     character(len=:), allocatable :: f
     integer :: err
 
-    if ( .not. time_accurate(IGLOO) ) return
+    if ( .not. (time_accurate(IGLOO) .and. iglooClock) ) return
     f = Population_File()
     call IGLOO_write_population( IGLOO, f//'.part', run_time(IGLOO) )
     err = c_rename( f//'.part'//c_null_char, f//c_null_char )

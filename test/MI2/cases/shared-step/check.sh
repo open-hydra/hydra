@@ -32,6 +32,8 @@
 #                   frozen (MOSE alone, or MOSE and ICE together), the population on disk is at IGLOO's clock with
 #                   its last parcels, and a restart in which IGLOO shares again (after steps it sat out) is refused;
 #                   a new run removes an earlier run's population and its temporary file
+#   igloo clock   : a first IGLOO cycle after MOSE alone or MOSE and ICE: the parcels start at MOSE's time, the exit
+#                   records and the population carry it
 #   igloo refuse  : one clock, one MOSE iteration per step, the source mode, no under-relaxation, no channel with an
 #                   IGLOO end; a restart without the population, or with one of another time
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
@@ -415,6 +417,19 @@ held "$d" "$d-start" ' [MI2-report] cycle 1 step 2 ' keep
 expect "igloo stale: a new run removes the population of an earlier run" \
   grep -q 'part-population.bin of an earlier run removed' "$d/run.log"
 expect "igloo stale: and the temporary file of a write it did not finish" [ ! -e "$d-start/OUTPUT/part-population.bin.part" ]
+
+# --- igloo clock ----------------------------------------------------------------------------------------------------
+# IGLOO's first shared cycle (60 steps) follows 30 steps of MOSE alone (alone) or of MOSE and ICE together (ice): its
+# parcels start at MOSE's time then; parcels at 40 m/s in the last four columns leave through face 2 (an outlet of
+# IGLOO's phase): the exit records and the population carry MOSE's time
+for how in alone ice; do
+  d=$(alongside igloo-clock-$how '30 60')
+  if [ $how = ice ]; then drops "$d"; key "$d" HYDRA-Parameters ICE-iter '1 0'; fi
+  key "$d" HYDRA-Parameters MOSE-iter '1 1'; key "$d" HYDRA-Parameters IGLOO-coupling 'none sources'
+  python3 -B "$here/shared.py" exits "$d" 40 0.8 1.0 || ko "$(basename "$d"): the deck could not be set"
+  go "$d"
+  judge "igloo clock, $how" igloo-clock "$d" 1 30
+done
 
 # --- igloo refuse ---------------------------------------------------------------------------------------------------
 d=$(alongside igloo-one-clock 5); key "$d" MOSE-Numerics time-accurate false
