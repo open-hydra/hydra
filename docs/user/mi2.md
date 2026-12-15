@@ -1,0 +1,867 @@
+# Multiphase Coupling (`hydra-MI2`)
+
+`hydra-MI2` couples a gas with one or two dispersed condensed phases (drops or particles) in one executable:
+
+| Solver | Solves | Phase it takes | Documentation |
+|--------|--------|----------------|---------------|
+| **MOSE** | the gas (Euler/Navier-Stokes, ideal-gas mixture) | the `ideal-gas` phase | [MOSE User Guide](https://open-hydra.github.io/MOSE/user/) |
+| **ICE** | an Eulerian condensed phase (moment closures per family) | the condensed phase named by `[ICE-Parameters] phase` | [ICE User Guide](https://open-hydra.github.io/ICE/user/) |
+| **IGLOO** | a Lagrangian condensed phase (parcels tracked through the gas) | the condensed phase named by `[IGLOO-Parameters] phase` | [IGLOO User Guide](https://open-hydra.github.io/IGLOO/user/) |
+
+Either condensed solver can be switched off: a case runs MOSE + ICE, MOSE + IGLOO, or all three. The coupler hands
+each condensed solver the gas state, takes back what the condensed phases do to the gas (momentum, energy and, when a
+material evaporates or burns, mass and species), and moves the condensed mass a burning
+material generates (its oxide, for instance) into an ICE family. Each
+solver keeps its own models, numerics and `[<solver>-*]` sections; this page documents what `hydra-MI2` itself reads,
+checks and prints.
+
+---
+
+## Build
+
+```bash
+figaro build hydra-MI2 --compilers=intel --use-openmp
+figaro compile hydra-MI2          # incremental rebuild of an existing build/MI2
+```
+
+The executable is written to `bin/hydra_MI2`. The build checks MOSE and the two condensed-phase solvers, ICE and
+IGLOO, out at their releases (`src/lib/<NAME>`, see
+[Installation](../getting-started/installation.md#components-and-their-releases)). ICE is a private repository,
+cloned over SSH: the build needs access to it.
+
+!!! warning "OpenMP only"
+    `hydra-MI2` refuses to configure with `--use-mpi`. The configure step stops with:
+
+    ```text
+    hydra-MI2 does not support MPI. MOSE partitions over blocks but IGLOO requires the full gas field on every rank. Rebuild without --use-mpi.
+    ```
+
+    MOSE distributes its blocks over the MPI ranks, while IGLOO tracks each parcel through the whole gas field and
+    needs that field, identical, on every rank. A block-partitioned coupling would hand IGLOO a field with holes. Run
+    `hydra-MI2` on one node with OpenMP threads (`figaro hydra-MI2 -p <n> solve`).
+
+---
+
+## Run
+
+```bash
+cd my_case
+figaro hydra-MI2 -p 8 solve
+```
+
+`figaro` lists `INPUT/*phase.txt` into `filelist.txt`, copies `bin/hydra_MI2` to the case's `bin/hydra-MI2` when the
+master is newer, and runs it in the case directory (see [Running Cases](using.md)). To run the executable directly,
+write `filelist.txt` first (`ls INPUT/*phase.txt > filelist.txt`): without it the run prints
+`Error opening filelist.txt` and ends at once.
+
+### Case directory
+
+A case is prepared with ATLAS from the `[GRIB-*]`, `[GPB-*]`, `[BCB-*]` and `[ICB-*]` sections of its `input.ini`.
+Each phase has its own file set, named after the phase (`<name>-`):
+
+```text
+my_case/
+├── input.ini                 # [HYDRA-*], [MI2-Coupling], [MOSE-*], [ICE-*], [IGLOO-*] and the ATLAS sections
+├── MESH/
+└── INPUT/
+    ├── gas-phase.txt         # the ideal-gas phase: MOSE
+    ├── gas-thermo.dat  gas-transport.dat  gas-bc.txt  gas-ic.tec  ...
+    ├── partE-phase.txt       # a condensed phase solved by ICE
+    ├── partE-bc.txt  partE-ic.tec  partE-properties.dat
+    ├── partE-coupling.txt    # what its mass becomes when it evaporates or burns, read by hydra-MI2
+    ├── partL-phase.txt       # a condensed phase solved by IGLOO
+    ├── partL-bc.txt  partL-ic.tec  partL-properties.dat
+    └── partL-coupling.txt
+```
+
+The names (`gas`, `partE`, `partL`) are those of the `[GPB-Phase*] name` keys. The run writes `OUTPUT/`, each
+solver's files carrying its phase prefix.
+
+---
+
+## Phases
+
+Each solver runs one phase:
+
+- **MOSE** takes the gas, the one `ideal-gas` phase among the `INPUT/*phase.txt` files that `filelist.txt` lists.
+- **ICE and IGLOO** choose theirs, each with the key `phase` of its own section:
+
+    ```ini
+    [ICE-Parameters]
+    phase = partE     ; the [GPB-Phase*] name of the phase ICE solves
+
+    [IGLOO-Parameters]
+    phase = partL     ; the [GPB-Phase*] name of the phase IGLOO solves
+    ```
+
+`hydra-MI2` does not read the sections of the solvers. After its setup, each solver says which phase it runs. The run
+stops when ICE and IGLOO run the same one: the gas would receive its mass twice.
+
+Line 1 of a condensed phase is `condensed-dispersed`, `liquid-dispersed` or `solid-dispersed`. A bulk solid stops the
+run: `hydra-MI2` has no solid solver (use `hydra-MF`).
+
+A solver runs only when its `-iter` key is present (see [Coupling schedule](#coupling-schedule)).
+
+### Files
+
+| Read by | Files of `INPUT/` |
+|--------|--------------------------------------|
+| MOSE | the files of the gas phase |
+| ICE | [its files](https://open-hydra.github.io/ICE/user/case-directory/), with the prefix of its phase |
+| IGLOO | [its files](https://open-hydra.github.io/IGLOO/user/case-directory/), with the prefix of its phase |
+| `hydra-MI2` | `coupling.txt` of the phases of ICE and IGLOO ([Evaporation and combustion](#evaporation-and-combustion)) |
+
+The models (evaporation, combustion, solidification, ...) are chosen in `[ICE-Physics]` and `[IGLOO-Physics]`. Their
+constants come from the material lines of `phase.txt`, which ATLAS writes, or from the sections of `input.ini`, which
+win.
+
+### Boundary types of the condensed phases
+
+ATLAS writes the boundary file of every phase from the face types of `[BCB-Block*]`. Two types give the gas the same
+record and the condensed phases different ones:
+
+| Face type in `[BCB-*]` | gas | condensed phases | ICE | IGLOO |
+|------------------------|-----|------------------|-----|-------|
+| `symmetry` | 300 | 300 | mirrors the drops (2.0.2 and earlier: as 301, see the note below) | reflects the parcels |
+| `wall` without `q` or `T` | 300 | 301 | the drops moving out leave the domain, the others are mirrored | the parcels hitting it leave the domain |
+
+A face the drops cross out of the domain, such as the contour of a nozzle with an inviscid gas, is a `wall`; a plane of
+symmetry is a `symmetry`. ATLAS gives the same record to every condensed phase of a face (the per-phase
+`<phase>-type` is read on an axisymmetric face only): a `wall` also takes IGLOO's parcels out where a `symmetry`
+reflects them.
+
+!!! note "Cases written for ICE 2.0.2 and earlier"
+    ICE 2.0.2 and earlier lets the drops moving out leave through a 300 face too (face 3 excepted), as through 301. A face
+    tagged `symmetry` that the drops reach and leave through (a nozzle contour, an outer or far-field face) must become
+    a `wall` to keep that behaviour once ICE mirrors the drops at 300: otherwise they gather in the row of cells along
+    it. With ICE 2.0.2 and earlier the change gives the same run byte for byte when no IGLOO phase reaches the face: the
+    gas's records do not change, and ICE treats 300 and 301 alike.
+
+### Naming rules
+
+A phase file is `INPUT/<name>-phase.txt`, or `INPUT/phase.txt` for an unnamed phase. No name may contain `-` (the
+prefix is split at the first dash), and the name of the gas must fit MOSE's prefix buffer. When a case has more than one
+phase file, every phase must be named, names must be distinct and no name may be a substring of another (ATLAS
+associates phases by substring).
+
+### The phase table
+
+After the setup, the run prints which solver runs each phase. One that no solver runs is `UNUSED`:
+
+```text
+ HYDRA-MI2 phases
+ -  INPUT/gas-phase.txt  (ideal-gas)  --> MOSE
+ -  INPUT/partE-phase.txt  (condensed-dispersed)  --> ICE
+ -  INPUT/partL-phase.txt  (condensed-dispersed)  --> IGLOO
+```
+
+---
+
+## Coupling schedule
+
+`hydra-MI2` reads the common `[HYDRA-Parameters]` and `[HYDRA-IO]` keys (see [Hydra Input](input.md)) and four keys of
+its own in `[HYDRA-Parameters]`. Lists hold one value per **cycle**; the number of cycles is the number of values of
+`MOSE-iter`.
+
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| `N-coupling` | `1000000000` | Coupling steps of each cycle (one value per cycle) |
+| `MOSE-iter` | `1` | MOSE iterations per coupling step (one value per cycle; `0` = MOSE not advanced) |
+| `ICE-iter` | `0` | ICE iterations per coupling step (one value per cycle). **Absent: ICE is not run.** `0` in a cycle: ICE is not advanced |
+| `IGLOO-coupling` | `none` | IGLOO's coupling per cycle: `none` (not advanced), `sources` (source coupling) or `euler` (Eulerian coupling). **Absent: IGLOO is not run.** |
+| `relaxation` | `false` | Under-relax IGLOO's source on the gas |
+| `relaxation-coeff` | `0.5` | Under-relaxation coefficient: one value, or one per cycle |
+| `time-accurate` | `false` | Labels the end-of-run balances only (see [Steady and time-accurate runs](#steady-and-time-accurate-runs)) |
+| `time-threshold` | `1e30` | The end of a run that advances MOSE and ICE together [in physical time](#mose-and-ice-in-physical-time) [s] |
+
+`ICE-iter` and `IGLOO-coupling` must hold as many values as `MOSE-iter`; with `relaxation = true`, `relaxation-coeff` holds
+one value or one per cycle. The keys must be in `[HYDRA-Parameters]`, whose name is case-sensitive.
+
+### One coupling step
+
+Each coupling step runs, in this order:
+
+1. **MOSE**: `MOSE-iter` iterations, with the sources the condensed solvers produced last applied to the gas at every
+   Runge-Kutta stage.
+2. **IGLOO** (when `IGLOO-coupling` ≠ `none`): the gas state is handed to IGLOO, which tracks its parcels through the whole
+   field once and produces new sources.
+3. **ICE** (when `ICE-iter` ≠ 0): the gas state is handed to ICE, which makes `ICE-iter` iterations and produces new
+   sources.
+
+A cycle ends after `N-coupling` coupling steps. A solver's own stopping condition (`res-threshold`, ...) ends only
+the current block of its iterations, never the cycle
+([MOSE and ICE in physical time](#mose-and-ice-in-physical-time) differ).
+
+The run ends as a run of each solver alone ends. The last iteration the schedule gives a solver (the last of its
+cycle's last coupling step, no later cycle advancing it) is its last: MI2 sets the solver's own iteration limit there.
+After the last cycle each solver writes its end-of-run output once: the residual and probe rows of its last iteration,
+the solution due there (with its output number), then its final solution, `OUTPUT/<prefix>field.tec`, whatever
+`sol-diter`. Each solver's output number is then the number of outputs it wrote, and a run whose iterations are no
+multiple of `sol-diter` can be restarted from its end. A solver that restarted and makes no iteration writes no
+end-of-run output: its files are those it restarted from. A re-read of `input.ini` that takes a solver's later
+iterations away after its last one ran (as an ordinary iteration) leaves that iteration's row written twice, and its
+solution counted twice when one was due there: the end-of-run output repeats it (not detected).
+
+### Frozen sources
+
+A solver that has produced sources keeps them in force when a later cycle does not advance it (`ICE-iter = 0` or
+`IGLOO-coupling = none`): the gas goes on receiving them. The run says so at the first coupling step of such a cycle, then
+each time the cumulative MOSE iteration count crosses a multiple of `[MOSE-IO] shell-diter`:
+
+```text
+ [MI2] IGLOO source FROZEN this cycle (IGLOO-coupling = none): the gas keeps the sources produced in cycle 1, coupling step 3  [cycle 2, step 1, MOSE iter 150]
+```
+
+After an ICE [restart](#restart), ICE's sources not yet renewed are those read at the restart, and the notice says so.
+
+### Under-relaxation
+
+With `relaxation = true` and a coefficient \(r\) strictly between 0 and 1, IGLOO's source \(S\) on the gas is blended
+with the one applied at the previous Runge-Kutta stage, \(S \leftarrow c\,S + (1-c)\,S_{\text{prev}}\). Over the
+first \(1-r\) of a MOSE block of \(N\) iterations, at iteration \(i\),
+
+$$
+c = x\left(\frac{1}{1-r} - e^{-2x/r}\right),\qquad x = \frac{i}{N},
+$$
+
+clipped to \([0, 1]\); \(c = r\) when \(N = 1\), and \(c = 1\) otherwise. ICE's sources are never relaxed.
+
+\(S_{\text{prev}}\) is a store the coupler keeps, cell by cell: the source the gas last received in a blended
+stage. It is empty at the start of a new run, so the first source ramps up from zero, and it is left as it is by the
+stages that do not blend (the second part of a block, a cycle with a coefficient outside \((0, 1)\)): the next
+blended block starts from it. A new source therefore replaces the previous one over the first iterations of a block
+(for \(N = 10000\), \(r = 0.5\) and two stages per iteration, 1 % of the previous source is left after about 210
+iterations). The store goes with every field MOSE writes, and a [restart](#restart) reads it back.
+
+### Steady and time-accurate runs
+
+`hydra-MI2` has no time mode of its own: MOSE and ICE each take theirs from `time-accurate` in `[MOSE-Numerics]` and
+`[ICE-Numerics]`. `[HYDRA-Parameters] time-accurate` only labels the end-of-run balances (with it off they are
+pseudo-time integrals, not physical amounts).
+
+- A cycle that advances MOSE and ICE together needs the same `time-accurate` in both. When both are time-accurate,
+  they [share their time step](#mose-and-ice-in-physical-time).
+- MOSE and IGLOO can run together with MOSE time-accurate. IGLOO's own solve has no time step: each sweep tracks the
+  parcels through the gas as it is then.
+- When MOSE or ICE steps in pseudo-time, what the coupler moves between ICE and the gas or IGLOO (ICE's burn-out
+  removals, the mass IGLOO's materials generate) is handed as **rates**, so that a converged steady field does not depend on the local time
+  steps. When both are time-accurate it is handed as **amounts**.
+- A time-accurate ICE block of several steps hands the gas the mean of its steps' sources, each weighted by its time
+  step.
+
+A steady three-solver schedule (`test/JPL-3solver-20micron`):
+
+```ini
+[HYDRA-Parameters]
+N-coupling    = 50
+MOSE-iter     = 500
+IGLOO-coupling = euler
+ICE-iter      = 250
+relaxation    = false
+time-accurate = false
+```
+
+### MOSE and ICE in physical time
+
+To run MOSE and ICE together in physical time, make both time-accurate and give each one iteration per coupling step:
+
+```ini
+[HYDRA-Parameters]
+N-coupling     = 100000   ; the number of time steps, at most
+MOSE-iter      = 1
+ICE-iter       = 1
+relaxation     = false
+time-accurate  = true     ; labels the end-of-run balances
+time-threshold = 5.0e-4   ; the end of the run [s]
+
+[MOSE-Numerics]
+time-accurate = true
+
+[ICE-Numerics]
+time-accurate = true
+```
+
+Each coupling step is **one time step that both solvers take**:
+
+1. ICE receives the gas at the start of the step.
+2. The step is the smallest that MOSE and ICE allow.
+3. ICE makes its step.
+4. MOSE makes the same step, with what ICE's step gave it.
+
+So over each step the gas receives exactly what the drops lost, and nothing is left over at the end of the run. The
+one exception is a reaction that runs out of a gas species ([consumed species](#condensed-solvers-to-the-gas)).
+
+**Accuracy.** With `time-scheme = euler` the coupling is first order in time: halving the step halves its error.
+
+With the **same RK2 or RK3** in `[MOSE-Numerics]` and `[ICE-Numerics]`, the two take the step **stage by stage**, and
+the coupled step has the scheme's order: halving the step divides the error by 4 (RK2) or 8 (RK3). At each stage:
+
+1. ICE receives the gas of the stage.
+2. ICE takes its stage, with the exchange of that stage.
+3. MOSE takes its stage, with the same exchange.
+
+Both solvers combine their stages with the same weights, so the gas still receives exactly what the drops lose. Drops
+that burn out leave at the end of ICE's last stage, and the gas receives them in its own last stage.
+
+Different schemes in the two solvers (say RK3 in MOSE and euler in ICE) are allowed: each takes its own stages within
+the step, and the coupling is first order. The log says so once.
+
+Stage by stage needs MOSE without Strang splitting of its chemistry, without multirate stepping and with no multigrid
+cycle, and no `[MI2-Channels]`. A run with one of them stops with a message.
+
+Set a smaller step with `dt-max` in `[ICE-Numerics]`, or with a smaller `cfl`.
+
+**The time step.** It is limited by:
+
+| Limit | Keys |
+|---|---|
+| MOSE's | `cfl`, `vnn` and `cfl-rise-threshold` in `[MOSE-Numerics]` |
+| ICE's | `cfl`, `dt-max`, `tau-factor` and `cfl-rise-threshold` in `[ICE-Numerics]` |
+| The gas and the drops relaxing to each other | `tau-factor` in `[ICE-Numerics]` |
+
+The last one matters with a heavy load of drops. The more drops there are, the faster they change the gas. A longer
+step makes the exchange oscillate and then grow, sometimes without stopping the run. For Stokes drag, the step is at
+most
+
+$$
+\Delta t \le f\,\frac{\tau}{1 + \rho_p/\rho_g},
+$$
+
+with \(f\) the `tau-factor` (1 by default), \(\tau\) the relaxation time of the drops, and \(\rho_p/\rho_g\) the mass of
+the drops over that of the gas. The heat exchange has its own limit
+([ICE](https://open-hydra.github.io/ICE/development/coupling/#one-time-step-for-every-solver)). With
+`tau-factor = 0` there are no relaxation limits: use it only for light loads of slow drops.
+
+Small drops relax fast and can make the step very small for both solvers.
+
+**The end of the run.** It ends at `[HYDRA-Parameters] time-threshold`, where the last step is cut to land on that
+time, or after the schedule's steps. `iter-threshold` or `time-threshold` of either solver also ends the run, for
+both. The run says so.
+
+**Start and restart.** MOSE and ICE must start at the same time. ICE takes the time of MOSE when it has made no step
+yet: drops can start in a gas that already runs, after a cycle of MOSE alone or from a MOSE restart. A restart with
+`newrun = false` in both goes on as the run in one go.
+
+**Not supported:** IGLOO in the same run, more than one iteration per step, and `[MI2-Channels]` with an ICE end.
+
+### MOSE's grid levels
+
+`[MOSE-Multigrid] levels` above 1 needs ATLAS's coarse boundary files (`[ATLAS-Parameters] MG-levels`) and
+`level1-iter`, MOSE's iteration limit of the finest grid when `levels` is above 1 (the value `iter-threshold` would
+have): without it the run stops after MOSE's set-up. IGLOO and ICE always see the finest grid.
+
+- Start on the coarse grids (`level<m>-iter` > 0 for an m > 1; steady runs): MOSE steps its coarsest level first and
+  works down to the finest, as it does alone (a level until its `level<m>-iter`, or until its density residual has
+  fallen by `res-threshold`). `MOSE-iter` counts the iterations of every level. Before each hand-off, report and the
+  end-of-run output the coupler fills the finest grid from the level MOSE steps: MOSE's prolongation level by level,
+  then the finest grid's derived variables, local time step, ghost cells, fluxes and boundary records (the inflow mass
+  flow IGLOO takes), with no time step and without the condensed phases' sources. On the level MOSE steps the coupler
+  adds the finest grid's sources summed over each coarse cell's sub-cells: IGLOO's rates summed; ICE's per-volume
+  rates times the sub-cells' volumes (on a curved mesh a coarse cell's own volume is not its sub-cells'); IGLOO's
+  Eulerian field (`IGLOO-coupling = euler`) as density and number per volume, velocity and temperature per mass, evaluated with
+  the coarse gas; the generated mass of an IGLOO material withheld from the gas with the rates of each sub-cell, summed (they
+  are not linear in IGLOO's columns). The level's totals are the finest grid's (for a material whose cp varies with
+  T, those of density x temperature, not of its enthalpy). A run that ends on a coarse level writes its final field,
+  on the finest grid's cells (filled), as `<prefix>field-level<m>.tec`, the name MOSE gives that level's output (its
+  diagnostic holds the filled grid's residual without the condensed sources); MOSE's restart reads
+  `<prefix>field.tec`. Refused at set-up: a time-accurate run (MOSE does not carry the physical time from one level to
+  the next), `relaxation = true` (it blends two steps' sources cell by cell of the stepped level), and a restart
+  (`[MOSE-Parameters] newrun = false`: set `newrun = true`, or `level<m>-iter = 0` for every m > 1 to restart on the
+  finest grid). `relaxation = true` read again during the run stops it the same way.
+- Multigrid cycle (`cycle = v` or `w`, every `level<m>-iter` = 0 for m > 1; MOSE has it for steady runs without
+  chemistry): MOSE steps its finest grid from the first iteration. A coarse level of the cycle takes IGLOO's and ICE's
+  sources summed over its sub-cells in the residual MOSE restricts to it, and the converged gas is the one of a run
+  without the cycle. With a coarse start, the cycle's levels below the one MOSE steps get nothing more either.
+
+### Other refusals
+
+- Multigrid: `[HYDRA-Multigrid] levels` above 1 stops the run (IGLOO has no grid levels), and so does `cycle` other
+  than `none` (the coupled cycle is `hydra-AF`'s and `hydra-MF`'s).
+- `[MOSE-Multigrid]`: a start on the coarse grids in a time-accurate run, with `relaxation = true` or with
+  `newrun = false`, and `levels` above 1 without `level1-iter`, also when MOSE reads `input.ini` again during the run
+  ([MOSE's grid levels](#moses-grid-levels)).
+- `[ICE-Multigrid] levels` above 1 stops the run: the coupler hands the gas to ICE's finest grid and takes ICE's source
+  from it, while ICE steps a coarse level on that level's own grid (and needs ATLAS's `<name>-bc<level>.txt` for it).
+- `IGLOO-coupling = euler` in any cycle while an IGLOO material evaporates or burns: the Eulerian coupling hands the
+  gas momentum and energy only. Use `sources` in every cycle that runs IGLOO.
+
+### Reading `input.ini` again
+
+Every `[HYDRA-IO] ini-diter` coupling steps (default 1000) the values of the `[HYDRA-*]` keys are read again, so a
+long run can be steered without a restart; the number of values of a list is not. The re-read checks the registry
+(required keys and the allowed range of each scalar key): `N-coupling` and `time-accurate` must then be present (`[ERROR] Required parameter not set: <key>`); `FUSS-iter` and
+the multigrid levels are not required. `[MI2-Coupling]` is read once, at start.
+
+### Restart
+
+`newrun = false` in `[MOSE-Parameters]` and `[ICE-Parameters]` starts each solver from the files a run left in
+`OUTPUT/`: MOSE from `gas-field.tec`, ICE from `<prefix>field.tec`, each with its iteration and output counters (with
+the default `sol-overwrite = true` these are the solver's last output, also of a run that was killed). The
+schedule of the restarted run is what remains of the run: a run of four coupling steps, and a run of two restarted for
+two more, end with the same files, the output numbers and the residual histories included. ICE sets the components a mesh holds at zero (`w` on a 2-D mesh) to zero at every
+set-up, so the round-off a run leaves there is not carried over.
+
+What ICE's last coupling step hands the gas is not in its field file: it is the source of the stages of ICE's last step
+(averaged over its last block when ICE is time-accurate), not a function of the state ICE writes; nor is what ICE's next
+step starts from in a coupled run, the relaxation times that bound its steps and the birth rate of a generated mass. MI2
+writes them to `OUTPUT/<prefix>coupling.tec` (Tecplot ASCII, 17 digits; per family the source, the heat, the generated mass's
+birth, the removals' store, the relaxation time and, where they exist, the birth rate of a generated mass and the removals'
+rate; ICE's iteration as `CYCLE`, MOSE's as `MI2_MOSE_ITERATION`) at the end of every coupling step after which both
+solvers' fields on disk are of their current iteration, and at the end of the run. Each write goes to
+`<prefix>coupling.tec.part`, then is renamed: a run killed during the write keeps the hand-off it had. An ICE restart
+reads it back before the first MOSE block:
+
+```text
+ [MI2] ICE restarts with what its last coupling step handed the gas, from OUTPUT/part-coupling.tec (ICE iteration 100, MOSE iteration 200)
+```
+
+A run stopped after such a coupling step (killed, out of wall time, an `error stop`) is so continued exactly: the
+restart equals the run in one go, the residual histories included (each solver drops the rows the stopped run wrote
+past the iteration it restarts from). Hand-offs are written only at step ends where both solvers write their fields:
+make each solver's `sol-diter` divide its `X-iter`, or a stopped run may leave none. A new ICE run (`newrun = true`)
+removes the hand-off an earlier run left, once every set-up check has passed.
+
+**IGLOO's under-relaxation store.** With `relaxation = true`, the source the gas last received
+([under-relaxation](#under-relaxation)) is not in MOSE's field file either. MI2 writes it to
+`OUTPUT/<gas prefix>igloo-relaxation.bin` (unformatted, exact; MOSE's iteration, the cells of each block, the
+variables that are not zero everywhere) each time MOSE writes the field a restart reads, and at the end of the run;
+each write goes to a `.part` file, then is renamed. A MOSE restart with IGLOO reads it back when it was written at the
+iteration of the restored field:
+
+```text
+ [MI2] IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration 132000, read from OUTPUT/gas-igloo-relaxation.bin
+```
+
+The first relaxed block of the restart then blends the source of IGLOO's new sweep with the one the restored gas had,
+as the run in one go does at each sweep. Without the store (missing: an older binary, or a run without
+`relaxation = true`; not whole; of another mesh; written at another iteration than the field: a run killed between
+the two writes, a field restored from a copy) that block takes the new source whole:
+
+```text
+ [MI2] IGLOO's under-relaxation store OUTPUT/gas-igloo-relaxation.bin is not used: it is missing. The first relaxed MOSE block takes the source of IGLOO's sweep whole, not ramped from zero: the restored gas had IGLOO's source
+```
+
+Either way the restored gas keeps IGLOO's source. Ramped from an empty store, as before this file existed, the gas
+ran the first iterations of its first block almost without it: on a converged two-phase field the density
+residual rose by four orders of magnitude at every restart
+([measured](../vv/mi2-time.md#restarts)). A restart from a gas field that never had IGLOO's source (a gas-only
+run) takes it whole too: to ramp it up from zero, start a new run from the field (`newrun = true`, the field as the
+initial condition). A new MOSE run removes the store an earlier run left.
+
+The store is not carried from one coefficient to the next: a cycle whose coefficient is outside \((0, 1)\) leaves
+it as it was, so a first cycle run with `relaxation-coeff = 1` only moves the ramp from zero to the next relaxed
+cycle.
+
+With `sol-overwrite = false` in `[MOSE-IO]` or `[ICE-IO]`, a restart reads the unnumbered `<prefix>field.tec` that
+the end of the last completed run wrote, not the numbered outputs that follow it. The hand-off of that end is the one
+that matches, so the numbered outputs in between write none. A run that never ended (its first run stopped) has
+numbered fields and no hand-off: the rule below applies to it.
+
+#### A restart that cannot be continued exactly
+
+Two things make a restart other than the run in one go:
+
+- **IGLOO iterates** (`IGLOO-coupling` ≠ `none` in some cycle, and `newrun = false` in MOSE or ICE). IGLOO keeps neither its
+  parcels nor the sources it hands the gas from one run to the next, so it starts empty on the restored fields: the
+  gas receives no source of IGLOO until IGLOO's first sweep of the restart (start the schedule with a cycle of
+  `MOSE-iter = 0`, `IGLOO-coupling = sources`). Only the under-relaxation store is carried over (above).
+- **ICE's hand-off cannot be used.** This happens when the file
+  - is missing (a run stopped before its first step end with both outputs, or fields of an older binary);
+  - is of another coupling step than the fields (the run stopped after a solver wrote its field in the middle of a
+    step: ICE's field of another iteration than `CYCLE`, or MOSE's of another than `MI2_MOSE_ITERATION`);
+  - is not a file MI2 wrote in full;
+  - does not match ICE's set-up (blocks, dimensions, mesh coordinates, variables);
+  - or a solver restarts without the counters of the run its field comes from (a time-accurate run from a steady
+    field, the other way round, or a field without counters).
+
+  The first MOSE block then runs without ICE's source.
+
+Such a restart stops at set-up, before any iteration, when it **continues a time-accurate run**. That is, a cycle in
+which IGLOO (or ICE) iterates is time-accurate and the solver that keeps that time resumes its counters:
+
+- the gas the sources go to steps in physical time: `[MOSE-Numerics] time-accurate = true`, MOSE iterates in the
+  schedule (sources stay in force until the next solve, whichever cycle MOSE iterates in) and MOSE resumes its
+  counters; or
+- ICE iterates in that cycle with `[ICE-Numerics] time-accurate = true`, and ICE resumes its counters.
+
+`[HYDRA-Parameters] time-accurate` is not read for this (it only labels the end-of-run balances), nor is IGLOO's
+coupling mode (`IGLOO-coupling` `sources` or `euler`): IGLOO's own solve has no time step. A time-accurate run started from a steady
+field resumes no counters: it is a new run from that field, not a continuation.
+
+- **Stop**, in a time-accurate continuation. The message names the cycle, the reason and the way out: a new run from
+  the restored fields (`test/evap-box-ta` restarted):
+
+    ```text
+     [ERROR] MI2: newrun = false with IGLOO, and IGLOO iterates in cycle 1, a time-accurate cycle: the gas IGLOO hands its sources to steps in physical time ([MOSE-Numerics] time-accurate = true) and continues the restored run (MOSE resumes its counters). ... To go on from these fields, start a new run from them: keep a copy of INPUT/gas-ic.tec (the initial condition it replaces); copy OUTPUT/gas-field.tec to INPUT/gas-ic.tec; set newrun = true in [MOSE-Parameters]
+    ```
+
+  The way out is in the format each field was written in. A `.vtm` is copied with the block files it lists:
+  `copy OUTPUT/gas-field.vtm to INPUT/gas-ic.vtm and OUTPUT/vtk/gas-fieldBlock*.vts to INPUT/vtk/`. When a solver's
+  `ic-format` differs from its `sol-format`, the way out also says `set ic-format = <sol-format> in [MOSE-IO]` (or
+  `[ICE-IO]`).
+- **Stop**, too, when ICE's hand-off cannot be used and ICE iterates in no cycle (`ICE-iter = 0` everywhere). The gas
+  receives ICE's source only once ICE has solved or the hand-off was read, so the run would end without it.
+- **One warning** otherwise (a steady schedule, or counters not resumed); the run goes on:
+
+    ```text
+     [WARNING] MI2: ICE's hand-off is not used: OUTPUT/part-coupling.tec is missing (...). The first MOSE block runs without ICE's source. No time-accurate run is continued here (a steady schedule, or counters not resumed): a steady run converges again, a time-accurate one is a new run from the restored fields
+     [WARNING] MI2: newrun = false with IGLOO: IGLOO keeps no parcels and no sources from one run to the next, so it starts empty on the restored fields: a new IGLOO start. ...
+    ```
+
+  A steady restart without the hand-off converges to the state of the run in one go (measured on
+  `steady-ice-smoke` and `steady-ice-burnout`: 20 coupling steps restarted for 60 against 80 in one go, the
+  fields equal to 1e-13 and 7e-11 of their range).
+- **Nothing** is said when nothing is lost: no cycle runs IGLOO and the hand-off is read.
+
+Not checked: the order of the materials (two cases with the same families per material in another order are taken for
+one) and, for a time-accurate ICE, the time of the hand-off.
+
+---
+
+## `[MI2-Coupling]`
+
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| `report` | `false` | Print the `[MI2-report]` lines at every coupling step (see [Coupling report](#coupling-report)) |
+| `datum-correction` | `true` | Apply the enthalpy-datum offsets (see [Energy datum](#energy-datum)). `false` computes and prints them without applying them: diagnostic use only |
+| `shortage-limit` | `0.01` | The largest share of a gas species a reaction consumes that a cell may lack before the run stops (see [Consumed species](#condensed-solvers-to-the-gas)). 0 stops at the first shortage, 1 never stops |
+| `products-<material>` | — | No longer read: a non-empty value stops the run. A material's gas species come from `INPUT/<name>-coupling.txt` |
+
+```ini
+[MI2-Coupling]
+report = true
+```
+
+---
+
+## What is exchanged
+
+### Gas to the condensed solvers
+
+At each coupling step in which it runs, each condensed solver receives the gas state of every interior cell:
+
+- **IGLOO**: the density of each gas species, the velocity, temperature, ratio of specific heats, gas constant,
+  viscosity and conductivity; and, on the gas inlet faces, the gas mass flow \(\dot m\) [kg/s] of each face cell,
+  which scales a particle inlet that injects in proportion to the gas (particle boundary 401, or 411: the same inlet whose
+  speed comes from the acceleration length delta instead of the ratio kV). The mass flow is the
+  one MOSE computes at the face for gas boundaries 401, 402, 405, 406 and 407, and the prescribed mass flux times the
+  face area for 403, 404 and 420 (for a solid-propellant grain in its inflow mode, the burn law's flux at the cell
+  pressure). A particle inlet 401 or 411 on a gas boundary of another kind stops the run. When IGLOO solves before MOSE's
+  first iteration of the run (`MOSE-iter = 0` in the first cycle, or a restart that runs IGLOO first), the coupler
+  first has MOSE evaluate the finest grid as an iteration does before its update (fluxes and boundary records, no
+  update, no condensed source): the mass flow is then that of the initial field.
+- **ICE**: density, velocity, temperature, gas constant, ratio of specific heats, viscosity and conductivity.
+
+Each material also reads the gas around its drops ([The local gas](#the-local-gas)): ICE receives the value of every
+cell before each step, IGLOO reads it from the species densities it receives.
+
+When IGLOO runs, the gas boundary records of `INPUT/<gas>-bc.txt` must be grouped by block, then by face 1 to 6.
+
+### Condensed solvers to the gas
+
+The sources are applied to MOSE's residual at every Runge-Kutta stage:
+
+| Exchange | IGLOO, `IGLOO-coupling = sources` | IGLOO, `IGLOO-coupling = euler` | ICE |
+|----------|-----------------------------------|---------------------------------|-----|
+| Momentum, energy | IGLOO's source field | from IGLOO's Eulerian fields (velocity, temperature, density, number density of each family) at the current gas state | ICE's momentum and energy sources of every family |
+| Mass, species | each converting material's mass through its reaction of `coupling.txt` | none (refused with a converting material) | each converting material's mass through its reaction of `coupling.txt` |
+| Enthalpy datum | offset on the converted mass | — | offset on the converted mass |
+| Generated mass | withheld from the gas, born in an ICE family | — | withheld from the gas, born in an ICE family |
+| Burn-out | — | — | what ICE removes at burn-out, through the material's reaction ([Burn-out in ICE](#burn-out-in-ice)) |
+
+A material **converts** when it evaporates or burns. A material that does neither hands the gas momentum and energy
+only. A reaction of `coupling.txt` gives the kg of each gas species per kg converted (negative: consumed).
+When IGLOO runs in the last cycle that runs it, IGLOO computes both its source field and its Eulerian fields, so its
+output carries both; the gas receives the mode of that cycle's `IGLOO-coupling`.
+
+**Consumed species.** A species a reaction consumes cannot leave a cell faster than the rate that empties the cell
+over the stage's step (shared between the families, or the IGLOO materials, that consume a species). Where it would,
+the whole reaction of that material is scaled down to what the cell can supply: the gas receives no product of a
+species it did not hold, and none of the energy offset of those species. The condensed solver has lost the mass all
+the same, so the run stops when a cell lacks more
+than `shortage-limit` of what a reaction needs: the step burns more than the gas holds. A shortage below 1e-12 of the
+cell's gas, at the level of MOSE's species floor, is scaled without being counted. Below the limit, the count and the
+largest shortage are printed at the end of the run.
+
+**Non-finite sources.** After each solve, a non-finite value in what IGLOO or ICE hands the gas stops the run,
+naming the solver, block, cell and slot.
+
+---
+
+## Evaporation and combustion
+
+### The coupling file
+
+`INPUT/<name>-coupling.txt` says what the mass a material loses becomes. ATLAS GPB writes one for each condensed phase:
+the vapour of an evaporating material, and the reactions of `particle-mechanism` for a burning one. Only `hydra-MI2`
+reads it. For example, aluminium burns with steam, and its alumina is born as drops of the phase `part`:
+
+```text
+format 1
+gas phase=gas
+species H2 H2O N2
+
+reaction AL(L) combustion h298=3.2133040798e+05
+  gas H2O -1.0015181343e+00
+  gas H2 1.1207663385e-01
+  oxidiser H2O 0.6
+  generated AL2O3(L) 1.8894415005e+00 h298=-1.6058800507e+07 phase=part
+```
+
+Each line is described in [ATLAS GPB](https://open-hydra.github.io/ATLAS/user-guide/gpb/output/#prefixcouplingtxt).
+The `oxidiser` lines set the burning rate of a Beckstead material ([The local gas](#the-local-gas)).
+
+The input of the solver chooses the model, and `hydra-MI2` takes the reaction that goes with it:
+
+| The material | Takes |
+|---|---|
+| burns | `combustion` |
+| evaporates, and does not burn | `evaporation` |
+| burns and carries another material (IGLOO) | `combustion` and `carry`; `carry` alone when it keeps all it forms |
+| is carried and handed to the gas at burn-out (IGLOO, `residue = off`) | `release` |
+
+The run stops when:
+
+- a reaction it needs is missing, or the whole file;
+- the file is of another gas: another name, or other species or another order;
+- a line is unknown, incomplete or repeated, or holds a value that is not a number;
+- a generated mass has no phase, or one that ICE does not run;
+- the masses of a reaction do not add up to 1 within 1e-8.
+
+The message names the file and the line. After a change of the phases in `input.ini`, run ATLAS GPB again. At setup the
+run prints the reactions it uses:
+
+```text
+ [MI2] IGLOO material -> gas species, per kg of material (INPUT/part-coupling.txt)
+```
+
+A material that ICE and IGLOO both run and burn with two models gets a warning.
+
+### The local gas
+
+A material reads the gas of the cell around its drops:
+
+| Model | Reads | From the coupling file |
+|---|---|---|
+| evaporation | the mass fraction of its vapour: no drop evaporates into a gas saturated at its surface | the gas line of its `evaporation` |
+| `combustion = Beckstead` | $X = \sum_s w_s X_s$, the effective oxidiser mole fraction: the drops burn at `K-burn` $X$, and not at all without oxidiser | the `oxidiser` lines of its reaction |
+| `combustion = direct` | nothing | its reaction makes one gas species and consumes none |
+
+A gas of one species holds no composition: evaporation sees it dry, and Beckstead burns at $X = 1$, as a solver alone
+does. The setup prints what each material reads:
+
+```text
+ [MI2] IGLOO material AL(L) burns on Beckstead at K-burn X, X = 0.6000 X(H2O) of the local gas
+```
+
+The run stops on a Beckstead material whose reaction names no oxidiser in a gas of several species (give the
+reaction `oxidisers: {<species>: <weight>}` and run ATLAS GPB again), and on `direct` with a reaction that consumes a
+gas species or makes a condensed product.
+
+### Carried material (IGLOO)
+
+An IGLOO drop can carry part of what its burning forms (`carry` in `[IGLOO-Physics]`). The material then needs its
+`combustion` reaction and its `carry` one, which says what the gas gives and receives for the carried part. With
+`residue = off` the carried material needs its `release` reaction too. The run stops when IGLOO's `yield` and the
+`carried` line differ by more than 1e-7.
+
+A drop that keeps all it forms (`share = 1`, `carry = constant`) needs its `carry` reaction alone, which then holds the
+oxidisers: the way to burn a metal in IGLOO without ICE. The oxide stays on the drop and, with `residue = on`, is a
+parcel of its own at burnout; there is no smoke. The case then declares two materials in the IGLOO phase, the metal
+and its oxide (`test/MI2/cases/igloo-al-keep`).
+
+### Burn-out in ICE
+
+When ICE removes the last drops of a burning family that leaves no residue, what they held (mass, momentum, energy)
+is stored and handed to the gas through the material's reaction: as a rate in a steady run, spread over the next MOSE block
+in a time-accurate one.
+
+### Generated mass
+
+The reaction of a burning material can make one condensed product, its oxide for instance. This **generated mass** is
+born as new drops in an ICE family: the `generated` line of the reaction names its material, its kg per kg burnt and
+the phase. It takes its mass, momentum and energy from what the burning material hands over, and the gas receives the
+rest. What ATLAS asks for is in
+[ATLAS GPB](https://open-hydra.github.io/ATLAS/user-guide/gpb/condensed-solid/#the-mass-a-burning-material-generates).
+For a burning material of either solver the run stops unless:
+
+- the generated material is a material of the phase ICE runs;
+- it has exactly one family, of closure `MK`, and neither evaporates nor burns;
+- the burning material has `d-gen` > 0, the diameter the new drops are born with.
+
+When an IGLOO material generates it, the run also needs ICE, `relaxation = false`, and `IGLOO-coupling = sources` in every cycle
+that runs IGLOO.
+
+The mass an IGLOO material generates is born with the velocity and temperature of the parcels that burnt in the cell;
+where no parcel gave them, at rest at 298.15 K, with a warning. It reaches ICE as a source of its family over ICE's own
+steps (rates) or, when MOSE and ICE are both time-accurate, as the amounts each MOSE block made, added after the block.
+The setup prints one line for each:
+
+```text
+ [MI2] ICE material AL(L) generates AL2O3(L) (family 2): ...
+```
+
+### Energy datum
+
+MOSE's species enthalpies include their heats of formation; ICE and IGLOO hold a material's enthalpy on their own
+datum (the property table's). For each converting material, `hydra-MI2` adds to the energy the gas receives a constant
+offset per kg converted, evaluated at \(T_\text{ref} = 298.15\) K:
+
+- evaporation: \(\Delta h = \sum_s \nu_s\, h_s(T_\text{ref}) - \left(h_\text{solver}(T_\text{ref}) + L_v(T_\text{ref})\right)\);
+- combustion: \(\Delta h = h_{298} - h_\text{solver}(T_\text{ref})\), with \(h_{298}\) the material's formation-inclusive
+  enthalpy of its reaction (`h298`);
+
+and the same for a carried material and for a generated mass. The setup prints the table under
+`[MI2] enthalpy-datum reconciliation [J per kg of material converted]`. Two warnings size what the offset cannot fix:
+an evaporating material with a constant latent heat (give it as the `Lv` column of the property table), and a
+Beckstead `q-comb` that differs by more than 5 % from the heat of the reaction from the material at its `T-ign`.
+
+---
+
+## Run output
+
+### Setup
+
+The run prints the [common layout](using.md#run-output). Its Coupling section holds the schedule as resolved, one item
+per cycle (its coupling steps, the iterations of each solver that runs in it, and its time mode), the
+[phase table](#the-phase-table), and the solvers' grids. Before it, each solver's set-up and the coupler's notes:
+the reactions and datum offsets of each solver, and the generated masses. Each cycle starts with a marker line,
+`--- Cycle <c> of <n>: ...`.
+
+### End-of-run balances
+
+After the marker `--- End of run: final output`, the section **Balances of the run** compares what the coupler handed the
+gas against what the gas gained. It holds the mass group when a converting material handed mass to the gas, and the
+energy and temperature groups when IGLOO's source coupling or a converting ICE material handed it energy:
+
+```text
+ Mass [kg]
+   species              handed           gained           rel. error
+   1 H2                3.44036507E-09   3.44036507E-09     7.574E-15
+   2 H2O              -3.07431433E-08  -3.07431433E-08     2.611E-13
+   3 N2                 untouched
+   total              -2.73027782E-08
+
+ Energy [J]
+   Handed                         7.91163468E-01
+   of which the datum correction  9.58121452E-01
+   Gas gained                     7.91163468E-01
+   Rel. error                     2.601E-11
+
+ Gas temperature, mass-weighted [K]
+   Start, end                     2791.000000 -> 2840.957290
+   Change                         4.996E+01
+```
+
+A species whose change is round-off on the gas's inventory is `untouched`. With an enthalpy-datum correction, the
+temperature group also gives the frozen $c_v$, the gas mass, the energy without the correction and the temperature
+change it would give. The balances close only for a domain without flow through its boundaries; with
+`[HYDRA-Parameters] time-accurate = false` they are pseudo-time integrals (the section says so). Coupling steps in
+IGLOO's Eulerian mode are left out, with a warning. A run ends with `GAME OVER`.
+
+### Coupling report
+
+With `[MI2-Coupling] report = true`, each coupling step prints `[MI2-report]` lines (SI units; totals over the
+interior cells):
+
+| Line | Values |
+|------|--------|
+| `cycle <c> step <s> t0 <t> t1 <t>` | the MOSE block's start and end time |
+| `gas-momentum` | gas momentum before and after the block (3 + 3) |
+| `gas-energy` | gas total energy before and after the block |
+| `igloo-to-gas` | IGLOO's force (3), energy rate, mass rate on the gas (source coupling) |
+| `ice-to-gas` | ICE's force (3), energy rate, and the range of its relaxation time |
+| `ice-to-gas-mass` | ICE's mass rate on the gas (a converting material) |
+| `ice-removed-stored` | what ICE's burn-out removals still hold for the gas: mass, momentum (3), energy |
+| `ice-removed-rate` | at a block's start, steady run: the removals' rate the gas receives |
+| `ice-removed-delivered` | after a block, time-accurate run: the removals delivered |
+| `igloo-gen-withheld`, `igloo-gen-rate` | steady run: the generated mass kept out of the gas over the block; the rates handed to ICE (mass, momentum (3), energy, number) |
+| `igloo-gen-delivered` | time-accurate run: the generated mass added to ICE after the block |
+| `igloo-inlet-mdot` | the gas inflow handed to IGLOO [kg/s] and the number of face records |
+| `restricted block <b> <quantity>` | start on the coarse grids, at each rebuild of the coarse level's sources: the finest grid's total, the coarse level's, the sum of magnitudes |
+| `residual level <m> <routine> row <q>` | the same: what IGLOO's (`igloo-source`, `igloo-euler`) or ICE's (`ice`) per-stage routine subtracts from row q of the residual on copies of the finest grid and of level m, with the reaction guard off, and the sum of magnitudes on the finest grid |
+| `ice-time` | steady run: ICE's time at the start and end of its block |
+
+---
+
+## Messages
+
+A stop prints the message and ends the run with a non-zero exit status. Most messages begin with `[ERROR]`; the
+table quotes their characteristic words.
+
+| When | Message (start) | Cause |
+|------|-----------------|-------|
+| input | `"<key>" is not an option of section [HYDRA-Parameters], or it holds no value` | a list key outside `[HYDRA-Parameters]` or empty |
+| input | `ICE-iter has <n> values but MOSE-iter has <m>` (same for `IGLOO-coupling`) | list lengths differ |
+| input | `relaxation-coeff must have either 1 value or one per IGLOO-coupling cycle` | |
+| input | `hydra-MI2 does not support multigrid` | `[HYDRA-Multigrid] levels` > 1 |
+| input | `[HYDRA-Multigrid] cycle is available in hydra-AF and hydra-MF only: use cycle = none.` | `[HYDRA-Multigrid] cycle` ≠ `none` |
+| phases | `no INPUT/*phase.txt listed in filelist.txt`; `cannot open phase file`; `phase file ... is empty` | |
+| phases | `cannot parse phase file name`; `phase name ... contains "-"`; `is an UNNAMED phase but the case has other phase files`; `two phase files share the name`; `is a substring of`; `does not fit ...'s prefix buffer` | [naming rules](#naming-rules) |
+| phases | `is a SOLID BULK phase`; `unknown phase type on line 1` | line 1 of a phase file |
+| phases | `two ideal-gas phases`; `no ideal-gas phase file found` | |
+| phases | `<solver> runs the phase of INPUT/<name>-phase.txt, which is not among the condensed phases` | `filelist.txt` is not of this case |
+| phases | `ICE and IGLOO both run INPUT/<name>-phase.txt` | one phase for both solvers |
+| coupling file | `[MI2-Coupling] products-<material> is no longer read` | retired key |
+| coupling file | `material <m> converts and INPUT/<name>-coupling.txt is missing`; `has no ... reaction for the ... material` | [the coupling file](#the-coupling-file) |
+| coupling file | `INPUT/<name>-coupling.txt line <n> ...`; `... is of another gas`; `... that does not close the mass` | the file is not of this case, or was edited: run ATLAS GPB again |
+| coupling file | `the carry reaction of IGLOO material ... forms ... kg per kg, and IGLOO has yield = ...` | [carried material](#carried-material-igloo) |
+| input | `IGLOO-coupling takes none, sources or euler, one per cycle` | a word that is none of them |
+| `input.ini` read again | `IGLOO-coupling has <n> values; it had <m> when the run started` | |
+| setup | `an IGLOO material evaporates or burns and a cycle has IGLOO-coupling = euler` | |
+| setup, or `input.ini` read again | `[MI2-Channels] <name>: IGLOO absorbs and gives up mass with IGLOO-coupling = sources only` | a channel with `birth-d` into IGLOO runs with both |
+| setup | `its combustion row gives no d-gen`; `cannot be born in ICE: ...`; `is born in the phase of INPUT/..., and ICE runs that of INPUT/...`; `born in ICE, and ICE is not run`; `relaxation = true blends two coupling steps` | [generated mass](#generated-mass) |
+| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together, and only ... is time-accurate` | set `time-accurate` alike in both |
+| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together in physical time: ...`; `..., and IGLOO runs too` | [MOSE and ICE in physical time](#mose-and-ice-in-physical-time) |
+| step | `MOSE is at ... s while ICE is at ... s. Start both from the same time` | the same |
+| setup | `ICE restarts ([ICE-Parameters] newrun = false) and its hand-off cannot be used: ...` (a time-accurate continuation, or ICE in no cycle) | [restart](#a-restart-that-cannot-be-continued-exactly) |
+| setup | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and the run is time-accurate ...` | run steady, or set `level<m>-iter = 0` for every m > 1 |
+| setup, step | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and relaxation = true ...` | set `relaxation = false`, or `level<m>-iter = 0` for every m > 1 |
+| setup | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and newrun = false ...` | set `newrun = true`, or `level<m>-iter = 0` for every m > 1 to restart on the finest grid |
+| setup, step | `[MOSE-Multigrid] level1-iter is not set: with levels > 1 it is the iteration limit of MOSE's finest grid ...` | set `level1-iter` (the value `iter-threshold` would have) |
+| setup | `[ICE-Multigrid] levels = <n>: the coupler hands the gas to ICE's finest grid ...` | ICE's coarse levels are not coupled: use `levels = 1` |
+| setup | `newrun = false with IGLOO, and IGLOO iterates in cycle <c>, a time-accurate cycle` | a cold IGLOO start does not continue a time-accurate run: start a new run from the fields ([restart](#a-restart-that-cannot-be-continued-exactly)) |
+| step | `MOSExIGLOO: IGLOO gasblock <b> extends beyond MOSE's ghosted range` | the gas and particle meshes disagree |
+| step | `record <i> of INPUT/<gas>-bc.txt is of block ...` | gas boundary records out of order |
+| step | `particles injected in proportion to the gas mass flow (particle BC 401 or 411) on a gas boundary of kind ...` | |
+| step | `ICE family <g> (material <m>) loses mass and INPUT/<name>-coupling.txt has no reaction for its material` | |
+| step | `ICE handed a non-finite source`; `IGLOO handed a non-finite source`; `IGLOO handed a non-finite Eulerian field` | |
+| re-read | `[ERROR] Required parameter not set: <key>` | see [Reading `input.ini` again](#reading-inputini-again) |
+
+Warnings and notes do not stop the run:
+
+| Message (start) | Meaning |
+|-----------------|---------|
+| `[WARNING] MI2: <solver> material <name>: the latent heat is a constant` | a constant `Lv` against the property tables |
+| `[WARNING] MI2: <solver> material <name>: q-comb = ... differs from it by more than 5 %` | Beckstead's retained heat taken from another heat |
+| `[WARNING] datum-correction = false` | offsets printed, not applied |
+| `[WARNING] MI2: material ... burns as ... in ICE and as ... in IGLOO` | the two solvers run the same material with two models |
+| `[WARNING] MI2: in <n> cells ... ... born with no parcel's state` | generated mass born at rest, 298.15 K |
+| `[MI2] ... source FROZEN this cycle` | [frozen sources](#frozen-sources) |
+| `[MI2] ICE starts at MOSE's time` | drops that start in a gas that already runs |
+| `[MI2] the run ends at ... s` | `time-threshold` was reached, or a solver's own condition was met |
+| `[MI2] ... has met its own stop condition` | MOSE and ICE advance together, so it ends the run for both |
+| `[WARNING] MI2: an overset mesh: <n> chimera (102) boundary cells on <b> block(s)` | set-up: the coupler makes no correction for a chimera overlap; every sum over the domain it prints (the gas content, what ICE and IGLOO hand the gas, the [coupling report](#coupling-report), the [end-of-run balances](#end-of-run-balances)) counts the overlap once per block that covers it |
+| `[WARNING] MI2: input.ini, read again, advances <solver> after the iteration the schedule had made its last` | the rows and the solution due at that iteration were not written ([one coupling step](#one-coupling-step)) |
+| `[WARNING] MI2: newrun = false with IGLOO` | IGLOO starts empty on the restored fields ([restart](#a-restart-that-cannot-be-continued-exactly)) |
+| `[WARNING] MI2: ICE's hand-off is not used: ...` | the hand-off cannot be used and no time-accurate run is continued: the first MOSE block runs without ICE's source ([restart](#a-restart-that-cannot-be-continued-exactly)) |
+| `[MI2] ICE starts anew: OUTPUT/<prefix>coupling.tec of an earlier run removed` | [restart](#restart) |
+| `[MI2] IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration <n>` | a MOSE restart read the under-relaxation store of its field ([restart](#restart)) |
+| `[MI2] IGLOO's under-relaxation store ... is not used: ...` | the first relaxed MOSE block of the restart takes IGLOO's source whole ([restart](#restart)) |
+| `[MI2] MOSE starts anew: OUTPUT/<prefix>igloo-relaxation.bin of an earlier run removed` | [restart](#restart) |
+| `[MI2] MOSE (ICE) made no iteration in this run` | a restarted solver writes no end-of-run output |
+| `[WARNING] MI2: [MI2-Channels] <name>: IGLOO took in more <species> than the gas could give` | once per channel: IGLOO absorbs before the gas gives, and the gas ran short |
+| `[WARNING] MI2: [MI2-Channels] <name>: ICE holds no drops where IGLOO's last sweep moved a mass` | once per channel, in a cycle with `IGLOO-coupling = none`: that mass is left out |
+| `[MI2] WARNING: [MI2-Channels]: <n> (species,cell,iteration) limits` | end of run: the gas could not give all that the laws asked for |
+| `[MI2] WARNING: the reaction guard scaled <n> (cell, stage) reactions down` | end of run: a reaction short of a species it consumes, below `shortage-limit` |
+| `[ERROR] MI2: a cell lacked <s> of a gas species a reaction consumes` | a shortage above `shortage-limit`: shorten the step |
+| `[ERROR] MI2: <solver> material <name> burns on Beckstead in a gas of several species and its reaction names no oxidiser` | setup: give the reaction its oxidisers |
+| `[ERROR] MI2: <solver> material <name> burns with combustion = direct ... consume none` | setup: a `direct` reaction that consumes a gas species |
+| `[WARNING] <n> coupling step(s) used the EULERIAN branch` | end of run: those steps are not in the balances |
+
+---
+
+## Test cases
+
+The cases of `test/MI2/` are listed in [Testing](../development/testing.md#hydra-mi2); what they verify, with the
+measured results, is in [Verification & Validation](../vv/index.md).

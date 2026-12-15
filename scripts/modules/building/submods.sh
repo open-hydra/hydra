@@ -14,6 +14,10 @@ else
   where=lib
 fi
 
+# A component of cmake/Releases.cmake: checked out at its release (deps.lock), with ORION, which all of them read
+if grep -q "^ *\"$PROG " "$HYDRADIR/cmake/Releases.cmake"; then
+  source "$SCRIPT_DIR/modules/deps.sh" ORION "$PROG"
+fi
 cd $HYDRADIR/$where/$PROG || log_error "PROG $PROG not found."
 
 # The solvers are handed hydra's FiNeR: make sure its dependencies are there. ATLAS builds with its own
@@ -27,14 +31,22 @@ fi
 log_info "Building $PROG"
 log_info "Passing jurisdiction to install.sh in $HYDRADIR/$where/$PROG"
 echo
+# hydra's libraries, once its configure has checked their releases out in lib/: the module builds on the same ones;
+# before that, it selects its own
+include() { [[ -e "$HYDRADIR/$2/.git" ]] && echo "--include-$1=$HYDRADIR/$2"; true; }
 if [[ $PROG == "ATLAS" ]]; then
-  ./install.sh build --include-orion=$HYDRADIR/lib/ORION \
+  # ATLAS requires ORION 2.1 or later, which deps.lock selects; it builds with its own pinned FiNeR
+  ./install.sh build $(include orion lib/ORION) "${@:2}"
+elif [[ $PROG == "MOSE" || $PROG == "ARES" ]]; then
+  ./install.sh build $(include orion lib/ORION) \
+                    $(include finer lib/third_party/FiNeR) \
+                    $(include oslo lib/OSLO) \
+                    $(include flint lib/FLINT) \
                   "${@:2}"
 else
-  ./install.sh build --include-orion=$HYDRADIR/lib/ORION \
-                    --include-finer=$HYDRADIR/lib/third_party/FiNeR \
-                    --include-oslo=$HYDRADIR/lib/OSLO \
-                    --include-flint=$HYDRADIR/lib/FLINT \
+  # FUSS and GROOT read neither OSLO nor FLINT, and their install.sh refuse those options
+  ./install.sh build $(include orion lib/ORION) \
+                    $(include finer lib/third_party/FiNeR) \
                   "${@:2}"
 fi
 echo

@@ -1,0 +1,3 @@
+condensed-dispersed
+AL(L) 1 emissivity=0 latent-heat=0 k-liq=0 mu-liq=0 vapour-molar-mass=0 vapour-specific-heat=0 boiling-temperature=0 boiling-pressure=0 lewis-number=0 alpha-e=0 q-comb=14900000 T-burn=0 K-burn=1.39e-06 n-burn=1.8 beta-part=0.02 T-ign=2300 d-stop=0 d-burnout=0 d-gen=0 T-melt=933.61 h-fus=396565.1888 cp-solid=1263.974505 T-nuc=0 share=1 yield=1.8894415004890901 carried=AL2O3(L) residue=on
+AL2O3(L) 0 emissivity=0 latent-heat=0 k-liq=0 mu-liq=0 vapour-molar-mass=0 vapour-specific-heat=0 boiling-temperature=0 boiling-pressure=0 lewis-number=0 alpha-e=0 q-comb=0 T-burn=0 K-burn=0 n-burn=0 beta-part=0 T-ign=0 d-stop=0 d-burnout=0 d-gen=0 T-melt=2327 h-fus=1092578.276 cp-solid=1433.17105 T-nuc=0

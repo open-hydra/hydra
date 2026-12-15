@@ -6,7 +6,8 @@ This repository is a framework/integration layer, so contributions may
 land in either:
 
 - Hydra framework code (`src/app`, `scripts`, docs)
-- solver libraries (`src/lib/MOSE`, `src/lib/FUSS`, etc) --- submit to solver repos first, then update submodule reference here
+- solver libraries (`src/lib/MOSE`, `src/lib/FUSS`, etc) --- submit to solver repos first; once released, raise the
+  range in `cmake/Releases.cmake` if hydra needs the new release (a build takes the newest in range)
 
 Choose the repository according to ownership of the change.
 
@@ -20,7 +21,7 @@ Choose the repository according to ownership of the change.
 ## Local Setup
 
 ```bash
-git clone --recurse-submodules https://github.com/open-hydra/hydra.git
+git clone https://github.com/open-hydra/hydra.git
 cd hydra
 source ./bootstrap.sh
 ```
@@ -36,8 +37,7 @@ Useful maintenance commands:
 
 ```bash
 figaro doctor
-figaro submodule update
-figaro submodule update --remote MOSE
+figaro deps --update MOSE      # the newest MOSE release in hydra's range, into deps.lock
 ```
 
 ## Where to Place Changes
@@ -70,6 +70,20 @@ figaro submodule update --remote MOSE
 - Link to solver docs for solver-deep details.
 - Avoid duplicating full solver manuals in this repository.
 
+The site is built with [Zensical](https://zensical.org) from `docs/` and `mkdocs.yml`:
+
+```bash
+pip install -r requirements-docs.txt
+zensical serve            # preview at http://localhost:8000
+zensical build --strict   # what CI checks: fails on a broken link or anchor
+```
+
+Write links relative to the page: a link that starts with `/` would leave the published
+site, and CI refuses it. A new page goes into the `nav` of `mkdocs.yml`. A figure goes inline
+with a snippet, `--8<-- "docs/<path>.svg"`, inside a `<figure>`, so it follows the light and
+dark themes. The home page is `docs/index.md`, plain Markdown styled by `docs/stylesheets/extra.css`; its
+Hydra scheme is `docs/stylesheets/hydra.css`, the same file in every code of the suite.
+
 ## Pull Request Checklist
 
 - [ ] Change scope is clear (framework vs solver repository)
@@ -84,7 +98,7 @@ figaro submodule update --remote MOSE
 
 1. Modify `src/app/MF/*`.
 2. Run `figaro compile hydra-MF`.
-3. Re-run `test/Tw-Flat-Plate` benchmark cases.
+3. Re-run `test/MF/flatplate-Tw` benchmark cases.
 4. Include before/after behavior notes in PR.
 
 ### B. HYDRA-* input extension
@@ -97,5 +111,6 @@ figaro submodule update --remote MOSE
 ### C. Solver-level model change
 
 If the change is purely solver internals (for example MOSE numerics),
-prefer submitting it in the solver repository first, then update the
-submodule reference in hydra.
+prefer submitting it in the solver repository first. While it is unreleased, build hydra against your checkout with
+`-DFETCHCONTENT_SOURCE_DIR_<NAME>=<folder>`; once released, take it (`figaro deps --update <NAME>`) and,
+if hydra needs it, the lower limit in `cmake/Releases.cmake`.

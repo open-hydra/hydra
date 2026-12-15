@@ -1,0 +1,13 @@
+# ATLAS GPB: what the mass of a condensed material becomes, per kg of it, for hydra-MI2.
+# Generated: edit the INI and run ATLAS GPB again.
+# particle-mechanism: a-he (./a-he.yaml)
+format 1
+gas phase=gas
+species Ar He N2
+
+# A => He
+reaction A combustion h298=1.0000000000e+06
+  gas He 1.0000000000e+00
+  oxidiser N2 1
+  oxidiser Ar 1
+  oxidiser He 1
