@@ -491,7 +491,8 @@ contains
 
     ! the gas at the start of the step, then the step
     call MOSExICE( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
-    call Set_Shared_Step( MOSE_simulation%domain(1), ICE_simulation%domain(1), hydra_obj_sim_param%time_threshold, atEnd )
+    call Set_Shared_Step( MOSE_simulation%domain(1), ICE_simulation, IGLOO, n_cycle, hydra_obj_sim_param%time_threshold, &
+                          atEnd )
     lastMOSE = atEnd .or. Last_Of_Run( hydra_obj_sim_param%MOSE_iter, 1 )
     lastICE  = atEnd .or. Last_Of_Run( hydra_MI2_obj%ICE_iter, 1 )
 

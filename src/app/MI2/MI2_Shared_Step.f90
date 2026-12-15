@@ -283,22 +283,27 @@ contains
   end subroutine Align_Clocks
 
 
-  !> The step MOSE and ICE take together, given to both. last: it ends the run, at tEnd ([HYDRA-Parameters]
-  !  time-threshold), where the step is cut. ICE holds the gas already.
-  subroutine Set_Shared_Step ( MOSE_domain, ICE_domain, tEnd, last )
+  !> The step MOSE takes in cycle c with ICE, or with IGLOO, given to each. last: it ends the run, at tEnd
+  !  ([HYDRA-Parameters] time-threshold), where the step is cut. ICE or IGLOO holds the gas already; IGLOO offers the
+  !  step for MOSE's stages.
+  subroutine Set_Shared_Step ( MOSE_domain, ICE_simulation, IGLOO, c, tEnd, last )
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Config_Types_m,   only: MOSE_time_scheme => obj_time_scheme
     use MOSE_Mod_dt,           only: Compute_dt
-    use ICE_Advanced_Types_m,  only: ICE_domain_type
+    use ICE_Advanced_Types_m,  only: ICE_simulation_type
     use ICE_Mod_Step,          only: next_step, give_step
+    use IGLOO_module,          only: obj_IGLOO
+    use IGLOO_Mod_Step,        only: IGLOO_next_step => next_step, IGLOO_give_step => give_step
     implicit none
-    type(MOSE_domain_type), intent(inout) :: MOSE_domain
-    type(ICE_domain_type),  intent(inout) :: ICE_domain
-    real(R8),               intent(in)    :: tEnd
-    logical,                intent(out)   :: last
+    type(MOSE_domain_type),    intent(inout) :: MOSE_domain
+    type(ICE_simulation_type), intent(inout) :: ICE_simulation
+    type(obj_IGLOO),           intent(inout) :: IGLOO
+    integer,                   intent(in)    :: c
+    real(R8),                  intent(in)    :: tEnd
+    logical,                   intent(out)   :: last
     character(len=:), allocatable :: why
-    real(R8) :: dt
+    real(R8) :: dt, offer
 
     ! MOSE counts its iteration before it computes its step (the CFL ramp)
     MOSE_domain%iter     = MOSE_domain%iter + 1
@@ -306,20 +311,37 @@ contains
     call Compute_dt( MOSE_domain, MOSE_time_scheme%cfl, MOSE_time_scheme%vnn, MOSE_time_scheme%rampa_cfl_iter )
     MOSE_domain%iter     = MOSE_domain%iter - 1
 
-    dt = min( MOSE_domain%dtglobal, next_step( ICE_domain ) )
+    dt = MOSE_domain%dtglobal
+    if ( ICE_Shares(c) )   dt = min( dt, next_step( ICE_simulation%domain(1) ) )
+    offer = huge(1._R8)
+    if ( IGLOO_Shares(c) ) then
+      offer = IGLOO_next_step( IGLOO, Step_Stages(c) )
+      dt = min( dt, offer )
+    endif
     if ( .not. (dt > 0._R8 .and. ieee_is_finite(dt)) ) then
-      write(*,'(A,ES15.7,A)') E_//'the time step of MOSE and ICE is ', dt, ' s'
+      write(*,'(A,ES15.7,A)') E_//'the time step of MOSE and '//trim(merge('ICE  ', 'IGLOO', ICE_Shares(c)))//' is ', &
+        dt, ' s'
       error stop 1
     endif
 
     last = MOSE_domain%time + dt >= tEnd*(1._R8 - TOL_TIME)
-    if ( last ) dt = tEnd - MOSE_domain%time
+    ! the end of the run, never past IGLOO's offer: a last step short of tEnd by TOL_TIME tEnd still ends the run
+    if ( last ) dt = min( tEnd - MOSE_domain%time, offer )
 
     MOSE_domain%dtglobal = dt
-    call give_step( ICE_domain, dt, why )
-    if ( len(why) > 0 ) then
-      write(*,'(A)') E_//'ICE does not take the time step of MOSE and ICE: '//why
-      error stop 1
+    if ( ICE_Shares(c) ) then
+      call give_step( ICE_simulation%domain(1), dt, why )
+      if ( len(why) > 0 ) then
+        write(*,'(A)') E_//'ICE does not take the time step of MOSE and ICE: '//why
+        error stop 1
+      endif
+    endif
+    if ( IGLOO_Shares(c) ) then
+      call IGLOO_give_step( IGLOO, dt, why )
+      if ( len(why) > 0 ) then
+        write(*,'(A)') E_//'IGLOO does not take the time step of MOSE and IGLOO: '//why
+        error stop 1
+      endif
     endif
 
   end subroutine Set_Shared_Step
