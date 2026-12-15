@@ -728,6 +728,41 @@ per cycle (its coupling steps, the iterations of each solver that runs in it, an
 the reactions and datum offsets of each solver, and the generated masses. Each cycle starts with a marker line,
 `--- Cycle <c> of <n>: ...`.
 
+### Output files
+
+Each solver writes its solutions at its own interval (`[MOSE-IO]`, `[ICE-IO]` `sol-diter`, `sol-dtime`) and its
+end-of-run output. `[HYDRA-IO]` adds the outputs the solvers write together:
+
+- In the cycles that do not share their steps (IGLOO sweeps there), `sol-dcoupling = K`: at the end of every K-th
+  coupling step of the run, counted over its cycles, MOSE, ICE and IGLOO write their solutions. With `N-coupling = 1 5
+  20 20` and K = 15 that is the 9th step of cycle 3, the 4th and the 19th of cycle 4. A solver whose solution of that
+  state is already written (its own interval fell on the step's end, or it has not iterated since) writes nothing more,
+  nor does a solver whose end-of-run output follows; MOSE writes no common output while it steps a coarse level. A
+  multiple of K that falls in a cycle where MOSE and ICE share their steps writes nothing: `sol-diter` and `sol-dtime`
+  time those cycles.
+- IGLOO writes its particle and grid files only at those steps, at the end of each cycle in which it sweeps, and at its
+  last sweep: with `N-coupling = 1 20 10 100`, at steps 1, 21, 31 and 131. Its other sweeps write nothing.
+  `[HYDRA-IO] sol-diter` and `[MOSE-IO] sol-diter` do not time IGLOO's sweeps.
+- In the cycles where MOSE and ICE share their steps, `sol-diter` (MOSE iterations) and `sol-dtime` (MOSE's time, its
+  multiples from 0) make MOSE and ICE write at their multiples, beside their own intervals: with `[MOSE-IO] sol-diter =
+  10000` and `[HYDRA-IO] sol-diter = 11000`, MOSE writes at 10000, 11000, 20000, 22000, ..., ICE at 11000, 22000, ...
+  In the other cycles they do nothing (the Coupling section says so). Both count MOSE's iterations from the start of the
+  computation: a restart that resumes MOSE's counters (`newrun = false` from a field of a run of the same kind) goes on
+  with the same multiples; any other restart starts both counts again from its first iteration.
+
+IGLOO's file names: with `[MOSE-IO] sol-overwrite = true` one untagged set, replaced at each write; with `false` the
+set of a step where MOSE wrote its solution takes MOSE's number (`outloc-<material>-<n>.dat` beside
+`<gas>field<n>.tec`), another takes the coupling step of the run (`-step<n>`), and the last sweep's is untagged. A writing
+sweep of a cycle before the last one with IGLOO writes the grid files of that cycle's coupling only (`source` with
+`IGLOO-coupling = sources`, the Eulerian fields with `euler`). The counter of coupling steps starts at 1 in every run, a
+restarted one included: a restarted run writes at its own K-th, 2K-th, ... coupling steps, not at those of the run it
+continues; its `-step<n>` files replace the files of the same name the earlier run left in `OUTPUT/`, while MOSE's and
+ICE's numbered files, and IGLOO's sets tagged with MOSE's number, go on from the restored output numbers. The Coupling
+section's item `Outputs` lists what the run writes. When `input.ini`, read again,
+removes the cycles with IGLOO after the one that held its last sweep, or the run ends before them (its end time or a
+solver's stop in a shared cycle), that sweep's files keep their tag and the run's end says so (`IGLOO's files of its
+last sweep carry the tag "<tag>"`).
+
 ### End-of-run balances
 
 After the marker `--- End of run: final output`, the section **Balances of the run** compares what the coupler handed the
@@ -807,6 +842,7 @@ table quotes their characteristic words.
 | coupling file | `INPUT/<name>-coupling.txt line <n> ...`; `... is of another gas`; `... that does not close the mass` | the file is not of this case, or was edited: run ATLAS GPB again |
 | coupling file | `the carry reaction of IGLOO material ... forms ... kg per kg, and IGLOO has yield = ...` | [carried material](#carried-material-igloo) |
 | input | `IGLOO-coupling takes none, sources or euler, one per cycle` | a word that is none of them |
+| input | `HYDRA-IO: sol-dcoupling, sol-diter and sol-dtime must be > 0.` | (read again, the registry's check stops first: `<key> must be > 0`) |
 | `input.ini` read again | `IGLOO-coupling has <n> values; it had <m> when the run started` | |
 | setup | `an IGLOO material evaporates or burns and a cycle has IGLOO-coupling = euler` | |
 | setup, or `input.ini` read again | `[MI2-Channels] <name>: IGLOO absorbs and gives up mass with IGLOO-coupling = sources only` | a channel with `birth-d` into IGLOO runs with both |

@@ -30,6 +30,9 @@ Coupling-output and runtime reload settings.
 | `coupling-overwrite` | `true` | Overwrite or append coupling wall output |
 | `coupling-wall` | `false` | Enables coupled wall exchange/output |
 | `ini-diter` | `1000` | Frequency for re-reading `input.ini` at runtime |
+| `sol-dcoupling` | `1000000000` | `hydra-MI2`: coupling steps of the run between the outputs MOSE, IGLOO and ICE write together (cycles that do not share their steps) |
+| `sol-diter` | `1000000000` | `hydra-MI2`: MOSE iterations between the outputs MOSE and ICE write together (shared steps) |
+| `sol-dtime` | `1e30` | `hydra-MI2`: MOSE physical time between them (shared steps) |
 
 ## HYDRA-Multigrid
 
