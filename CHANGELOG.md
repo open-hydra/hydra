@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
   in which the others took mass: none, as the first are served first.
+- `hydra-MI2` on cut-overlap meshes (boundary codes 105/106: blocks ATLAS BCB joins by `chimera-cut` faces): the
+  coupler takes from MOSE which cells are cut, merged in pairs or retired, and every sum it prints counts each point
+  once (the gas content at set-up, the coupling report, the end-of-run balances); the set-up prints the counts and the
+  volume. IGLOO or ICE in the schedule stops such a run after MOSE's set-up, and MOSE refuses more than one grid
+  level there. Needs the cut-overlap branches of MOSE and ATLAS, not yet released. See
+  [Cut-overlap meshes](docs/user/mi2.md#cut-overlap-meshes-105106).
 
 ### Fixed
 
