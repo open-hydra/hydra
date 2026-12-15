@@ -35,6 +35,7 @@ module hydraMI2_Shared_Step
 
   public :: Shares_Step, ICE_Shares, IGLOO_Shares, Set_IGLOO_Clock, Check_Shared_Cycles, Align_Clocks, Set_Shared_Step
   public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight, Stage_Weight, Align_IGLOO_Clock, iglooClock, Step_Group
+  public :: Check_Step_Clocks
 
   !> The two clocks agree, and the end of the run is reached, to this part of the time.
   real(R8), parameter :: TOL_TIME = 1.e-12_R8
@@ -402,6 +403,41 @@ contains
     error stop 1
 
   end subroutine Align_Clocks
+
+
+  !> After each step of cycle c: the clock of each solver that shared it is MOSE's.
+  subroutine Check_Step_Clocks ( MOSE_domain, ICE_simulation, IGLOO, c )
+    use MOSE_Advanced_Types_m, only: MOSE_domain_type
+    use ICE_Advanced_Types_m,  only: ICE_simulation_type
+    use IGLOO_module,          only: obj_IGLOO
+    use IGLOO_Mod_Step,        only: run_time
+    implicit none
+    type(MOSE_domain_type),    intent(in) :: MOSE_domain
+    type(ICE_simulation_type), intent(in) :: ICE_simulation
+    type(obj_IGLOO),           intent(in) :: IGLOO
+    integer,                   intent(in) :: c
+
+    if ( ICE_Shares( c ) ) then
+      if ( .not. Same_Time( MOSE_domain%time, ICE_simulation%domain(1)%time ) ) &
+        call Clocks_Differ( 'ICE', ICE_simulation%domain(1)%time )
+    endif
+    if ( IGLOO_Shares( c ) ) then
+      if ( .not. Same_Time( MOSE_domain%time, run_time(IGLOO) ) ) call Clocks_Differ( 'IGLOO', run_time(IGLOO) )
+    endif
+
+  contains
+
+    subroutine Clocks_Differ ( solver, t )
+      character(len=*), intent(in) :: solver
+      real(R8),         intent(in) :: t
+
+      write(*,'(A,I0,2(A,ES23.15),A)') E_//'cycle ', c, ': the clocks of '//Step_Group(c)//' differ after the '// &
+        'step: MOSE is at ', MOSE_domain%time, ' s and '//solver//' at ', t, ' s'
+      error stop 1
+
+    end subroutine Clocks_Differ
+
+  end subroutine Check_Step_Clocks
 
 
   !> The step MOSE takes in cycle c with ICE, with IGLOO, or with both, given to each. last: it ends the run, at tEnd

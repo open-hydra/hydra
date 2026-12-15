@@ -43,7 +43,7 @@ program hydra_MI2_program
                                      Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
                                      Last_Stage_Weight, Set_IGLOO_Clock, ICE_Shares, IGLOO_Shares, Stage_Weight, &
-                                     Align_IGLOO_Clock
+                                     Align_IGLOO_Clock, Step_Group, Check_Step_Clocks
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
                                      Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation, &
@@ -485,9 +485,10 @@ contains
   end subroutine Advance_ICE
 
 
-  !> A coupling step of a cycle that advances MOSE together in physical time with ICE or with a time-accurate IGLOO:
-  !  the time step they take, the condensed solver's step on the gas at its start, then MOSE's with what that step gave
-  !  it (stage by stage with IGLOO, and with ICE under the same RK2 or RK3). Each solver's output comes after the step.
+  !> A coupling step of a cycle that advances MOSE together in physical time with ICE, with a time-accurate IGLOO, or
+  !  with both: the time step they take, the condensed solvers' step on the gas at its start, then MOSE's with what that
+  !  step gave it (stage by stage with IGLOO, and with ICE under the same RK2 or RK3); the clocks then agree. Each
+  !  solver's output comes after the step.
   !  timeEnded: the run has reached its end time, or a solver its own stop condition; the step's output is then the
   !  end-of-run one.
   subroutine Advance_Together()
@@ -495,14 +496,14 @@ contains
     type(removals_t) :: removals
     type(gen_t)      :: gen
     type(handed_t)   :: iglooStep
-    character(len=8) :: partner
+    character(len=:), allocatable :: group
     logical :: atEnd, lastMOSE, lastICE, withICE, withIGLOO
     integer :: it0
     real(R8) :: t0
 
     withICE   = ICE_Shares( n_cycle )
     withIGLOO = IGLOO_Shares( n_cycle )
-    partner   = trim(merge('ICE  ', 'IGLOO', withICE))
+    group     = Step_Group( n_cycle )
     if ( withICE ) call Align_Clocks( MOSE_simulation%domain(1), ICE_simulation%domain(1), n_cycle )
     if ( withIGLOO ) call Align_IGLOO_Clock( MOSE_simulation%domain(1), IGLOO, n_cycle )
     it0 = MOSE_simulation%domain(1)%iter
@@ -531,6 +532,7 @@ contains
     else
       call Advance_Euler( lastMOSE, lastICE, removals )
     endif
+    call Check_Step_Clocks( MOSE_simulation%domain(1), ICE_simulation, IGLOO, n_cycle )
     ! a step IGLOO shared: the books take what its stages handed, weighed as the update weighs them
     if ( withIGLOO ) then
       call Report_Block_End( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, &
@@ -543,9 +545,9 @@ contains
 
     ! a solver that meets its own stop condition ends the run for both
     timeEnded = atEnd
-    if ( MOSE_obj_sim_param%TODO > 2 .and. .not. lastMOSE ) call Stopped( 'MOSE', trim(partner) )
+    if ( MOSE_obj_sim_param%TODO > 2 .and. .not. lastMOSE ) call Stopped( 'MOSE', group )
     if ( withICE ) then
-      if ( ICE_obj_sim_param%TODO  > 2 .and. .not. lastICE )  call Stopped( 'ICE', trim(partner) )
+      if ( ICE_obj_sim_param%TODO  > 2 .and. .not. lastICE )  call Stopped( 'ICE', group )
     endif
     if ( timeEnded ) return
 
@@ -647,10 +649,13 @@ contains
     withICE   = ICE_Shares( n_cycle )
     withIGLOO = IGLOO_Shares( n_cycle )
     if ( lawsOn ) then
-      if ( withICE ) then
+      if ( withICE .and. .not. withIGLOO ) then
         write(*,'(A)') ' [ERROR] MI2: MOSE and ICE advance together stage by stage (time-scheme RK2 or RK3), and '// &
           '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together. Use '// &
           'time-scheme = euler'
+      elseif ( withICE ) then
+        write(*,'(A)') ' [ERROR] MI2: MOSE, ICE and a time-accurate IGLOO advance together stage by stage, and '// &
+          '[MI2-Channels] hands the gas amounts between solver steps: the two are not available together'
       else
         write(*,'(A)') ' [ERROR] MI2: MOSE and a time-accurate IGLOO advance together stage by stage, and '// &
           '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together'
@@ -736,13 +741,13 @@ contains
   end subroutine Advance_Stages
 
 
-  !> A solver's own stop condition, met in a step MOSE takes together with partner (ICE or IGLOO), ends the run.
-  subroutine Stopped ( solver, partner )
+  !> A solver's own stop condition, met in a step the solvers of group take together, ends the run.
+  subroutine Stopped ( solver, group )
     implicit none
-    character(len=*), intent(in) :: solver, partner
+    character(len=*), intent(in) :: solver, group
 
     write(*,'(A)') ' [MI2] '//solver//' has met its own stop condition ([' //solver//'-Parameters] iter-threshold '// &
-      'or time-threshold), which ends the run: MOSE and '//partner//' advance together'
+      'or time-threshold), which ends the run: '//group//' advance together'
     timeEnded = .true.
 
   end subroutine Stopped
