@@ -310,7 +310,7 @@ contains
       ! the field MOSE has just written, if any, takes IGLOO's under-relaxation store with it, and a time-accurate
       ! IGLOO's population (a cycle where it does not take the step)
       if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
-      if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO, MOSE_simulation%domain(1)%time )
+      if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO )
     enddo
 
     ! a common output: MOSE's solution of the step's end, the state its own output would have written; not after a
@@ -371,7 +371,7 @@ contains
     call Write_MOSE_Output( MOSE_simulation )
     call Note_Outputs()
     if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
-    if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO, MOSE_simulation%domain(1)%time )
+    if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO )
 
   end subroutine MOSE_Step_Output
 
@@ -563,7 +563,7 @@ contains
     if ( hydra_MI2_obj%run_ICE ) call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
     ! the population follows every write of MOSE's restart field, whatever [HYDRA-IO] sol-diter says, in a cycle IGLOO
     ! shares and in one it does not (a time-accurate IGLOO frozen)
-    if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO, MOSE_simulation%domain(1)%time )
+    if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO )
 
   end subroutine Advance_Together
 
@@ -764,7 +764,7 @@ contains
     if ( hydra_MI2_obj%run_IGLOO ) call Write_Relaxation()
     ! a time-accurate IGLOO's parcels, with the gas field MOSE has just written
     if ( hydra_MI2_obj%run_IGLOO .and. .not. Made_No_Iteration('MOSE') ) &
-      call Write_Population( IGLOO, MOSE_simulation%domain(1)%time )
+      call Write_Population( IGLOO )
     if ( hydra_MI2_obj%run_ICE ) then
       ICE_obj_sim_param%TODO = 3
       if ( Made_No_Iteration('ICE') ) then

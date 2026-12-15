@@ -342,7 +342,9 @@ contains
 
 
   !> A time-accurate IGLOO's population read back from Population_File (read_population), at the gas's restored time
-  !  [s]: lost = '' when it is, else why not (missing, not a file IGLOO reads, of another time).
+  !  [s]: lost = '' when it is, else why not (missing, not a file IGLOO reads, of another time). The file holds IGLOO's
+  !  clock: it is the field's only when IGLOO shared the step of that field; an earlier one means IGLOO sat out the
+  !  steps since (or the file is an older run's), and a time-accurate IGLOO does not resume after steps it sat out.
   subroutine Restore_Population ( IGLOO, time, lost )
     use IGLOO_module,   only: obj_IGLOO
     use IGLOO_Mod_Step, only: read_population
@@ -369,6 +371,9 @@ contains
     if ( abs(tPop - time) > 1.e-12_R8*max(abs(tPop), abs(time)) ) then
       write(at,'(2(A,ES23.15),A)') ' (t = ', tPop, ' s) is not of the gas field restored (t = ', time, ' s)'
       lost = Population_File()//trim(at)
+      if ( tPop < time ) lost = lost//': its parcels are of an earlier time (IGLOO sat out the steps since, or the '// &
+                                'file is an older run''s), and a time-accurate IGLOO resuming after steps it sat out is '// &
+                                'not available'
       return
     endif
     lost = ''
@@ -578,33 +583,32 @@ contains
 
   !> After a coupling step IGLOO shared: when MOSE has just written its field (the one a restart reads, so not the
   !  numbered ones of sol-overwrite = false), IGLOO's population goes with it, at the gas's time [s].
-  subroutine Save_Population_If_Field_Current ( IGLOO, time )
+  subroutine Save_Population_If_Field_Current ( IGLOO )
     use MOSE_Config_Types_m, only: MOSE_sim => obj_sim_param, MOSE_io => obj_io
     use IGLOO_module,        only: obj_IGLOO
     implicit none
     type(obj_IGLOO), intent(inout) :: IGLOO
-    real(R8),        intent(in)    :: time
 
-    if ( MOSE_fieldIter == MOSE_sim%iter_general .and. MOSE_io%sol_overwrite ) call Write_Population( IGLOO, time )
+    if ( MOSE_fieldIter == MOSE_sim%iter_general .and. MOSE_io%sol_overwrite ) call Write_Population( IGLOO )
 
   end subroutine Save_Population_If_Field_Current
 
 
-  !> A time-accurate IGLOO's population to Population_File at the gas's time [s] (write_population): to <file>.part,
-  !  then renamed, so that a run killed during the write keeps the population it had. Nothing for a steady IGLOO.
-  subroutine Write_Population ( IGLOO, time )
+  !> A time-accurate IGLOO's population to Population_File at IGLOO's clock (run_time: the time its parcels are at, the
+  !  gas's while IGLOO shares the steps, earlier once it sits them out): to <file>.part, then renamed, so that a run
+  !  killed during the write keeps the population it had. Nothing for a steady IGLOO.
+  subroutine Write_Population ( IGLOO )
     use, intrinsic :: iso_c_binding, only: c_null_char
     use IGLOO_module,   only: obj_IGLOO
-    use IGLOO_Mod_Step, only: time_accurate, IGLOO_write_population => write_population
+    use IGLOO_Mod_Step, only: time_accurate, run_time, IGLOO_write_population => write_population
     implicit none
     type(obj_IGLOO), intent(inout) :: IGLOO
-    real(R8),        intent(in)    :: time
     character(len=:), allocatable :: f
     integer :: err
 
     if ( .not. time_accurate(IGLOO) ) return
     f = Population_File()
-    call IGLOO_write_population( IGLOO, f//'.part', time )
+    call IGLOO_write_population( IGLOO, f//'.part', run_time(IGLOO) )
     err = c_rename( f//'.part'//c_null_char, f//c_null_char )
     if ( err /= 0 ) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'
