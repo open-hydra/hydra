@@ -327,7 +327,7 @@ contains
   subroutine Report_Schedule()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
-    use hydraMI2_Shared_Step,    only: Shares_Step, Step_Stages
+    use hydraMI2_Shared_Step,    only: Shares_Step, Step_Stages, IGLOO_Shares
     use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
     use hydra_Mod_Print,         only: Print_Group, Print_Item, Print_More
     implicit none
@@ -364,7 +364,11 @@ contains
         endif
       endif
       call Print_Item('Cycle '//trim(a), trim(what))
-      if (Shares_Step(c)) then
+      if (IGLOO_Shares(c)) then
+        write(b,'(I0)') Step_Stages(c)
+        call Print_More('MOSE and IGLOO share each time step, stage by stage ('//trim(b)//' stage'// &
+                        trim(merge('s)', ') ', Step_Stages(c) > 1)))
+      elseif (Shares_Step(c)) then
         if (Step_Stages(c) > 1) then
           write(b,'(I0)') Step_Stages(c)
           call Print_More('MOSE and ICE share each time step, stage by stage (RK'//trim(b)//')')

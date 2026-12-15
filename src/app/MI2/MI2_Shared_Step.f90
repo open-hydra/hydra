@@ -51,7 +51,7 @@ contains
     implicit none
     integer, intent(in) :: c
 
-    Shares_Step = ICE_Shares( c )
+    Shares_Step = ICE_Shares( c ) .or. IGLOO_Shares( c )
 
   end function Shares_Step
 
