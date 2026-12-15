@@ -343,8 +343,10 @@ both. The run says so.
 yet: drops can start in a gas that already runs, after a cycle of MOSE alone or from a MOSE restart. A restart with
 `newrun = false` in both goes on as the run in one go.
 
-**Not supported:** IGLOO iterating in the same cycle (with `IGLOO-coupling = none` there IGLOO's last sources stay in
-force, as any [frozen source](#frozen-sources)), more than one iteration per step, and `[MI2-Channels]` with an ICE end.
+**Not supported:** a steady IGLOO iterating in the same cycle (a time-accurate one
+[shares the step too](#mose-ice-and-a-time-accurate-igloo); with `IGLOO-coupling = none` there IGLOO's last sources stay
+in force, as any [frozen source](#frozen-sources)), more than one iteration per step, and `[MI2-Channels]` with an ICE
+end.
 
 ### MOSE and a time-accurate IGLOO
 
@@ -392,7 +394,8 @@ where it crosses their edges, and parcels that do take the order down. The sched
 A cycle in which a time-accurate IGLOO iterates needs MOSE time-accurate (one clock), `IGLOO-coupling = sources`,
 `MOSE-iter = 1`, `relaxation = false`, MOSE without Strang splitting of its chemistry, without multirate stepping and
 with no multigrid cycle (MOSE refuses the last two itself under hydra), no `[MI2-Channels]` channel with an IGLOO end
-(a time-accurate IGLOO takes no imported rate), and ICE not iterating in it. A run without one of them stops at set-up
+(a time-accurate IGLOO takes no imported rate); with ICE iterating in it too, those of
+[MOSE, ICE and a time-accurate IGLOO](#mose-ice-and-a-time-accurate-igloo). A run without one of them stops at set-up
 with a message; one with `[MI2-Channels]` channels that have no IGLOO end stops at the first step such a cycle takes
 (a channel hands the gas its amounts between the solvers' steps). IGLOO's parcels start at MOSE's time at the first
 step IGLOO shares, whatever cycles came before it, and their time then advances only with the steps IGLOO shares: ICE
@@ -404,6 +407,61 @@ time-accurate MOSE runs as before.
 IGLOO writes its grid file (the source of its last stage) at each common output of `[HYDRA-IO] sol-diter` and
 `sol-dtime` and at the end of the run, untagged: each write replaces the last. Its population goes with every write of
 MOSE's field a restart reads ([restart](#restart)).
+
+### MOSE, ICE and a time-accurate IGLOO
+
+ICE and a time-accurate IGLOO can share MOSE's steps in the same cycle (`test/MI2/cases/three-exchange`): give the
+cycle `MOSE-iter = 1`, `ICE-iter = 1` and `IGLOO-coupling = sources`, make MOSE, ICE and IGLOO time-accurate, and use
+the same `time-scheme` in `[MOSE-Numerics]` and `[ICE-Numerics]`:
+
+```ini
+[HYDRA-Parameters]
+N-coupling     = 200
+MOSE-iter      = 1
+ICE-iter       = 1
+IGLOO-coupling = sources
+relaxation     = false
+time-accurate  = true
+
+[MOSE-Numerics]
+time-accurate = true
+time-scheme   = RK3
+
+[ICE-Numerics]
+time-accurate = true
+time-scheme   = RK3
+
+[IGLOO-Numerics]
+time-accurate = true
+```
+
+Each coupling step is **one time step that the three take, stage by stage at MOSE's stages** (one with `euler`, also
+for ICE):
+
+1. ICE and IGLOO receive the gas at the start of the step.
+2. The step is the smallest of MOSE's, ICE's, IGLOO's, and the step that bounds the two loads together: with
+   \(\Delta t_{ICE}\) ICE's relaxation step (`tau-factor`) and \(\Delta t_{IGLOO}\) IGLOO's offer,
+   $$
+   \frac{1}{\Delta t} = \frac{1}{\Delta t_{ICE}} + \frac{1}{\Delta t_{IGLOO}}.
+   $$
+   Each solver's offer sees only its own drops; where both carry a load, the gas relaxes to both at once, and this
+   step keeps that relaxation as stable as ICE alone keeps its own (`tau-factor` up to 2 with euler and RK2, 2.5 with
+   RK3), each solver's limit applying to its share of the load. It is shorter than either offer, down to half the
+   smaller one when the two are alike.
+3. At each stage ICE and IGLOO receive the same gas, of the stage's state, and take their stages; MOSE then takes its
+   own with both exchanges of that stage, weighed alike.
+
+After the step the three clocks are checked to agree. Drops that burn out in ICE leave after ICE's last stage, as with
+ICE alone; IGLOO's parcels meet the boundaries after the last stage. The books add what each solver handed the gas
+(`ice-to-gas`, `igloo-to-gas` report lines), and the gas receives what the drops and the parcels lose. The schedule says
+`MOSE, ICE and IGLOO share each time step, stage by stage (<n> stages)`.
+
+Such a cycle needs what each pair needs ([MOSE and ICE](#mose-and-ice-in-physical-time),
+[MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo)), the same time-scheme in MOSE and ICE (checked at
+set-up, when `input.ini` is read again, and before each step, since ICE reads its own `input.ini` again during the run),
+and `tau-factor` above 0 in `[ICE-Numerics]`. A steady IGLOO iterating in a cycle MOSE and ICE share is not available.
+ICE and IGLOO exchange nothing with each other in such a cycle: a `[MI2-Channels]` channel between them is not
+available there.
 
 ### MOSE's grid levels
 
@@ -940,7 +998,9 @@ table quotes their characteristic words.
 | setup, or `input.ini` read again | `[MI2-Channels] <name>: IGLOO absorbs and gives up mass with IGLOO-coupling = sources only` | a channel with `birth-d` into IGLOO runs with both |
 | setup | `its combustion row gives no d-gen`; `cannot be born in ICE: ...`; `is born in the phase of INPUT/..., and ICE runs that of INPUT/...`; `born in ICE, and ICE is not run`; `relaxation = true blends two coupling steps` | [generated mass](#generated-mass) |
 | setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together, and only ... is time-accurate` | set `time-accurate` alike in both |
-| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together in physical time: ...`; `..., and IGLOO iterates in it too: a step the three share is not available` | [MOSE and ICE in physical time](#mose-and-ice-in-physical-time) |
+| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together in physical time: ...`; `..., and IGLOO iterates in it too: a step the three share is not available with a steady IGLOO` | [MOSE and ICE in physical time](#mose-and-ice-in-physical-time) |
+| setup, `input.ini` read again, or step | `cycle <c> advances MOSE, ICE and a time-accurate IGLOO together stage by stage at MOSE's <n> stages, and ICE's time-scheme has <m>`; `..., and [ICE-Numerics] tau-factor = 0` | [MOSE, ICE and a time-accurate IGLOO](#mose-ice-and-a-time-accurate-igloo) |
+| step | `cycle <c>: the clocks of MOSE, ICE and IGLOO differ after the step` (or of a pair) | a fault of the coupler: report it |
 | setup, or `input.ini` read again | `cycle <c> advances a time-accurate IGLOO ..., and MOSE steps in pseudo-time: the two need the same clock`; `... in the Eulerian mode (IGLOO-coupling = euler)`; `... Set MOSE-iter = 1 there`; `... relaxation = true would blend IGLOO's rates of each stage`; `... MOSE's Strang splitting of the chemistry`; `... MOSE's multirate stepping and multigrid cycles are not supported` | [MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo) |
 | setup | `<channel>: IGLOO is time-accurate ([IGLOO-Numerics] time-accurate = true) and takes no mass a channel moves` | the same |
 | step | `IGLOO does not take the time step of MOSE and IGLOO: <why>`; `the time step of MOSE and IGLOO is <dt> s` | the same |
