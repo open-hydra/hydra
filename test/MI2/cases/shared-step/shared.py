@@ -11,7 +11,7 @@
   books  <run> <tolP> <tolE> <zone>   the momentum along x and the energy of gas and drops, one inert family
   burnout <run>                   all the cloud held is in the gas
   al     <run>                    aluminium and alumina
-  same   <run> <run> <file>...    every number of the files equal
+  same   <run> <run> <file>...    every byte of the files equal (same-as: the second run named in the claim)
   clocks <run>                    the times of both solvers' last rows
   end    <run> [t|-] [steps]      the end of both solvers, each row once
   ramp   <run> <n>                the steps of a CFL ramp of n iterations
@@ -32,7 +32,14 @@ MOSE and a time-accurate IGLOO (igloo-exchange: the parcels in INPUT/part-popula
                                   phase outlets (400) instead of periodic (201)
   igloo-clock <run> <c> <s>       IGLOO's first shared step follows step s of cycle c: its parcels start at MOSE's time
                                   then; the population's time is the run's end; every exit record's time is the end of
-                                  a step IGLOO shared"""
+                                  a step IGLOO shared
+MOSE, ICE and a time-accurate IGLOO (three-exchange: ICE's drops in INPUT/drop-ic.tec, IGLOO's parcels as above):
+  three-cloud <run> <phi> <d>     ICE's drops with phi times the mass of the gas, of diameter d [m]
+  three-order <scheme> <run> x3   three runs, MOSE's step halved twice: the scheme's order on the gas's speed and
+                                  temperature
+  three-bound <run>               the first step is 1/(1/relax + 1/offer) of ICE's relaxation step and IGLOO's offer on
+                                  the deck's loads (drag alone, the same particles), 1 - R(z) of the way to the
+                                  equilibrium; the gas never passes it and ends at it"""
 import glob
 import math
 import os
@@ -198,10 +205,11 @@ elif mode == 'al':
     m.judge('momentum', b['gas_P'], d0['P'][0] - d1['P'][0], 1e-9, 'the gas gained vs both families lost')
     m.judge('energy', b['gas_E'], d0['E'] - d1['E'], 1e-7, 'the gas gained vs both families lost')
 
-elif mode == 'same':
+elif mode in ('same', 'same-as'):
+    other = 'the run in one go' if mode == 'same' else os.path.basename(args[1])
     for f in args[2:]:
         x, y = [open('%s/OUTPUT/%s' % (r, f), 'rb').read() for r in args[:2]]
-        m.claim(x == y and len(x) > 0, '%s: the same bytes as the run in one go (%d)' % (f, len(x)))
+        m.claim(x == y and len(x) > 0, '%s: the same bytes as %s (%d)' % (f, other, len(x)))
 
 elif mode == 'perfect-gas':
     run, cp, T = args[0], float(args[1]), int(args[2])
@@ -387,6 +395,71 @@ elif mode.startswith('igloo-'):
         P = [x['p1'][0] for x in m.report(m.read_log(run + '/run.log'))]
         m.judge('first step', P[0] / eq, first, 1e-4, 'of the way to the equilibrium vs 1 - R(r1), r1 = %.6f' % r1)
         rise = [b - a for a, b in zip([0.0] + P, P)]
+        m.claim(min(rise) >= -1e-9 * eq and max(P) <= eq * (1.0 + 1e-9),
+                'the gas speeds up to the equilibrium and never passes it (%.10f at most)' % (max(P) / eq))
+        m.judge('end', P[-1], eq, 1e-4, 'the gas\'s momentum vs the equilibrium')
+
+elif mode.startswith('three-'):
+    if mode == 'three-cloud':
+        run, phi, d = args[0], float(args[1]), float(args[2])
+        g, _ = m.field(run + '/INPUT/gas-ic.tec')
+        rp = phi * sum(x[0] for k, x in g.items() if k.startswith('rho'))
+        rho = float(m.read_ini(run + '/input.ini')['ICE-Phase']['density'])
+        new = {'rp_11': rp, 'np_11': rp / (rho * math.pi / 6.0 * d ** 3)}
+        set_cells(run + '/INPUT/drop-ic.tec', lambda name, i, x: new.get(name, x))
+        sys.exit(0)
+    if mode == 'three-order':
+        p = {'euler': 1, 'RK2': 2, 'RK3': 3}[args[0]]
+        u, T = [], []
+        for r in args[1:]:
+            st = m.report(m.read_log(r + '/run.log'))
+            m.judge('end', st[-1]['t1'], 3.2e-4, 1e-15, '%d steps to time-threshold' % len(st))
+            g, _ = m.field(r + '/OUTPUT/gas-field.tec')
+            u.append(sum(g['u']) / len(g['u']))
+            T.append(sum(g['T']) / len(g['T']))
+        lo, hi = {1: (1.9, 2.1), 2: (3.8, 4.2), 3: (7.0, 9.0)}[p]
+        for name, x in (('gas speed', u), ('gas temperature', T)):
+            q = (x[0] - x[1]) / (x[1] - x[2])
+            m.claim(lo < q < hi, '%s, the %s: differences of %.3e, and %.3e at half the step (ratio %.4f, order %d)'
+                    % (args[0], name, x[0] - x[1], x[1] - x[2], q, p))
+    else:
+        run = args[0]
+        ini = m.read_ini(run + '/input.ini')
+        p = {'euler': 1, 'RK2': 2, 'RK3': 3}[ini['MOSE-Numerics']['time-scheme']]
+        eps = float(ini.get('IGLOO-Numerics', {}).get('step-tolerance', 1e-3))
+        tauf = float(ini.get('ICE-Numerics', {}).get('tau-factor', 1.0))
+        r1 = min([0.1, 0.4472135954999579, 0.4631302700374247][p - 1], (math.factorial(p + 1) * eps) ** (1.0 / (p + 1)))
+        g, vol = m.field(run + '/INPUT/gas-ic.tec')
+        rg = [sum(x) for x in zip(*[v for k, v in g.items() if k.startswith('rho')])]
+        f, _ = m.field(run + '/OUTPUT/gas-field.tec')
+        T0 = g['p'][0] / (rg[0] * sum(f['R']) / len(f['R']))
+        tr = [[float(x) for x in l.split()[:3]] for l in open(run + '/INPUT/gas-transport.dat')
+              if re.match(r'\s*[0-9]', l)]
+        i = int(T0) - int(tr[0][0])
+        mu = tr[i][1] + (tr[i + 1][1] - tr[i][1]) * (T0 - int(T0))
+        a, _ = m.ic_field(run + '/INPUT/drop-ic.tec')
+        rho_m = float(ini['ICE-Phase']['density'])
+        dE = 2.0 * (3.0 * a['rho_p1'][0] / (4.0 * math.pi * a['n_p1'][0] * rho_m)) ** (1.0 / 3.0)
+        phiE = a['rho_p1'][0] / rg[0]
+        lines = [l.split() for l in open(run + '/INPUT/part-population.txt').read().split('\n') if l.strip()]
+        c = {k: q for q, k in enumerate(lines[0])}
+        x0 = lines[1]
+        rho_L = m.at(m.zones(run + '/INPUT/part-properties.dat', 2)[x0[0]], float(x0[c['T']]))
+        dL = float(x0[c['d']])
+        phiL = float(x0[c['N']]) * rho_L * math.pi / 6.0 * dL ** 3 / (rg[0] * vol[0])
+        aE, aL = 18.0 * mu / (rho_m * dE * dE), 18.0 * mu / (rho_L * dL * dL)
+        relax, offer = tauf / (aE * (1.0 + phiE)), r1 / (aL * (1.0 + phiL))
+        both = 1.0 / (1.0 / relax + 1.0 / offer)
+        st = m.report(m.read_log(run + '/run.log'))
+        m.judge('step', st[0]['t1'] - st[0]['t0'], both, 1e-9, 'the first step vs 1/(1/relax + 1/offer), relax %.6e s, '
+                'offer %.6e s, the least %.6e s' % (relax, offer, min(relax, offer)))
+        z = both * aE * (1.0 + phiE + phiL)
+        first = 1.0 - sum((-z) ** j / math.factorial(j) for j in range(p + 1))
+        v0 = float(x0[c['u']])
+        eq = (phiE + phiL) * v0 / (1.0 + phiE + phiL) * sum(r * v for r, v in zip(rg, vol))
+        P = [s['p1'][0] for s in st]
+        m.judge('first step', P[0] / eq, first, 1e-4, 'of the way to the equilibrium vs 1 - R(z), z = %.6f' % z)
+        rise = [y - x for x, y in zip([0.0] + P, P)]
         m.claim(min(rise) >= -1e-9 * eq and max(P) <= eq * (1.0 + 1e-9),
                 'the gas speeds up to the equilibrium and never passes it (%.10f at most)' % (max(P) / eq))
         m.judge('end', P[-1], eq, 1e-4, 'the gas\'s momentum vs the equilibrium')

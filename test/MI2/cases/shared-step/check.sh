@@ -38,6 +38,17 @@
 #                   IGLOO end; IGLOO sharing steps again after a cycle it sat out (MOSE alone, or MOSE and ICE); a
 #                   restart without the population, with one of another time, or from a field written before IGLOO's
 #                   first shared step
+# MOSE, ICE and a time-accurate IGLOO (three-exchange: the same particles in ICE and IGLOO), stage by stage:
+#   three order  : euler, RK2, RK3 in MOSE and ICE, drag and heat on a gas of constant cp, mu and k, MOSE's cfl halved
+#                  twice: the gas's speed and temperature converge at the scheme's order
+#   three euler  : one stage, IGLOO exchanging nothing (NoDrag, NoHeat) against IGLOO-coupling = none (MOSE and ICE
+#                  through their own euler step): MOSE's and ICE's files the same bytes
+#   three mid    : a restart from hydra's common output in the middle of a cycle: the fields, ICE's hand-off and
+#                  IGLOO's population of the run in one go
+#   three refuse : ICE's time-scheme other than MOSE's; tau-factor = 0
+#   three bound  : drops and parcels of 1 um, 5 times the gas mass each: the first step is 1/(1/relax + 1/offer) from
+#                  the two loads, shorter than either offer, and 1 - R(z) of the way to the equilibrium; again with
+#                  tau-factor 0.5 and ICE's dt-max between the two (relax at ICE's tau-factor, not ICE's own offer)
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -483,4 +494,76 @@ cp -p "$d/population-20" "$d/OUTPUT/part-population.bin"
 again "$d" run3.log 'is not of the gas field restored' "igloo refuse: a restart with the population of another time"
 rm -f "$d/OUTPUT/part-population.bin"
 again "$d" run4.log 'part-population.bin is missing' "igloo refuse: a restart without the population"
+
+# --- three order ----------------------------------------------------------------------------------------------------
+# three <name> [steps]: three-exchange in one cycle of steps that MOSE, ICE and IGLOO take together
+three() {
+  local d s; d=$(variant "$1" "$cases/three-exchange")
+  key "$d" HYDRA-Parameters N-coupling "${2:-100000}"
+  for s in MOSE ICE; do key "$d" $s-IO sol-diter 1000000000; key "$d" $s-IO shell-diter 100; done
+  echo "$d"
+}
+# MOSE's step binds (both offers and the step of the three are above 3e-5 s): its cfl halved twice
+for scheme in euler RK2 RK3; do
+  for n in 1 2 4; do
+    d=$(three three-order-$scheme-$n); both "$d" $scheme
+    key "$d" HYDRA-Parameters time-threshold 3.2e-4
+    key "$d" MOSE-Numerics cfl "$(python3 -c "print(0.6 / $n)")"
+    python3 -B "$here/shared.py" perfect-gas "$d" 1044 400 || ko "$(basename "$d"): the gas could not be set"
+    go "$d"
+  done
+  judge "three order, $scheme" three-order $scheme \
+    "$run/three-order-$scheme-1" "$run/three-order-$scheme-2" "$run/three-order-$scheme-4"
+done
+
+# --- three euler ----------------------------------------------------------------------------------------------------
+# one stage: ICE through the stage routines beside an IGLOO that exchanges nothing, against ICE's own euler step
+for how in three none; do
+  d=$(three three-euler-$how 50); both "$d" euler
+  key "$d" IGLOO-Physics drag NoDrag; key "$d" IGLOO-Physics heat-transfer NoHeat
+  if [ $how = none ]; then key "$d" HYDRA-Parameters IGLOO-coupling none; fi
+  go "$d"
+done
+judge "three euler" same-as "$run/three-euler-three" "$run/three-euler-none" gas-field.tec drop-field.tec \
+  drop-coupling.tec gas-residual-history.dat drop-residual-history.dat
+
+# --- three mid ------------------------------------------------------------------------------------------------------
+# one cycle of 600 steps, hydra's common output at step 300 (MOSE's and ICE's fields, ICE's hand-off, IGLOO's
+# population); restart for the last 300
+d=$(three three-mid 600); key "$d" HYDRA-Parameters time-threshold 1.0; key "$d" HYDRA-IO sol-diter 300
+for s in MOSE ICE; do key "$d" $s-IO sol-overwrite true; done
+held "$d" "$d-restart" ' [MI2-report] cycle 1 step 301 '
+i=$(iteration "$d-restart/OUTPUT/gas-field.tec")
+expect "three mid: the copy holds MOSE's field of iteration 300 (found $i)" [ "$i" = 300 ]
+key "$d-restart" HYDRA-Parameters N-coupling 300
+key "$d-restart" MOSE-Parameters newrun false; key "$d-restart" ICE-Parameters newrun false
+again "$d-restart" run2.log
+expect "three mid: IGLOO reads its population back" grep -q 'IGLOO restarts with its population from' \
+  "$d-restart/run2.log"
+judge "three mid" same "$d" "$d-restart" gas-field.tec drop-field.tec drop-coupling.tec part-population.bin
+
+# --- three refuse ---------------------------------------------------------------------------------------------------
+d=$(three three-stages 5); key "$d" ICE-Numerics time-scheme euler
+refused "$d" 'a step the three share with different time-schemes is not available' \
+  "three refuse: ICE's time-scheme other than MOSE's"
+expect "three refuse: ICE's time-scheme, at set-up (no cycle begins)" eval "! grep -q 'Cycle 1 of' '$d/run.log'"
+d=$(three three-tau 5); key "$d" ICE-Numerics tau-factor 0
+refused "$d" 'which adds the two loads, is not available without it' "three refuse: tau-factor = 0"
+expect "three refuse: tau-factor = 0, at set-up (no cycle begins)" eval "! grep -q 'Cycle 1 of' '$d/run.log'"
+
+# --- three bound ----------------------------------------------------------------------------------------------------
+d=$(three three-bound 60); both "$d" RK3
+for s in ICE IGLOO; do key "$d" $s-Physics heat-transfer NoHeat; done
+python3 -B "$here/shared.py" three-cloud "$d" 5 1e-6 || ko "three-bound: the drops could not be set"
+python3 -B "$cases/igloo-exchange/make_population.py" "$d" 5 1e-6 || ko "three-bound: the parcels could not be set"
+go "$d"
+judge "three bound" three-bound "$d"
+# ICE's dt-max (1.5e-7 s) below its relaxation step at tau-factor 0.5 and above the step of the three
+d=$(three three-bound-half 60); both "$d" RK3
+for s in ICE IGLOO; do key "$d" $s-Physics heat-transfer NoHeat; done
+key "$d" ICE-Numerics tau-factor 0.5; key "$d" ICE-Numerics dt-max 1.5e-7
+python3 -B "$here/shared.py" three-cloud "$d" 5 1e-6 || ko "three-bound-half: the drops could not be set"
+python3 -B "$cases/igloo-exchange/make_population.py" "$d" 5 1e-6 || ko "three-bound-half: the parcels could not be set"
+go "$d"
+judge "three bound, tau-factor 0.5" three-bound "$d"
 finish
