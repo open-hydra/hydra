@@ -51,7 +51,8 @@
 #   three bound  : drops and parcels of 1 um, 5 and 2 times the gas mass: the first step is 1/(1/relax + 1/offer)
 #                  from the two loads, shorter than either offer, and 1 - R(z) of the way to the equilibrium; again
 #                  with 3 and 5 times, tau-factor 0.5 and ICE's dt-max between the two (relax at ICE's tau-factor, not
-#                  ICE's own offer)
+#                  ICE's own offer); with ICE's dt-max below the step of the three, every step is ICE's own, the
+#                  last too, where time-threshold cuts it; with one stage (euler), IGLOO's offer for one stage
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -619,4 +620,24 @@ python3 -B "$here/shared.py" three-cloud "$d" 3 1e-6 || ko "three-bound-half: th
 python3 -B "$cases/igloo-exchange/make_population.py" "$d" 5 1e-6 || ko "three-bound-half: the parcels could not be set"
 go "$d"
 judge "three bound, tau-factor 0.5" three-bound "$d"
+# ICE's dt-max (5e-8 s) below the step of the three (1.8e-7 s): every step is ICE's own; time-threshold sits within
+# 1e-12 of the 100th step's end, so that step ends the run and is cut at the least offer, ICE's (a step cut at the
+# step of the three would pass ICE's own and be refused). clip-end sums the steps as MOSE does (t0 + dt) and puts
+# time-threshold half the window (about 3000 ulp) past the 100th step's end; a sum rounded otherwise moves by 50 ulp
+d=$(three three-bound-cap 1000); both "$d" RK3
+for s in ICE IGLOO; do key "$d" $s-Physics heat-transfer NoHeat; done
+key "$d" ICE-Numerics dt-max 5e-8
+key "$d" HYDRA-Parameters time-threshold "$(python3 -B "$here/shared.py" clip-end 5e-8 100)"
+python3 -B "$here/shared.py" three-cloud "$d" 5 1e-6 || ko "three-bound-cap: the drops could not be set"
+python3 -B "$cases/igloo-exchange/make_population.py" "$d" 2 1e-6 || ko "three-bound-cap: the parcels could not be set"
+go "$d"
+judge "three bound, ICE's dt-max" three-bound "$d"
+judge "three bound, ICE's dt-max to the end" three-cap "$d" 100
+# one stage: IGLOO's offer for euler in the step of the three
+d=$(three three-bound-euler 120); both "$d" euler
+for s in ICE IGLOO; do key "$d" $s-Physics heat-transfer NoHeat; done
+python3 -B "$here/shared.py" three-cloud "$d" 5 1e-6 || ko "three-bound-euler: the drops could not be set"
+python3 -B "$cases/igloo-exchange/make_population.py" "$d" 2 1e-6 || ko "three-bound-euler: the parcels could not be set"
+go "$d"
+judge "three bound, euler" three-bound "$d"
 finish

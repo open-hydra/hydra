@@ -38,8 +38,12 @@ MOSE, ICE and a time-accurate IGLOO (three-exchange: ICE's drops in INPUT/drop-i
   three-order <scheme> <run> x3   three runs, MOSE's step halved twice: the scheme's order on the gas's speed and
                                   temperature
   three-bound <run>               the first step is 1/(1/relax + 1/offer) of ICE's relaxation step and IGLOO's offer on
-                                  the deck's loads (drag alone, the same particles), 1 - R(z) of the way to the
-                                  equilibrium; the gas never passes it and ends at it"""
+                                  the deck's loads (drag alone, the same particles), or ICE's dt-max if shorter,
+                                  1 - R(z) of the way to the equilibrium; the gas never passes it and ends at it
+  three-cap <run> <n>             n steps, each ICE's dt-max, the last too; the run ends within 1e-12 of
+                                  time-threshold
+  clip-end <dt> <n>               prints the time-threshold n steps of dt from 0 reach short of it by half of 1e-12 of
+                                  it: the n-th step ends the run, and is cut at its offer"""
 import glob
 import math
 import os
@@ -399,7 +403,7 @@ elif mode.startswith('igloo-'):
                 'the gas speeds up to the equilibrium and never passes it (%.10f at most)' % (max(P) / eq))
         m.judge('end', P[-1], eq, 1e-4, 'the gas\'s momentum vs the equilibrium')
 
-elif mode.startswith('three-'):
+elif mode.startswith('three-') and mode != 'three-cap':
     if mode == 'three-cloud':
         run, phi, d = args[0], float(args[1]), float(args[2])
         g, _ = m.field(run + '/INPUT/gas-ic.tec')
@@ -428,6 +432,7 @@ elif mode.startswith('three-'):
         p = {'euler': 1, 'RK2': 2, 'RK3': 3}[ini['MOSE-Numerics']['time-scheme']]
         eps = float(ini.get('IGLOO-Numerics', {}).get('step-tolerance', 1e-3))
         tauf = float(ini.get('ICE-Numerics', {}).get('tau-factor', 1.0))
+        dtmax = float(ini.get('ICE-Numerics', {}).get('dt-max', 'inf'))
         r1 = min([0.1, 0.4472135954999579, 0.4631302700374247][p - 1], (math.factorial(p + 1) * eps) ** (1.0 / (p + 1)))
         g, vol = m.field(run + '/INPUT/gas-ic.tec')
         rg = [sum(x) for x in zip(*[v for k, v in g.items() if k.startswith('rho')])]
@@ -450,10 +455,12 @@ elif mode.startswith('three-'):
         aE, aL = 18.0 * mu / (rho_m * dE * dE), 18.0 * mu / (rho_L * dL * dL)
         relax, offer = tauf / (aE * (1.0 + phiE)), r1 / (aL * (1.0 + phiL))
         both = 1.0 / (1.0 / relax + 1.0 / offer)
+        step = min(both, dtmax)
         st = m.report(m.read_log(run + '/run.log'))
-        m.judge('step', st[0]['t1'] - st[0]['t0'], both, 1e-9, 'the first step vs 1/(1/relax + 1/offer), relax %.6e s, '
-                'offer %.6e s, the least %.6e s' % (relax, offer, min(relax, offer)))
-        z = both * aE * (1.0 + phiE + phiL)
+        bound = 'ICE\'s dt-max' if dtmax < both else '1/(1/relax + 1/offer)'
+        m.judge('step', st[0]['t1'] - st[0]['t0'], step, 1e-9, 'the first step vs %s, relax %.6e s, offer %.6e s, '
+                'the least %.6e s, ICE\'s dt-max %.6e s' % (bound, relax, offer, min(relax, offer), dtmax))
+        z = step * aE * (1.0 + phiE + phiL)
         first = 1.0 - sum((-z) ** j / math.factorial(j) for j in range(p + 1))
         v0 = float(x0[c['u']])
         eq = (phiE + phiL) * v0 / (1.0 + phiE + phiL) * sum(r * v for r, v in zip(rg, vol))
@@ -463,6 +470,29 @@ elif mode.startswith('three-'):
         m.claim(min(rise) >= -1e-9 * eq and max(P) <= eq * (1.0 + 1e-9),
                 'the gas speeds up to the equilibrium and never passes it (%.10f at most)' % (max(P) / eq))
         m.judge('end', P[-1], eq, 1e-4, 'the gas\'s momentum vs the equilibrium')
+
+elif mode == 'three-cap':
+    run, n = args[0], int(args[1])
+    ini = m.read_ini(run + '/input.ini')
+    dtmax, tend = float(ini['ICE-Numerics']['dt-max']), float(ini['HYDRA-Parameters']['time-threshold'])
+    st = m.report(m.read_log(run + '/run.log'))
+    m.claim(len(st) == n, '%d steps (%d expected)' % (len(st), n))
+    worst = max(abs((s['t1'] - s['t0']) / dtmax - 1.0) for s in st)
+    m.claim(worst <= 1e-9, 'every step ICE\'s dt-max, the last too: worst rel.err %.2e' % worst)
+    m.claim(tend * (1.0 - 1e-12) <= st[-1]['t1'] <= tend, 'the run ends %.3e s short of time-threshold (1e-12 of it: '
+            '%.3e s)' % (tend - st[-1]['t1'], 1e-12 * tend))
+
+elif mode == 'clip-end':
+    dt, n = float(args[0]), int(args[1])
+    t = 0.0
+    for _ in range(n - 1):
+        t = t + dt
+    end = float(repr((t + dt) * (1.0 + 0.5e-12)))
+    # the n-th step ends the run, the one before does not, and the rest to time-threshold is dt and 1000 ulp or more
+    if not (t + dt >= end * (1.0 - 1e-12) > t and (end - t) - dt > 1e3 * 2.0 ** -52 * end):
+        m.die('no time-threshold for %d steps of %r s' % (n, dt))
+    print(repr(end))
+    sys.exit(0)
 
 elif mode in ('clocks', 'end'):
     run = args[0]

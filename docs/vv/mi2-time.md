@@ -209,14 +209,21 @@ later stages brings RK2 and RK3 down to 1.987–2.003; ICE's source taken for IG
 
 ### The step of the three
 
-Drops and parcels of 1 µm, each 5 times the gas mass, drag alone, RK3: ICE's relaxation step and IGLOO's offer are each
-blind to the other's load; the first step is $1/(1/\Delta t_{ICE} + 1/\Delta t_{IGLOO})$ of the deck's loads
-($1.1754748\times10^{-7}$ s against $1.1754748\times10^{-7}$, to $2\times10^{-16}$; ICE's relaxation step
-$4.162\times10^{-7}$ s, IGLOO's offer $1.638\times10^{-7}$ s), shorter than either, and takes the gas 0.40688 of the
-way to the equilibrium ($1 - R(z)$ to $3\times10^{-7}$); the gas never passes it and ends on it. With `tau-factor =
-0.5` and ICE's `dt-max` at $1.5\times10^{-7}$ s, below ICE's relaxation step ($2.081\times10^{-7}$ s) and above the
-step of the three, the first step is $9.165975\times10^{-8}$ s (to $3\times10^{-16}$): the sum takes ICE's
-relaxation step at its `tau-factor`, not ICE's own step.
+Drops and parcels of 1 µm, 5 and 2 times the gas mass, drag alone, RK3: ICE's relaxation step and IGLOO's offer are
+each blind to the other's load; the first step is $1/(1/\Delta t_{ICE} + 1/\Delta t_{IGLOO})$ of the deck's loads
+($1.8331949\times10^{-7}$ s against $1.8331949\times10^{-7}$, to $3\times10^{-16}$; ICE's relaxation step
+$4.162\times10^{-7}$ s, IGLOO's offer $3.276\times10^{-7}$ s), shorter than either, and takes the gas 0.44859 of the
+way to the equilibrium ($1 - R(z)$ to $3\times10^{-7}$); the gas never passes it and ends on it. With 3 and 5 times
+the gas mass, `tau-factor = 0.5` and ICE's `dt-max` at $2\times10^{-7}$ s, below ICE's relaxation step
+($3.121\times10^{-7}$ s) and above the step of the three, the first step is $1.074332\times10^{-7}$ s (to
+$4\times10^{-16}$): the sum takes ICE's relaxation step at its `tau-factor`, not ICE's own step.
+
+With ICE's `dt-max` at $5\times10^{-8}$ s, below the step of the three ($1.833\times10^{-7}$ s), each of the 100 steps
+is ICE's own (to $7\times10^{-15}$). `time-threshold` sits $2.5\times10^{-18}$ s, half of $10^{-12}$ of it, past the
+end of the 100th step: that step ends the run and is cut at the least offer, ICE's; cut at the step of the three it
+would be longer than ICE's own, and ICE refuses it. At euler, IGLOO's offer for one stage ($3.723\times10^{-8}$ s) and
+ICE's relaxation step give the first step, $3.4169497\times10^{-8}$ s (to $2\times10^{-16}$), $z = 0.10947$ of the way
+to the equilibrium (to $6\times10^{-15}$).
 
 ### Restart
 
