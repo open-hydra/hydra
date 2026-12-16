@@ -445,8 +445,10 @@ for ICE):
    \frac{1}{\Delta t} = \frac{1}{\Delta t_{ICE}} + \frac{1}{\Delta t_{IGLOO}}.
    $$
    Each solver's offer sees only its own drops; where both carry a load, the gas relaxes to both at once, and this
-   step keeps that relaxation as stable as ICE alone keeps its own (`tau-factor` up to 2 with euler and RK2, 2.5 with
-   RK3), each solver's limit applying to its share of the load. It is shorter than either offer, down to half the
+   step keeps that relaxation within the limit each solver's offer keeps alone, each limit applying to its share of the
+   load. In a model of one cell with a linear drag and a gas of constant properties, the limit of ICE alone is
+   `tau-factor` up to 2 with euler and RK2, 2.5 with RK3: limits of that model, not measured ones (the drag laws, the
+   heat exchange and IGLOO's gas order 2 lie outside it). The step is shorter than either offer, down to half the
    smaller one when the two are alike.
 3. At each stage ICE and IGLOO receive the same gas, of the stage's state, and take their stages; MOSE then takes its
    own with both exchanges of that stage, weighed alike.
@@ -462,7 +464,7 @@ Such a cycle needs what each pair needs ([MOSE and ICE](#mose-and-ice-in-physica
 these and ICE's `time-accurate` are checked before each step, as at set-up and when `input.ini` is read again. A steady
 IGLOO iterating in a cycle MOSE and ICE share is not available.
 ICE and IGLOO exchange nothing with each other in such a cycle: a `[MI2-Channels]` channel between them is not
-available there.
+supported there.
 
 ### MOSE's grid levels
 
@@ -1006,11 +1008,12 @@ table quotes their characteristic words.
 | setup, or `input.ini` read again | `cycle <c> advances a time-accurate IGLOO ..., and MOSE steps in pseudo-time: the two need the same clock`; `... in the Eulerian mode (IGLOO-coupling = euler)`; `... Set MOSE-iter = 1 there`; `... relaxation = true would blend IGLOO's rates of each stage`; `... MOSE's Strang splitting of the chemistry`; `... MOSE's multirate stepping and multigrid cycles are not supported` | [MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo) |
 | setup | `<channel>: IGLOO is time-accurate ([IGLOO-Numerics] time-accurate = true) and takes no mass a channel moves` | the same |
 | step | `IGLOO does not take the time step of MOSE and IGLOO: <why>`; `the time step of MOSE and IGLOO is <dt> s` | the same |
-| step | `MOSE and a time-accurate IGLOO advance together stage by stage, and [MI2-Channels] hands the gas amounts between solver steps` | the same |
+| step | `ICE does not take the time step of MOSE, ICE and IGLOO: <why>` (or IGLOO); `the time step of MOSE, ICE and IGLOO is <dt> s` | a fault of the coupler: report it |
+| step | `MOSE and a time-accurate IGLOO advance together stage by stage, and [MI2-Channels] hands the gas amounts between solver steps` (or MOSE, ICE and a time-accurate IGLOO) | the same |
 | setup | `newrun = false with a time-accurate IGLOO, and its population is not read back: <why>` | [restart](#a-restart-that-cannot-be-continued-exactly) |
 | step | `cannot rename OUTPUT/<prefix>population.bin.part to ...` | the file system refused the rename |
 | step | `MOSE is at ... s while ICE is at ... s. Start both from the same time` | the same |
-| step | `cycle <c> advances MOSE and a time-accurate IGLOO together in physical time, and MOSE is at ... s while IGLOO's parcels are at ... s: ... is not available` | IGLOO shares steps again after steps it sat out ([MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo)) |
+| step | `cycle <c> advances MOSE and a time-accurate IGLOO together in physical time, and MOSE is at ... s while IGLOO's parcels are at ... s: ... is not available` (or MOSE, ICE and a time-accurate IGLOO) | IGLOO shares steps again after steps it sat out ([MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo), [MOSE, ICE and a time-accurate IGLOO](#mose-ice-and-a-time-accurate-igloo)) |
 | setup | `ICE restarts ([ICE-Parameters] newrun = false) and its hand-off cannot be used: ...` (a time-accurate continuation, or ICE in no cycle) | [restart](#a-restart-that-cannot-be-continued-exactly) |
 | setup | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and the run is time-accurate ...` | run steady, or set `level<m>-iter = 0` for every m > 1 |
 | setup, step | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and relaxation = true ...` | set `relaxation = false`, or `level<m>-iter = 0` for every m > 1 |

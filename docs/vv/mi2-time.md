@@ -229,7 +229,11 @@ to the equilibrium (to $6\times10^{-15}$).
 
 600 steps in one go against a copy taken at hydra's common output of step 300 and restarted (`newrun = false` in MOSE
 and ICE, IGLOO's population read back): the gas field, ICE's field and hand-off, and the population file have the same
-bytes. ICE's time-scheme other than MOSE's, and `tau-factor = 0`, stop the run at set-up.
+bytes. ICE's time-scheme other than MOSE's, and `tau-factor = 0`, stop the run at set-up. Read by ICE again during the
+run (`[ICE-IO] ini-diter` 100, the run held at step 5 while `input.ini` is edited), a time-scheme other than MOSE's,
+or `time-accurate = false`, stops it at the next step: 100 steps, then the refusal. Hydra's own re-read does not check
+a cycle that has ended: with the three at RK3 in cycle 1 and ICE's time-scheme set to euler, read by ICE in cycle 2
+(MOSE and ICE), the run ends, cycle 2 coupled at first order.
 
 ## Steady answers do not depend on the step
 

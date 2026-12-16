@@ -625,10 +625,10 @@ contains
 
   !> The shared step stage by stage (hydraMI2_Shared_Step): with ICE under the same RK2 or RK3, with a time-accurate
   !  IGLOO at MOSE's stages (1, 2 or 3), or with both at MOSE's stages. At each stage the condensed solvers receive the
-  !  gas of the stage's state and take their stages, then MOSE takes its own with their exchanges. The drops that burn out leave
-  !  after ICE's last stage, and the gas receives them in its last; IGLOO's parcels meet the boundaries after its last
-  !  stage. ICE's stored removals reach the gas in the last stage whichever solver shares the step. iglooStep: what
-  !  IGLOO's stages handed the gas, weighed as the update weighs them (Stage_Weight).
+  !  gas of the stage's state and take their stages, then MOSE takes its own with their exchanges. The drops that burn
+  !  out leave after ICE's last stage, and the gas receives them in its last; IGLOO's parcels meet the boundaries after
+  !  its last stage. ICE's stored removals reach the gas in the last stage whichever solver shares the step. iglooStep:
+  !  what IGLOO's stages handed the gas, weighed as the update weighs them (Stage_Weight).
   subroutine Advance_Stages( lastMOSE, lastICE, removals, iglooStep )
     use MOSE_Mod_Explicit,     only: MOSE_Begin => Shared_Step_Begin, MOSE_Stage => Shared_Step_Stage, &
                                      MOSE_End => Shared_Step_End
@@ -655,7 +655,7 @@ contains
           'time-scheme = euler'
       elseif ( withICE ) then
         write(*,'(A)') ' [ERROR] MI2: MOSE, ICE and a time-accurate IGLOO advance together stage by stage, and '// &
-          '[MI2-Channels] hands the gas amounts between solver steps: the two are not available together'
+          '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together'
       else
         write(*,'(A)') ' [ERROR] MI2: MOSE and a time-accurate IGLOO advance together stage by stage, and '// &
           '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together'

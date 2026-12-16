@@ -139,6 +139,23 @@ contains
   end function Step_Group
 
 
+  !> The solvers cycle c advances together in physical time, as the clock messages name them.
+  function Cycle_Solvers ( c ) result( names )
+    implicit none
+    integer, intent(in) :: c
+    character(len=:), allocatable :: names
+
+    if ( ICE_Shares( c ) .and. IGLOO_Shares( c ) ) then
+      names = 'MOSE, ICE and a time-accurate IGLOO'
+    elseif ( ICE_Shares( c ) ) then
+      names = 'MOSE and ICE'
+    else
+      names = 'MOSE and a time-accurate IGLOO'
+    endif
+
+  end function Cycle_Solvers
+
+
   !> A cycle MOSE, ICE and a time-accurate IGLOO share: ICE at MOSE's stages, and a step that bounds ICE's load. Before
   !  each step IGLOO shares too, after ICE's own re-read of input.ini: ICE iterating there keeps MOSE's clock.
   subroutine Check_Three_Way ( c )
@@ -190,7 +207,8 @@ contains
   end subroutine Two_Clocks
 
 
-  !> The step of MOSE, ICE and IGLOO [s]: 1/dt = 1/(ICE's relaxation step) + 1/(IGLOO's offer), either alone if the other is none.
+  !> The step of MOSE, ICE and IGLOO [s]: 1/dt = 1/(ICE's relaxation step) + 1/(IGLOO's offer), either alone if the
+  !  other is none.
   real(R8) function Both_Step ( ICE_domain, iglooOffer )
     use ICE_Advanced_Types_m, only: ICE_domain_type
     use ICE_Config_Types_m,   only: ICE_time_scheme => obj_time_scheme
@@ -389,7 +407,7 @@ contains
     if ( .not. iglooTA ) return
     if ( iglooClock ) then
       if ( .not. Same_Time( MOSE_domain%time, run_time(IGLOO) ) ) then
-        write(*,'(A,I0,2(A,ES23.15),A)') E_//'cycle ', c, ' advances MOSE and a time-accurate IGLOO together in '// &
+        write(*,'(A,I0,2(A,ES23.15),A)') E_//'cycle ', c, ' advances '//Cycle_Solvers(c)//' together in '// &
           'physical time, and MOSE is at ', MOSE_domain%time, ' s while IGLOO''s parcels are at ', run_time(IGLOO), &
           ' s: IGLOO sat out the steps between (a cycle with IGLOO-coupling = none, or one MOSE shares with ICE), '// &
           'and a time-accurate IGLOO resuming after steps it sat out is not available. Let IGLOO share every step '// &
@@ -425,8 +443,8 @@ contains
       ICE_sim%time_from_call = MOSE_domain%time
       return
     endif
-    write(*,'(A,I0,2(A,ES23.15),A)') E_//'cycle ', c, ' advances MOSE and ICE together in physical time, and MOSE is '// &
-      'at ', MOSE_domain%time, ' s while ICE is at ', ICE_domain%time, ' s. Start both from the same time'
+    write(*,'(A,I0,2(A,ES23.15),A)') E_//'cycle ', c, ' advances '//Cycle_Solvers(c)//' together in physical time, '// &
+      'and MOSE is at ', MOSE_domain%time, ' s while ICE is at ', ICE_domain%time, ' s. Start both from the same time'
     error stop 1
 
   end subroutine Align_Clocks
@@ -521,14 +539,14 @@ contains
     if ( ICE_Shares(c) ) then
       call give_step( ICE_simulation%domain(1), dt, why )
       if ( len(why) > 0 ) then
-        write(*,'(A)') E_//'ICE does not take the time step of MOSE and ICE: '//why
+        write(*,'(A)') E_//'ICE does not take the time step of '//Step_Group(c)//': '//why
         error stop 1
       endif
     endif
     if ( IGLOO_Shares(c) ) then
       call IGLOO_give_step( IGLOO, dt, why )
       if ( len(why) > 0 ) then
-        write(*,'(A)') E_//'IGLOO does not take the time step of MOSE and IGLOO: '//why
+        write(*,'(A)') E_//'IGLOO does not take the time step of '//Step_Group(c)//': '//why
         error stop 1
       endif
     endif
