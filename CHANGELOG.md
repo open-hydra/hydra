@@ -28,8 +28,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   [MOSE and a time-accurate IGLOO](docs/user/mi2.md#mose-and-a-time-accurate-igloo).
 - `hydra-MI2`: MOSE, ICE and a time-accurate IGLOO take each time step of a cycle together, stage by stage at MOSE's
   stages, both condensed solvers on the gas of each stage; the step bounds the two loads together (1/dt = 1/ICE's
-  relaxation step + 1/IGLOO's offer). Such a cycle needs ICE's time-scheme equal to MOSE's and `tau-factor` above 0;
-  the clocks of the solvers that share a step are checked after it. ICE and IGLOO exchange no mass with each other in
+  relaxation step + 1/IGLOO's offer). Such a cycle needs ICE's time-scheme equal to MOSE's and `tau-factor` above 0,
+  checked before each step too, with ICE's `time-accurate`, as ICE reads its own `input.ini` again during the run; the
+  clocks of the solvers that share a step are checked after it. ICE and IGLOO exchange no mass with each other in
   such a cycle. Test case `three-exchange` and the three's blocks of `shared-step`. See
   [MOSE, ICE and a time-accurate IGLOO](docs/user/mi2.md#mose-ice-and-a-time-accurate-igloo).
 

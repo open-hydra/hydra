@@ -139,15 +139,22 @@ contains
   end function Step_Group
 
 
-  !> A cycle MOSE, ICE and a time-accurate IGLOO share: ICE at MOSE's stages, and a step that bounds ICE's load.
+  !> A cycle MOSE, ICE and a time-accurate IGLOO share: ICE at MOSE's stages, and a step that bounds ICE's load. Before
+  !  each step IGLOO shares too, after ICE's own re-read of input.ini: ICE iterating there keeps MOSE's clock.
   subroutine Check_Three_Way ( c )
-    use MOSE_Config_Types_m, only: MOSE_time_scheme => obj_time_scheme
-    use ICE_Config_Types_m,  only: ICE_time_scheme  => obj_time_scheme
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
+    use ICE_Config_Types_m,      only: ICE_time_scheme  => obj_time_scheme
     implicit none
     integer, intent(in) :: c
     character(len=12) :: cyc
 
-    if ( .not. (ICE_Shares( c ) .and. IGLOO_Shares( c )) ) return
+    if ( .not. IGLOO_Shares( c ) ) return
+    ! ICE_iter holds one entry without ICE
+    if ( hydra_MI2_obj%run_ICE ) then
+      if ( hydra_MI2_obj%ICE_iter(c) > 0 .and. .not. ICE_Shares( c ) ) call Two_Clocks( c )
+    endif
+    if ( .not. ICE_Shares( c ) ) return
     write(cyc,'(I0)') c
     if ( ICE_Stages() /= MOSE_time_scheme%n_RK ) then
       write(*,'(A,I0,A,I0,A)') E_//'cycle '//trim(cyc)//' advances MOSE, ICE and a time-accurate IGLOO together '// &
@@ -164,6 +171,23 @@ contains
     endif
 
   end subroutine Check_Three_Way
+
+
+  !> Cycle c iterates MOSE and ICE, and only one of the two is time-accurate.
+  subroutine Two_Clocks ( c )
+    use MOSE_Config_Types_m, only: MOSE_time_scheme => obj_time_scheme
+    implicit none
+    integer, intent(in) :: c
+    character(len=12) :: cyc
+
+    write(cyc,'(I0)') c
+    write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together, and only '// &
+      trim(merge('MOSE', 'ICE ', MOSE_time_scheme%time_accurate))//' is time-accurate: the two need the same '// &
+      'clock. Set time-accurate to the same value in [MOSE-Numerics] and [ICE-Numerics], or advance them in '// &
+      'separate cycles'
+    error stop 1
+
+  end subroutine Two_Clocks
 
 
   !> The step of MOSE, ICE and IGLOO [s]: 1/dt = 1/(ICE's relaxation step) + 1/(IGLOO's offer), either alone if the other is none.
@@ -252,13 +276,7 @@ contains
     do c = 1, size(hydra_obj_sim_param%MOSE_iter)
       if ( hydra_obj_sim_param%MOSE_iter(c) <= 0 .or. hydra_MI2_obj%ICE_iter(c) <= 0 ) cycle
       write(cyc,'(I0)') c
-      if ( MOSE_time_scheme%time_accurate .neqv. ICE_time_scheme%time_accurate ) then
-        write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together, and only '// &
-          trim(merge('MOSE', 'ICE ', MOSE_time_scheme%time_accurate))//' is time-accurate: the two need the same '// &
-          'clock. Set time-accurate to the same value in [MOSE-Numerics] and [ICE-Numerics], or advance them in '// &
-          'separate cycles'
-        error stop 1
-      endif
+      if ( MOSE_time_scheme%time_accurate .neqv. ICE_time_scheme%time_accurate ) call Two_Clocks( c )
       if ( .not. ICE_Shares(c) ) cycle
       if ( hydra_obj_sim_param%MOSE_iter(c) /= 1 .or. hydra_MI2_obj%ICE_iter(c) /= 1 ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together in physical time: a coupling step '// &

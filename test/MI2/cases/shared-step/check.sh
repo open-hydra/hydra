@@ -46,8 +46,8 @@
 #   three mid    : a restart from hydra's common output in the middle of a cycle: the fields, ICE's hand-off and
 #                  IGLOO's population of the run in one go
 #   three refuse : ICE's time-scheme other than MOSE's; tau-factor = 0
-#   three reread : ICE reading its own input.ini again during the run: a time-scheme other than MOSE's is refused at
-#                  the next step
+#   three reread : ICE reading its own input.ini again during the run: a time-scheme other than MOSE's, or ICE no
+#                  longer time-accurate, is refused at the next step
 #   three bound  : drops and parcels of 1 um, 5 times the gas mass each: the first step is 1/(1/relax + 1/offer) from
 #                  the two loads, shorter than either offer, and 1 - R(z) of the way to the equilibrium; again with
 #                  tau-factor 0.5 and ICE's dt-max between the two (relax at ICE's tau-factor, not ICE's own offer)
@@ -581,6 +581,16 @@ expect "three reread, ICE's time-scheme: the 100 steps up to ICE's re-read, none
 expect "three reread, ICE's time-scheme: refused (exit $rc)" eval "[ '$rc' != 0 ] && ! grep -q 'GAME OVER' '$d/run.log'"
 expect "three reread, ICE's time-scheme: the stage counts named" \
   grep -qF "at MOSE's 3 stages, and ICE's time-scheme has 1: a step the three share" "$d/run.log"
+# the same with ICE's time-accurate set to false: refused at the step after, as at set-up, not a cycle that goes on
+# with ICE's last sources in force and ICE's clock behind
+d=$(three three-reread-clock 200); key "$d" ICE-IO ini-diter 100
+steer "$d" ' [MI2-report] cycle 1 step 5 ' ICE-Numerics time-accurate false
+n=$(grep -c ' \[MI2-report\] cycle 1 step ' "$d/run.log"); rc=$(cat "$d/rc" 2>/dev/null)
+expect "three reread, ICE's time-accurate: the 100 steps up to ICE's re-read, none after (found $n)" [ "$n" = 100 ]
+expect "three reread, ICE's time-accurate: refused (exit $rc)" eval "[ '$rc' != 0 ] && ! grep -q 'GAME OVER' '$d/run.log'"
+expect "three reread, ICE's time-accurate: one clock for MOSE and ICE" \
+  grep -qF 'cycle 1 advances MOSE and ICE together, and only MOSE is time-accurate: the two need the same clock' \
+  "$d/run.log"
 
 # --- three bound ----------------------------------------------------------------------------------------------------
 d=$(three three-bound 60); both "$d" RK3

@@ -457,9 +457,10 @@ ICE alone; IGLOO's parcels meet the boundaries after the last stage. The books a
 `MOSE, ICE and IGLOO share each time step, stage by stage (<n> stages)`.
 
 Such a cycle needs what each pair needs ([MOSE and ICE](#mose-and-ice-in-physical-time),
-[MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo)), the same time-scheme in MOSE and ICE (checked at
-set-up, when `input.ini` is read again, and before each step, since ICE reads its own `input.ini` again during the run),
-and `tau-factor` above 0 in `[ICE-Numerics]`. A steady IGLOO iterating in a cycle MOSE and ICE share is not available.
+[MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo)), the same time-scheme in MOSE and ICE, and
+`tau-factor` above 0 in `[ICE-Numerics]`. ICE reads its own `input.ini` again during the run (`[ICE-IO] ini-diter`):
+these and ICE's `time-accurate` are checked before each step, as at set-up and when `input.ini` is read again. A steady
+IGLOO iterating in a cycle MOSE and ICE share is not available.
 ICE and IGLOO exchange nothing with each other in such a cycle: a `[MI2-Channels]` channel between them is not
 available there.
 
@@ -997,7 +998,7 @@ table quotes their characteristic words.
 | setup | `an IGLOO material evaporates or burns and a cycle has IGLOO-coupling = euler` | |
 | setup, or `input.ini` read again | `[MI2-Channels] <name>: IGLOO absorbs and gives up mass with IGLOO-coupling = sources only` | a channel with `birth-d` into IGLOO runs with both |
 | setup | `its combustion row gives no d-gen`; `cannot be born in ICE: ...`; `is born in the phase of INPUT/..., and ICE runs that of INPUT/...`; `born in ICE, and ICE is not run`; `relaxation = true blends two coupling steps` | [generated mass](#generated-mass) |
-| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together, and only ... is time-accurate` | set `time-accurate` alike in both |
+| setup, `input.ini` read again, or step (ICE read its own again) | `cycle <c> advances MOSE and ICE together, and only ... is time-accurate` | set `time-accurate` alike in both |
 | setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together in physical time: ...`; `..., and IGLOO iterates in it too: a step the three share is not available with a steady IGLOO` | [MOSE and ICE in physical time](#mose-and-ice-in-physical-time) |
 | setup, `input.ini` read again, or step | `cycle <c> advances MOSE, ICE and a time-accurate IGLOO together stage by stage at MOSE's <n> stages, and ICE's time-scheme has <m>`; `..., and [ICE-Numerics] tau-factor = 0` | [MOSE, ICE and a time-accurate IGLOO](#mose-ice-and-a-time-accurate-igloo) |
 | step | `cycle <c>: the clocks of MOSE, ICE and IGLOO differ after the step` (or of a pair) | a fault of the coupler: report it |
