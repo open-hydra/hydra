@@ -9,6 +9,7 @@
 #          mesh is gas-order 1); the coupler adds no line.
 #   both:  IGLOO on the part phase and ICE on eul, a copy of it (phase = eul in the ICE sections), one coupling step of
 #          each: both read their cut files (their set-up lines), hold MOSE's cut cells (no stop) and step; the run ends.
+#          IGLOO's cut-overlap counters lose no parcel at a 106 facelet (every counters line: 0 lost).
 #   agreement: cut-ice with the open volume of Block2's cut cell (1,4,1) in INPUT/part-cut.txt 1e-9 smaller than in
 #          INPUT/gas-cut.txt: the coupler stops after ICE's set-up, naming the cell, the pair's two volumes and the
 #          files (MOSE and ICE must hold the same cut cells, pairs and volumes).
@@ -46,6 +47,10 @@ short() {
   sed -i -e 's/^N-coupling *=.*/N-coupling    = 1/' -e 's/^MOSE-iter *=.*/MOSE-iter     = 0/' \
     -e 's/^IGLOO-coupling *=.*/IGLOO-coupling = sources/' "$1/input.ini"
 }
+# counters <log>: '<entries> <exits> <located or handed> <lost>' of every IGLOO cut-overlap counters line
+C1='\[IGLOO\] cut-overlap: \([0-9]*\) entries into an owner block, \([0-9]*\) exits from it, '
+C2='\([0-9]*\) parcels located in a retired cell or handed to H at a 106 facelet, \([0-9]*\) lost at a 106 facelet'
+counters() { sed -n "s/.*$C1$C2.*/\1 \2 \3 \4/p" "$1"; }
 
 # --- igloo-agreement ------------------------------------------------------------------------------------------------
 d=$(variant igloo-agreement "$cases/cut-evap"); short "$d"; shrink "$d/INPUT/part-cut.txt"
@@ -120,6 +125,11 @@ tg+='20 cut cells (20 groups), 60 retired cells'
 expect "both: IGLOO reads its cut file (20 cut cells, 20 groups, 60 retired)" grep -qF "$tg" "$d/run.log"
 expect "both: an ICE step and IGLOO's sweep ran" \
   eval "grep -q 'ICE  | Iter =' $d/run.log && grep -q 'IGLOO. cut-overlap: 0 entries' $d/run.log"
+cn=$(counters "$d/run.log" | wc -l); cz=$(counters "$d/run.log" | awk '$4 != 0' | wc -l)
+cl=$(counters "$d/run.log" | awk '{print $4}' | sort -un | paste -sd, -)
+read -r ce cx cr _ <<< "$(counters "$d/run.log" | tail -1)"
+expect "both: IGLOO's cut-overlap counters: $cn line(s), lost at a 106 facelet [${cl}]; the last: ${ce:--} entries, ${cx:--} exits, ${cr:--} located in a retired cell or handed to H" \
+  eval "[ $cn -gt 0 ] && [ $cz = 0 ]"
 
 # --- mose-coarse, mose-cycle ----------------------------------------------------------------------------------------
 for leg in coarse cycle; do
