@@ -43,7 +43,7 @@ program hydra_MI2_program
                                      Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
                                      Last_Stage_Weight, Set_IGLOO_Clock, ICE_Shares, IGLOO_Shares, Stage_Weight, &
-                                     Align_IGLOO_Clock, Step_Group, Check_Step_Clocks, Check_Clocks
+                                     Align_IGLOO_Clock, Step_Group, Check_Step_Clocks, Check_Clocks, iglooClock
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
                                      Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation, &
@@ -94,6 +94,8 @@ program hydra_MI2_program
   integer :: sweepStep = 0, wroteStep = 0
   logical :: sweepWrote = .false.
   character(len=:), allocatable :: wroteTag
+  !> A time-accurate IGLOO writes its outputs at the common outputs of a cycle it sits out, too (TA_IGLOO_Output).
+  logical, parameter :: FROZEN_WRITES = .true.
 
   ! ---------------------------------------------------------------------------
   ! Setup
@@ -311,15 +313,21 @@ contains
       call Check_MOSE_Level1_Iter()
       call Note_Outputs()
       ! the field MOSE has just written, if any, takes IGLOO's under-relaxation store with it, and a time-accurate
-      ! IGLOO's population (a cycle where it does not take the step)
+      ! IGLOO's population (a cycle where it does not take the step): after IGLOO's outputs if a common output follows
       if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
-      if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO )
+      if ( hydra_MI2_obj%run_IGLOO .and. .not. (commonOut .and. i_MOSE == nIter) ) &
+        call Save_Population_If_Field_Current( IGLOO )
     enddo
 
     ! a common output: MOSE's solution of the step's end, the state its own output would have written; not after a
     ! block whose last iteration stepped a coarse level (level: that iteration's; MG_level may be lowered since)
     if ( commonOut .and. level == 1 ) call MOSE_Step_Output()
     MOSE_stepOut = MOSE_obj_io%output_number /= num0 .and. Output_Current('MOSE')
+    ! a time-accurate IGLOO sitting this cycle out writes at a common output; its population then follows MOSE's field
+    if ( commonOut ) then
+      if ( .not. MOSE_ended ) call TA_IGLOO_Output( IGLOO_Output_Tag( .false., MOSE_stepOut, n_step ), .false. )
+      if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO )
+    endif
 
     ! the gas the coupler reads from here on is the finest grid's
     call Fill_Finest_Grid( MOSE_simulation )
@@ -365,8 +373,8 @@ contains
 
   !> A common output's MOSE solution, after MOSE's iterations: written as MOSE writes an output of its own on its finest
   !  grid, unless that state is on disk already, its end-of-run output follows, or MOSE steps a coarse level; then
-  !  noted, with IGLOO's under-relaxation store and a time-accurate IGLOO's population when it is the field a restart
-  !  reads.
+  !  noted, with IGLOO's under-relaxation store when it is the field a restart reads. A time-accurate IGLOO's population
+  !  follows IGLOO's outputs of the step: the caller saves it.
   subroutine MOSE_Step_Output()
     implicit none
 
@@ -374,7 +382,6 @@ contains
     call Write_MOSE_Output( MOSE_simulation )
     call Note_Outputs()
     if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
-    if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO )
 
   end subroutine MOSE_Step_Output
 
@@ -500,7 +507,7 @@ contains
     type(handed_t)   :: iglooStep
     character(len=:), allocatable :: group
     logical :: atEnd, lastMOSE, lastICE, withICE, withIGLOO
-    integer :: it0
+    integer :: it0, num0
     real(R8) :: t0
 
     withICE   = ICE_Shares( n_cycle )
@@ -508,8 +515,9 @@ contains
     group     = Step_Group( n_cycle )
     if ( withICE ) call Align_Clocks( MOSE_simulation%domain(1), ICE_simulation%domain(1), n_cycle )
     if ( withIGLOO ) call Align_IGLOO_Clock( MOSE_simulation%domain(1), IGLOO, n_cycle )
-    it0 = MOSE_simulation%domain(1)%iter
-    t0  = MOSE_simulation%domain(1)%time
+    it0  = MOSE_simulation%domain(1)%iter
+    t0   = MOSE_simulation%domain(1)%time
+    num0 = MOSE_obj_io%output_number
     ! the sources of a solver that does not iterate in this cycle stay in force
     call Report_Frozen_Sources( IGLOO_src, ICE_src, n_cycle, n_couple )
     call Report_Block_Start( MOSE_simulation%domain(1) )
@@ -564,25 +572,34 @@ contains
     if ( Hydra_Output_Due( it0, MOSE_simulation%domain(1)%iter, t0, MOSE_simulation%domain(1)%time ) ) then
       call MOSE_Step_Output()
       if ( withICE ) call ICE_Step_Output()
-      call Shared_IGLOO_Output()
+      ! a time-accurate IGLOO, sharing the step or frozen, under MOSE's number of this step; none at the schedule's last step
+      if ( .not. MOSE_ended ) call TA_IGLOO_Output( IGLOO_Output_Tag( .false., &
+        MOSE_obj_io%output_number /= num0 .and. Output_Current('MOSE'), n_step ), .false. )
     endif
     if ( hydra_MI2_obj%run_ICE ) call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
     ! the population follows every write of MOSE's restart field, whatever [HYDRA-IO] sol-diter says, in a cycle IGLOO
     ! shares and in one it does not (a time-accurate IGLOO frozen)
+    ! after IGLOO's outputs of the step: it holds the wall window they leave open
     if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO )
 
   end subroutine Advance_Together
 
 
-  !> A time-accurate IGLOO's output at a common output of the shared steps ([HYDRA-IO] sol-diter, sol-dtime), in a step
-  !  it took: its grid file, the last stage's source (writeout's time-accurate branch, untagged). Its population is not
-  !  written here: it follows every write of MOSE's restart field (Save_Population_If_Field_Current).
-  subroutine Shared_IGLOO_Output()
+  !> A time-accurate IGLOO's outputs (source, parcels in flight, wall window) under tag, once its parcels have a time:
+  !  at the end of the run (last), at a common output of a step it shares, and of a cycle it sits out (FROZEN_WRITES).
+  subroutine TA_IGLOO_Output ( tag, last )
     implicit none
+    character(len=*), intent(in) :: tag
+    logical,          intent(in) :: last
 
-    if ( IGLOO_Shares( n_cycle ) ) call IGLOO%writeout()
+    if ( .not. (hydra_MI2_obj%run_IGLOO .and. iglooClock) ) return
+    if ( .not. last ) then
+      if ( .not. (IGLOO_Shares( n_cycle ) .or. FROZEN_WRITES) ) return
+    endif
+    call IGLOO%set_output( .true., tag )
+    call IGLOO%writeout()
 
-  end subroutine Shared_IGLOO_Output
+  end subroutine TA_IGLOO_Output
 
 
   !> The shared step with euler: ICE's step, then MOSE's with what ICE's gave it.
@@ -756,7 +773,7 @@ contains
 
 
   !> Each solver's end-of-run output (TODO = 3): its last iteration's rows and the solution due there, written once,
-  !  then its final solution; ICE's hand-off; the books closed. IGLOO wrote its files at its writing sweeps.
+  !  then its final solution; ICE's hand-off; the books closed. A steady IGLOO wrote its files at its writing sweeps.
   subroutine Final_Postprocess()
     implicit none
 
@@ -771,9 +788,11 @@ contains
       call MOSE%postprocess( MOSE_simulation )
     endif
     if ( hydra_MI2_obj%run_IGLOO ) call Write_Relaxation()
-    ! a time-accurate IGLOO's parcels, with the gas field MOSE has just written
-    if ( hydra_MI2_obj%run_IGLOO .and. .not. Made_No_Iteration('MOSE') ) &
+    ! a time-accurate IGLOO's last outputs, untagged, then its parcels with the gas field MOSE has just written
+    if ( hydra_MI2_obj%run_IGLOO .and. .not. Made_No_Iteration('MOSE') ) then
+      call TA_IGLOO_Output( IGLOO_Output_Tag( .true., .false., n_step ), .true. )
       call Write_Population( IGLOO )
+    endif
     if ( hydra_MI2_obj%run_ICE ) then
       ICE_obj_sim_param%TODO = 3
       if ( Made_No_Iteration('ICE') ) then
@@ -782,10 +801,6 @@ contains
         call ICE%postprocess( ICE_simulation )
       endif
       call Write_ICE_Exchange( ICE_simulation, ICE_src%ready, MOSE_obj_sim_param%iter_general )
-    endif
-    ! a time-accurate IGLOO makes no sweep: its grid file, the last stage's source, at the run's end
-    if ( IGLOO_src%ready ) then
-      if ( IGLOO_time_accurate(IGLOO) ) call IGLOO%writeout()
     endif
     ! IGLOO's last sweep is not on disk, or carries a non-last tag, when the sweeps after it were not made (input.ini
     ! read again, or the run ended before them)

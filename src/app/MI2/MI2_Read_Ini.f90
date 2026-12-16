@@ -403,7 +403,7 @@ contains
   subroutine Report_Outputs()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
-    use hydraMI2_Shared_Step,    only: Shares_Step
+    use hydraMI2_Shared_Step,    only: Shares_Step, IGLOO_Shares
     use hydra_Mod_Print,         only: Print_Item, Print_More
     implicit none
     character(len=:), allocatable :: text
@@ -411,7 +411,11 @@ contains
     integer :: c
 
     call Print_Item('Outputs', 'each solver at its own interval ([MOSE-IO], [ICE-IO] sol-diter, sol-dtime)')
-    if ( hydra_MI2_obj%run_IGLOO ) call Print_More('IGLOO at the end of each cycle in which it sweeps')
+    if ( any( [( IGLOO_Shares(c), c = 1, size(hydra_obj_sim_param%MOSE_iter) )] ) ) then
+      call Print_More('a time-accurate IGLOO at the common outputs once its parcels have a time, and at the end of the run')
+    elseif ( hydra_MI2_obj%run_IGLOO ) then
+      call Print_More('IGLOO at the end of each cycle in which it sweeps')
+    endif
     if ( hydra_MI2_obj%dcoupling_given ) then
       write(a,'(I0)') hydra_MI2_obj%sol_dcoupling
       call Print_More('MOSE, ICE and IGLOO every '//trim(a)//' coupling steps of the run ([HYDRA-IO] sol-dcoupling)')
