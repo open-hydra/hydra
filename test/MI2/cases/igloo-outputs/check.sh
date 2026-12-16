@@ -6,8 +6,10 @@
 #   names   : [MOSE-IO] sol-overwrite = false, text and binary particle files, 150 steps, an output every 50: the
 #             source, wall and snapshot files of steps 50 and 100 take MOSE's output numbers 1 and 2, beside MOSE's
 #             numbered fields, those of the run's end none; one exit file; every snapshot at the time of its step;
-#             each wall file's mass is that of the exit records at the wall in its window, and not 0
-#   over    : sol-overwrite = true, binary: one untagged set; at the end its snapshot holds the parcels of the
+#             each wall file's mass is that of the exit records at the wall in its window, and not 0; with MOSE's
+#             own outputs (text): every 50 steps, the same tags (IGLOO's set pairs with MOSE's own field of its step);
+#             every 75, -1 at 50 and -3 at 100 (MOSE's numbers count its fields, its own of step 75 included)
+#   over    :sol-overwrite = true, binary: one untagged set; at the end its snapshot holds the parcels of the
 #             population written at the run's end, at MOSE's time
 #   end     : 100 steps without a common output, then 100 more from their fields (newrun = false), against 200 in
 #             one go with an output at 100: the wall file, the binary exit records and the population are the run in
@@ -22,7 +24,8 @@
 #             with ICE (ice: of sol-diter): IGLOO writes at each output, under MOSE's numbers, none at the schedule's
 #             last step (250, an output of the cycle: the end writes); after step 125 its snapshots and wall files
 #             repeat those of the first output after it, the parcels at the time of step 125, one notice for each
-#             repeated wall window; the wall files of its shared windows hold the mass of their exit records
+#             repeated wall window; the wall files of its shared windows hold the mass of their exit records, the
+#             first after step 125 too (the window of IGLOO's steps 101 to 125, averaged over them)
 #   before  : 60 steps of MOSE alone (an output of sol-dcoupling at 50) before IGLOO's first shared step, then 100 steps
 #             IGLOO shares: MOSE's field 1 at step 50 and no IGLOO file beside it (its parcels have no time yet)
 # The restart legs check first that the wall receives parcels in each window the restart point cuts (windows).
@@ -108,6 +111,10 @@ for f in text binary; do
   judge "names, $f" names "$d" "-1:50,-2:100,:150" $f
   judge "names, $f" mass "$d" "-1:50,-2:100,:150"
 done
+d=$(deck names-own50 150 false); key "$d" HYDRA-IO sol-diter 50; key "$d" MOSE-IO sol-diter 50; go "$d"
+judge "names, MOSE's own every 50" names "$d" "-1:50,-2:100,:150" text
+d=$(deck names-own75 150 false); key "$d" HYDRA-IO sol-diter 50; key "$d" MOSE-IO sol-diter 75; go "$d"
+judge "names, MOSE's own every 75" names "$d" "-1:50,-3:100,:150" text
 d=$(deck over 150 true binary); key "$d" HYDRA-IO sol-diter 50; go "$d"
 judge over names "$d" ":150" binary
 judge over snapshot "$d" OUTPUT/part-snapshot-A.bin OUTPUT/part-population.bin 150
@@ -153,7 +160,7 @@ for how in alone ice; do
   key "$d" HYDRA-IO sol-diter 50
   go "$d"
   judge "frozen, $how" frozen "$d" "-1:50,-2:100,-3:150,-4:200,:250" 125
-  judge "frozen, $how" mass "$d" "-1:50,-2:100"
+  judge "frozen, $how" mass "$d" "-1:50,-2:100,-3:125"
 done
 
 # --- before -----------------------------------------------------------------------------------------------------------
