@@ -121,7 +121,7 @@ program hydra_MI2_program
       endif
       n_couple = n_couple + 1
       n_step   = n_step + 1
-      call Read_Inifile_MI2_Runtime( n_couple )
+      call Read_Inifile_MI2_Runtime( n_couple, n_cycle )
       ! a common output of sol-dcoupling, as input.ini now gives it
       commonOut = Common_Output( n_step )
 

@@ -41,6 +41,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `hydra-MI2`: a re-read of `input.ini` checks the running cycle and the later ones only; a finished cycle, which a
+  later edit (or ICE's own re-read of its `input.ini`) made illegal, no longer stops the run.
 - `hydra-MI2`, `[MI2-Channels]`: where the gas could not give the channels IGLOO holds all they asked, a round-off
   residue of the cell's species could go to the other channels; they now take nothing there.
 

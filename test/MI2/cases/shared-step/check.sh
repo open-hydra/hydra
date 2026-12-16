@@ -47,7 +47,7 @@
 #                  IGLOO's population of the run in one go
 #   three refuse : ICE's time-scheme other than MOSE's; tau-factor = 0
 #   three reread : ICE reading its own input.ini again during the run: a time-scheme other than MOSE's, or ICE no
-#                  longer time-accurate, is refused at the next step
+#                  longer time-accurate, is refused at the next step; hydra's re-read does not check a finished cycle
 #   three bound  : drops and parcels of 1 um, 5 times the gas mass each: the first step is 1/(1/relax + 1/offer) from
 #                  the two loads, shorter than either offer, and 1 - R(z) of the way to the equilibrium; again with
 #                  tau-factor 0.5 and ICE's dt-max between the two (relax at ICE's tau-factor, not ICE's own offer)
@@ -591,6 +591,17 @@ expect "three reread, ICE's time-accurate: refused (exit $rc)" eval "[ '$rc' != 
 expect "three reread, ICE's time-accurate: one clock for MOSE and ICE" \
   grep -qF 'cycle 1 advances MOSE and ICE together, and only MOSE is time-accurate: the two need the same clock' \
   "$d/run.log"
+# a finished cycle is not checked again: cycle 1 shares MOSE's steps with ICE and IGLOO (20 steps), cycle 2 with ICE
+# alone (250). ICE's time-scheme, set to euler while the run is held at step 1, reaches ICE at its iteration 200 (cycle
+# 2, step 180); hydra's re-read at cycle 2's step 190 finds cycle 2 coupled at first order, and lets cycle 1 be
+d=$(three three-reread-done '20 250'); key "$d" HYDRA-Parameters MOSE-iter '1 1'; key "$d" HYDRA-Parameters ICE-iter '1 1'
+key "$d" HYDRA-Parameters IGLOO-coupling 'sources none'; key "$d" HYDRA-IO ini-diter 190; key "$d" ICE-IO ini-diter 200
+steer "$d" ' [MI2-report] cycle 1 step 1 ' ICE-Numerics time-scheme euler
+n=$(grep -c ' \[MI2-report\] cycle 2 step ' "$d/run.log")
+expect "three reread, a finished cycle: the run ends after cycle 2's 250 steps (found $n)" \
+  eval "ended '$d/run.log' && [ '$n' = 250 ]"
+expect "three reread, a finished cycle: hydra's re-read finds cycle 2 at first order" \
+  grep -qF 'cycle 2 advances MOSE and ICE together in physical time with different time-schemes' "$d/run.log"
 
 # --- three bound ----------------------------------------------------------------------------------------------------
 d=$(three three-bound 60); both "$d" RK3

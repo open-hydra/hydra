@@ -510,7 +510,8 @@ have): without it the run stops after MOSE's set-up. IGLOO and ICE always see th
 Every `[HYDRA-IO] ini-diter` coupling steps (default 1000) the values of the `[HYDRA-*]` keys are read again, so a
 long run can be steered without a restart; the number of values of a list is not. The re-read checks the registry
 (required keys and the allowed range of each scalar key): `N-coupling` and `time-accurate` must then be present (`[ERROR] Required parameter not set: <key>`); `FUSS-iter` and
-the multigrid levels are not required. `[MI2-Coupling]` is read once, at start.
+the multigrid levels are not required. `[MI2-Coupling]` is read once, at start. The re-read checks the running cycle and
+the later ones as at set-up; a finished cycle is not checked again.
 
 ### Restart
 

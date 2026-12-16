@@ -259,21 +259,23 @@ contains
 
 
   !> After the solvers' setup and each re-read of the schedule: what a cycle that advances MOSE together in physical
-  !  time with ICE, or with a time-accurate IGLOO (Check_IGLOO_Cycles), needs.
-  subroutine Check_Shared_Cycles ()
+  !  time with ICE, or with a time-accurate IGLOO (Check_IGLOO_Cycles), needs. Cycles first on: a finished cycle is not
+  !  checked again.
+  subroutine Check_Shared_Cycles ( first )
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
     use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme, obj_chemistry, obj_multirate, &
                                        MOSE_multigrid => obj_multigrid
     use ICE_Config_Types_m,      only: ICE_time_scheme  => obj_time_scheme
     implicit none
+    integer, intent(in) :: first   !> 1 at set-up, the running cycle at a re-read
     character(len=12) :: cyc
     integer :: c
     logical, save :: noted = .false.
 
-    call Check_IGLOO_Cycles()
+    call Check_IGLOO_Cycles( first )
     if ( .not. hydra_MI2_obj%run_ICE ) return
-    do c = 1, size(hydra_obj_sim_param%MOSE_iter)
+    do c = first, size(hydra_obj_sim_param%MOSE_iter)
       if ( hydra_obj_sim_param%MOSE_iter(c) <= 0 .or. hydra_MI2_obj%ICE_iter(c) <= 0 ) cycle
       write(cyc,'(I0)') c
       if ( MOSE_time_scheme%time_accurate .neqv. ICE_time_scheme%time_accurate ) call Two_Clocks( c )
@@ -319,18 +321,19 @@ contains
 
   !> What a time-accurate IGLOO needs in each cycle in which it iterates: MOSE time-accurate (one clock), the source
   !  mode, one MOSE iteration per coupling step, and none of what a step taken stage by stage cannot carry. A cycle in
-  !  which ICE shares the step too takes ICE's rules as well (Check_Shared_Cycles, Check_Three_Way).
-  subroutine Check_IGLOO_Cycles ()
+  !  which ICE shares the step too takes ICE's rules as well (Check_Shared_Cycles, Check_Three_Way). Cycles first on.
+  subroutine Check_IGLOO_Cycles ( first )
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE, IGLOO_SOURCES
     use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme, obj_chemistry, obj_multirate, &
                                        MOSE_multigrid => obj_multigrid
     implicit none
+    integer, intent(in) :: first
     character(len=12) :: cyc
     integer :: c
 
     if ( .not. (hydra_MI2_obj%run_IGLOO .and. iglooTA) ) return
-    do c = 1, size(hydra_obj_sim_param%MOSE_iter)
+    do c = first, size(hydra_obj_sim_param%MOSE_iter)
       if ( hydra_MI2_obj%IGLOO_coupling(c) == IGLOO_NONE ) cycle
       write(cyc,'(I0)') c
       if ( .not. MOSE_time_scheme%time_accurate ) then

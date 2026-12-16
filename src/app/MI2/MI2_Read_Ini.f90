@@ -60,8 +60,8 @@ contains
 
   !> Hot re-read of input.ini every [HYDRA-IO] ini-diter coupling steps (0: never), so a long run
   !  can be steered without restarting: refreshes the values of the registered keys (sizes are not
-  !  re-scanned).
-  subroutine Read_Inifile_MI2_Runtime(n_couple)
+  !  re-scanned); the running cycle and the later ones are checked again.
+  subroutine Read_Inifile_MI2_Runtime(n_couple, n_cycle)
     use Finer,                   only: file_ini
     use hydra_Backend_INI,       only: Load_Ini
     use hydra_Config_Types_m,    only: hydra_obj_io
@@ -70,6 +70,7 @@ contains
     use hydraMI2_Shared_Step,    only: Check_Shared_Cycles
     implicit none
     integer, intent(in) :: n_couple      !> coupling step of the cycle
+    integer, intent(in) :: n_cycle       !> the running cycle
     type(file_ini) :: fini
     character(len=1024) :: out
 
@@ -84,7 +85,7 @@ contains
     endif
 
     call Normalize_MI2_Params()
-    call Check_Shared_Cycles()
+    call Check_Shared_Cycles(n_cycle)
     ! relaxation read again under a start on MOSE's coarse grids
     if (hydra_MI2_obj%coarse_start) call Check_Coarse_Start()
 
@@ -530,7 +531,7 @@ contains
     implicit none
     type(obj_IGLOO), intent(in) :: IGLOO
 
-    call Check_Shared_Cycles()
+    call Check_Shared_Cycles( 1 )
 
     if ( chemIGLOO%active .and. any(hydra_MI2_obj%IGLOO_coupling == IGLOO_EULER) ) then
       write(*,'(A)') ' [ERROR] MI2: an IGLOO material evaporates or burns and a cycle has IGLOO-coupling = euler: '// &
