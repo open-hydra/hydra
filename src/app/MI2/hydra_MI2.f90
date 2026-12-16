@@ -43,7 +43,7 @@ program hydra_MI2_program
                                      Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
                                      Last_Stage_Weight, Set_IGLOO_Clock, ICE_Shares, IGLOO_Shares, Stage_Weight, &
-                                     Align_IGLOO_Clock, Step_Group, Check_Step_Clocks
+                                     Align_IGLOO_Clock, Step_Group, Check_Step_Clocks, Check_Clocks
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
                                      Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation, &
@@ -122,6 +122,8 @@ program hydra_MI2_program
       n_couple = n_couple + 1
       n_step   = n_step + 1
       call Read_Inifile_MI2_Runtime( n_couple, n_cycle )
+      ! MOSE and ICE still on one clock: ICE reads its own input.ini again during the run
+      call Check_Clocks( n_cycle )
       ! a common output of sol-dcoupling, as input.ini now gives it
       commonOut = Common_Output( n_step )
 

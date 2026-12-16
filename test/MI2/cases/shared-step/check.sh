@@ -14,6 +14,8 @@
 #   stop    : the end time, and either solver's own condition, end both, each output written once
 #   ramp    : cfl-rise-threshold in both solvers: the first step is a part of the full one, not 0
 #   refuse  : one clock only, several iterations per step, IGLOO iterating beside them (frozen beside them it runs)
+#   reread  : ICE reading its own input.ini again during the run, no longer time-accurate: refused at the next step,
+#             not a cycle that goes on with ICE in pseudo-time beside MOSE's time steps
 #   stages  : the same RK2 or RK3 in both: the step taken stage by stage is of that order (slip, drop temperature), and
 #             the books of half, burnout and al, and the restart, hold as with euler
 # MOSE and a time-accurate IGLOO (igloo-exchange), stage by stage at MOSE's stages:
@@ -102,6 +104,24 @@ again() {
 refused() {  # refused <dir> <message> <label>
   RUN_TIMEOUT=300 runin "$1"; local rc=$?
   expect "$3 (exit $rc)" eval "[ $rc != 0 ] && grep -qF -- '$2' '$1/run.log' && ! grep -q 'GAME OVER' '$1/run.log'"
+}
+# steer <dir> <message> <section> <key> <value>: the run of <dir>, held at the first line that holds <message> while
+# [<section>] <key> of its input.ini takes <value>; the solver's exit code in <dir>/rc. Held, the awk reads no more and
+# the solver is stopped, or blocks on the full pipe (64 KiB, 56 steps of three-exchange's 1158 bytes of report): a
+# re-read more than 60 steps after <message> reads the edited file
+steer() {
+  local pid s
+  rm -f "$1/held" "$1/go" "$1/solver.pid" "$1/rc"
+  (cd "$1" && rm -rf OUTPUT && mkdir OUTPUT && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
+     && { KMP_STACKSIZE=100M "$exe" 2>&1 & echo $! > solver.pid; wait $!; echo $? > rc; } \
+     | awk -v m="$2" '{print; fflush()} !h && index($0, m) {h = 1; system("touch held; n=0; until [ -f go ] || [ $n -ge 6000 ]; do sleep 0.05; n=$((n+1)); done")}' \
+     > run.log) &
+  pid=$!
+  until [ -f "$1/held" ]; do kill -0 $pid 2>/dev/null || break; sleep 0.05; done
+  s=$(cat "$1/solver.pid" 2>/dev/null); [ -n "$s" ] && kill -STOP "$s" 2>/dev/null
+  key "$1" "$3" "$4" "$5"
+  [ -n "$s" ] && kill -CONT "$s" 2>/dev/null; touch "$1/go"
+  wait $pid
 }
 
 # --- order ----------------------------------------------------------------------------------------------------------
@@ -265,6 +285,19 @@ refused "$d" 'and IGLOO iterates in it too: a step the three share is not availa
 d=$(variant igloo-frozen "$cases/ice-igloo-burn")
 key "$d" HYDRA-Parameters N-coupling '1 1'; key "$d" HYDRA-Parameters MOSE-iter '1 50'
 go "$d"
+
+# --- reread ---------------------------------------------------------------------------------------------------------
+# ICE reads its input.ini again at its iteration 200 ([ICE-IO] ini-diter; 655 bytes of report per step, the held pipe
+# lets at most 100 steps through); its time-accurate, set to false while the run is held at step 5, is refused before
+# the step after
+d=$(together pair-reread-clock ice-exchange 300); key "$d" ICE-IO ini-diter 200
+steer "$d" ' [MI2-report] cycle 1 step 5 ' ICE-Numerics time-accurate false
+n=$(grep -c ' \[MI2-report\] cycle 1 step ' "$d/run.log"); rc=$(cat "$d/rc" 2>/dev/null)
+expect "reread, ICE's time-accurate: the 200 steps up to ICE's re-read, none after (found $n)" [ "$n" = 200 ]
+expect "reread, ICE's time-accurate: refused (exit $rc)" eval "[ '$rc' != 0 ] && ! grep -q 'GAME OVER' '$d/run.log'"
+expect "reread, ICE's time-accurate: one clock for MOSE and ICE" \
+  grep -qF 'cycle 1 advances MOSE and ICE together, and only MOSE is time-accurate: the two need the same clock' \
+  "$d/run.log"
 
 # --- igloo order ----------------------------------------------------------------------------------------------------
 # IGLOO's step binds (MOSE's is 3.75e-6 s): the step-tolerance that makes IGLOO offer 3.2e-6/n s on the initial state,
@@ -556,24 +589,6 @@ refused "$d" 'which adds the two loads, is not available without it' "three refu
 expect "three refuse: tau-factor = 0, at set-up (no cycle begins)" eval "! grep -q 'Cycle 1 of' '$d/run.log'"
 
 # --- three reread ---------------------------------------------------------------------------------------------------
-# steer <dir> <message> <section> <key> <value>: the run of <dir>, held at the first line that holds <message> while
-# [<section>] <key> of its input.ini takes <value>; the solver's exit code in <dir>/rc. Held, the awk reads no more and
-# the solver is stopped, or blocks on the full pipe (64 KiB, 56 steps of three-exchange's 1158 bytes of report): a
-# re-read more than 60 steps after <message> reads the edited file
-steer() {
-  local pid s
-  rm -f "$1/held" "$1/go" "$1/solver.pid" "$1/rc"
-  (cd "$1" && rm -rf OUTPUT && mkdir OUTPUT && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
-     && { KMP_STACKSIZE=100M "$exe" 2>&1 & echo $! > solver.pid; wait $!; echo $? > rc; } \
-     | awk -v m="$2" '{print; fflush()} !h && index($0, m) {h = 1; system("touch held; n=0; until [ -f go ] || [ $n -ge 6000 ]; do sleep 0.05; n=$((n+1)); done")}' \
-     > run.log) &
-  pid=$!
-  until [ -f "$1/held" ]; do kill -0 $pid 2>/dev/null || break; sleep 0.05; done
-  s=$(cat "$1/solver.pid" 2>/dev/null); [ -n "$s" ] && kill -STOP "$s" 2>/dev/null
-  key "$1" "$3" "$4" "$5"
-  [ -n "$s" ] && kill -CONT "$s" 2>/dev/null; touch "$1/go"
-  wait $pid
-}
 # ICE reads its input.ini again at its iteration 100 ([ICE-IO] ini-diter); its time-scheme, set to euler while the
 # run is held at step 5, is refused before the step after, which ICE would take with one stage of MOSE's three
 d=$(three three-reread-scheme 200); key "$d" ICE-IO ini-diter 100

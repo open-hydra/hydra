@@ -41,6 +41,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `hydra-MI2`: a cycle in which MOSE and ICE take their steps together stops before its next step when ICE, reading its
+  own `input.ini` again during the run (`[ICE-IO] ini-diter`), is no longer time-accurate; the cycle went on, MOSE
+  in physical time and ICE in pseudo-time.
 - `hydra-MI2`: a re-read of `input.ini` checks the running cycle and the later ones only; a finished cycle, which a
   later edit (or ICE's own re-read of its `input.ini`) made illegal, no longer stops the run.
 - `hydra-MI2`, `[MI2-Channels]`: where the gas could not give the channels IGLOO holds all they asked, a round-off

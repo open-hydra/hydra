@@ -39,7 +39,7 @@ module hydraMI2_Shared_Step
 
   public :: Shares_Step, ICE_Shares, IGLOO_Shares, Set_IGLOO_Clock, Check_Shared_Cycles, Align_Clocks, Set_Shared_Step
   public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight, Stage_Weight, Align_IGLOO_Clock, iglooClock, Step_Group
-  public :: Check_Step_Clocks
+  public :: Check_Step_Clocks, Check_Clocks
 
   !> The two clocks agree, and the end of the run is reached, to this part of the time.
   real(R8), parameter :: TOL_TIME = 1.e-12_R8
@@ -157,9 +157,8 @@ contains
 
 
   !> A cycle MOSE, ICE and a time-accurate IGLOO share: ICE at MOSE's stages, and a step that bounds ICE's load. Before
-  !  each step IGLOO shares too, after ICE's own re-read of input.ini: ICE iterating there keeps MOSE's clock.
+  !  each step IGLOO shares too, after ICE's own re-read of input.ini.
   subroutine Check_Three_Way ( c )
-    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
     use ICE_Config_Types_m,      only: ICE_time_scheme  => obj_time_scheme
     implicit none
@@ -167,10 +166,6 @@ contains
     character(len=12) :: cyc
 
     if ( .not. IGLOO_Shares( c ) ) return
-    ! ICE_iter holds one entry without ICE
-    if ( hydra_MI2_obj%run_ICE ) then
-      if ( hydra_MI2_obj%ICE_iter(c) > 0 .and. .not. ICE_Shares( c ) ) call Two_Clocks( c )
-    endif
     if ( .not. ICE_Shares( c ) ) return
     write(cyc,'(I0)') c
     if ( ICE_Stages() /= MOSE_time_scheme%n_RK ) then
@@ -188,6 +183,24 @@ contains
     endif
 
   end subroutine Check_Three_Way
+
+
+  !> Cycle c iterates MOSE and ICE: the two on one clock. At set-up, at a re-read of input.ini, and before each step:
+  !  ICE reads its own input.ini again during the run.
+  subroutine Check_Clocks ( c )
+    use hydra_Config_Types_m,    only: hydra_obj_sim_param
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
+    use ICE_Config_Types_m,      only: ICE_time_scheme  => obj_time_scheme
+    implicit none
+    integer, intent(in) :: c
+
+    ! ICE_iter holds one entry without ICE
+    if ( .not. hydra_MI2_obj%run_ICE ) return
+    if ( hydra_obj_sim_param%MOSE_iter(c) <= 0 .or. hydra_MI2_obj%ICE_iter(c) <= 0 ) return
+    if ( MOSE_time_scheme%time_accurate .neqv. ICE_time_scheme%time_accurate ) call Two_Clocks( c )
+
+  end subroutine Check_Clocks
 
 
   !> Cycle c iterates MOSE and ICE, and only one of the two is time-accurate.
@@ -296,7 +309,7 @@ contains
     do c = first, size(hydra_obj_sim_param%MOSE_iter)
       if ( hydra_obj_sim_param%MOSE_iter(c) <= 0 .or. hydra_MI2_obj%ICE_iter(c) <= 0 ) cycle
       write(cyc,'(I0)') c
-      if ( MOSE_time_scheme%time_accurate .neqv. ICE_time_scheme%time_accurate ) call Two_Clocks( c )
+      call Check_Clocks( c )
       if ( .not. ICE_Shares(c) ) cycle
       if ( hydra_obj_sim_param%MOSE_iter(c) /= 1 .or. hydra_MI2_obj%ICE_iter(c) /= 1 ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together in physical time: a coupling step '// &

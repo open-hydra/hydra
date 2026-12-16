@@ -282,6 +282,9 @@ time-accurate = true
 time-accurate = true
 ```
 
+Both stay time-accurate through the cycle: ICE reads its own `input.ini` again during the run (`[ICE-IO]
+ini-diter`), and a cycle in which only one of the two is then time-accurate stops before its next step, as at set-up.
+
 Each coupling step is **one time step that both solvers take**:
 
 1. ICE receives the gas at the start of the step.
