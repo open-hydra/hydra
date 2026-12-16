@@ -421,9 +421,9 @@ is at and holds a pair's absolute rates and amounts on the cell that holds the p
 retired cell, where a post is refused), its Eulerian densities per unit volume of the pair on both members; the
 coupler reads IGLOO's sources there, hands ICE IGLOO's generated mass per unit volume of the pair, and posts the law
 channels with an IGLOO end there with the pair's volume. IGLOO prints its crossings of the cut, `[IGLOO] cut-overlap:
-<n> entries into an owner block, <m> exits from it, <r> parcels located in a retired cell or handed to H at a 106
-facelet, <l> lost at a 106 facelet`. MOSE itself refuses more than one grid level on such a mesh (`[MOSE-Multigrid]
-levels` above 1), before it opens a coarse boundary file. A phase holds either chimera faces of kind 102 or cut-overlap faces, not both; the
+<n> entries into an owner block, <m> exits from it, <r> parcels located in a retired cell, <l> lost at a 106 facelet`.
+MOSE itself refuses more than one grid level on such a mesh (`[MOSE-Multigrid] levels` above 1), before it opens a
+coarse boundary file. A phase holds either chimera faces of kind 102 or cut-overlap faces, not both; the
 [warning](#messages) on kind 102 is unchanged.
 
 ### Reading `input.ini` again

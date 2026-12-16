@@ -34,7 +34,7 @@ TOL_IGLOO = 1e-12
 TOL_OFFER = 1e-3
 H_CUT = 0.005           # Block2's cells (ice-exchange's mesh: 20 cells of 5 mm from the origin)
 COUNTERS = re.compile(r'\[IGLOO\] cut-overlap: (\d+) entries into an owner block, (\d+) exits from it, (\d+) parcels '
-                      r'located in a retired cell or handed to H at a 106 facelet, (\d+) lost at a 106 facelet')
+                      r'located in a retired cell, (\d+) lost at a 106 facelet')
 
 
 def main(run):

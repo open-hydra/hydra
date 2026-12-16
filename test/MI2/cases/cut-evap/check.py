@@ -28,7 +28,7 @@ _spec.loader.exec_module(ci)
 
 TOL_TWIN = 1e-12
 COUNTERS = re.compile(r'\[IGLOO\] cut-overlap: (\d+) entries into an owner block, (\d+) exits from it, (\d+) parcels '
-                      r'located in a retired cell or handed to H at a 106 facelet, (\d+) lost at a 106 facelet')
+                      r'located in a retired cell, (\d+) lost at a 106 facelet')
 
 
 def first_sources(txt):
@@ -62,8 +62,8 @@ def main(run, twin):
     cnt = [tuple(int(x) for x in c) for c in COUNTERS.findall(txt)]
     m.claim(len(cnt) > 0 and all(c[3] == 0 for c in cnt),
             'G1 IGLOO\'s cut-overlap counters: %d line(s), lost at a 106 facelet %s; the last: %s entries, %s exits, '
-            '%s located in a retired cell or handed to H' % (len(cnt), sorted(set(c[3] for c in cnt)),
-                                                            *(cnt[-1][:3] if cnt else ('-', '-', '-'))))
+            '%s located in a retired cell' % (len(cnt), sorted(set(c[3] for c in cnt)),
+                                             *(cnt[-1][:3] if cnt else ('-', '-', '-'))))
 
 
 if __name__ == '__main__':

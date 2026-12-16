@@ -47,9 +47,9 @@ short() {
   sed -i -e 's/^N-coupling *=.*/N-coupling    = 1/' -e 's/^MOSE-iter *=.*/MOSE-iter     = 0/' \
     -e 's/^IGLOO-coupling *=.*/IGLOO-coupling = sources/' "$1/input.ini"
 }
-# counters <log>: '<entries> <exits> <located or handed> <lost>' of every IGLOO cut-overlap counters line
+# counters <log>: '<entries> <exits> <located> <lost>' of every IGLOO cut-overlap counters line
 C1='\[IGLOO\] cut-overlap: \([0-9]*\) entries into an owner block, \([0-9]*\) exits from it, '
-C2='\([0-9]*\) parcels located in a retired cell or handed to H at a 106 facelet, \([0-9]*\) lost at a 106 facelet'
+C2='\([0-9]*\) parcels located in a retired cell, \([0-9]*\) lost at a 106 facelet'
 counters() { sed -n "s/.*$C1$C2.*/\1 \2 \3 \4/p" "$1"; }
 
 # --- igloo-agreement ------------------------------------------------------------------------------------------------
@@ -128,7 +128,7 @@ expect "both: an ICE step and IGLOO's sweep ran" \
 cn=$(counters "$d/run.log" | wc -l); cz=$(counters "$d/run.log" | awk '$4 != 0' | wc -l)
 cl=$(counters "$d/run.log" | awk '{print $4}' | sort -un | paste -sd, -)
 read -r ce cx cr _ <<< "$(counters "$d/run.log" | tail -1)"
-expect "both: IGLOO's cut-overlap counters: $cn line(s), lost at a 106 facelet [${cl}]; the last: ${ce:--} entries, ${cx:--} exits, ${cr:--} located in a retired cell or handed to H" \
+expect "both: IGLOO's cut-overlap counters: $cn line(s), lost at a 106 facelet [${cl}]; the last: ${ce:--} entries, ${cx:--} exits, ${cr:--} located in a retired cell" \
   eval "[ $cn -gt 0 ] && [ $cz = 0 ]"
 
 # --- mose-coarse, mose-cycle ----------------------------------------------------------------------------------------
