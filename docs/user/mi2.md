@@ -913,8 +913,8 @@ end-of-run output. `[HYDRA-IO]` adds the outputs the solvers write together:
   `[HYDRA-IO] sol-diter` and `[MOSE-IO] sol-diter` do not time IGLOO's sweeps.
 - In the cycles where MOSE shares its steps with ICE or with a time-accurate IGLOO, `sol-diter` (MOSE iterations) and
   `sol-dtime` (MOSE's time, its multiples from 0) make MOSE and its partner write at their multiples, beside their own
-  intervals (a time-accurate IGLOO its outputs, [MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo); in a
-  cycle it sits out, at those of `sol-dcoupling` too): with `[MOSE-IO] sol-diter = 10000` and `[HYDRA-IO] sol-diter =
+  intervals (a time-accurate IGLOO its outputs, [MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo), also
+  in a cycle MOSE shares with ICE while IGLOO is frozen): with `[MOSE-IO] sol-diter = 10000` and `[HYDRA-IO] sol-diter =
   11000`, MOSE writes at 10000, 11000, 20000, 22000, ..., ICE at 11000, 22000, ...
   In the other cycles they do nothing (the Coupling section says so). Both count MOSE's iterations from the start of the
   computation: a restart that resumes MOSE's counters (`newrun = false` from a field of a run of the same kind) goes on
