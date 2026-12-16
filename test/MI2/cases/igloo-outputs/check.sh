@@ -26,6 +26,8 @@
 #             repeat those of the first output after it, the parcels at the time of step 125, one notice for each
 #             repeated wall window; the wall files of its shared windows hold the mass of their exit records, the
 #             first after step 125 too (the window of IGLOO's steps 101 to 125, averaged over them)
+#   three   : ICE shares the steps too (MOSE, ICE and IGLOO in one step), text, 150 steps, an output every 50: the
+#             names and the wall files' masses of names
 #   before  : 60 steps of MOSE alone (an output of sol-dcoupling at 50) before IGLOO's first shared step, then 100 steps
 #             IGLOO shares: MOSE's field 1 at step 50 and no IGLOO file beside it (its parcels have no time yet)
 # The restart legs check first that the wall receives parcels in each window the restart point cuts (windows).
@@ -162,6 +164,13 @@ for how in alone ice; do
   judge "frozen, $how" frozen "$d" "-1:50,-2:100,-3:150,-4:200,:250" 125
   judge "frozen, $how" mass "$d" "-1:50,-2:100,-3:125"
 done
+
+# --- three ------------------------------------------------------------------------------------------------------------
+d=$(deck three 150 false); drops "$d"
+key "$d" ICE-Numerics time-scheme RK3; key "$d" HYDRA-Parameters ICE-iter 1; key "$d" HYDRA-IO sol-diter 50
+go "$d"
+judge three names "$d" "-1:50,-2:100,:150" text
+judge three mass "$d" "-1:50,-2:100,:150"
 
 # --- before -----------------------------------------------------------------------------------------------------------
 d=$(deck before '60 100' false)
