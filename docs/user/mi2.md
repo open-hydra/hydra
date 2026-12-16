@@ -413,15 +413,18 @@ Once its parcels have a time, a time-accurate IGLOO writes its outputs at each c
 `[IGLOO-IO] particle-format = binary`) and, with `[IGLOO-Erosion]`, the wall file of the impacts since its previous
 output (`wall<tag>.tec`, rates averaged over the time its parcels advanced since then: in a cycle it sits out, up to
 the end of its last shared step). The tag is that of MOSE's fields: none with `[MOSE-IO] sol-overwrite = true` (each
-write replaces the last); with `false`, `-<n>` beside MOSE's `<gas>field<n>.tec` of the same output, and none at the
-end of the run. A common output at which MOSE writes no field (a cycle without MOSE iterations) takes `-step<n>`, the
-coupling step of the run. Its exit records are one file for the whole run, `outloc-<material>.dat` (`.bin`),
-untagged. In a cycle it sits out IGLOO writes at the common outputs too: its parcels where they stopped, at the time
-of its last shared step; the first such output closes its wall window, the later ones write it again (IGLOO says
-` [IGLOO] wall window without a step: wall<tag> repeats the last window`). A common output that falls on the
-schedule's last step writes no IGLOO file: the end of the run writes them. Its population goes with every write of
-MOSE's field a restart reads ([restart](#restart)), after its outputs of the same step; a restart whose cycles all
-leave IGLOO frozen does not read it back, and writes no IGLOO file.
+write replaces the last); with `false`, `-<n>` beside MOSE's `<gas>field<n>.tec` of the same step (written at MOSE's
+own interval or at the common output), and none at the end of the run. A common output that finds MOSE's field of
+that state already written at an earlier step (a cycle without MOSE iterations) takes `-step<n>`, the coupling step of
+the run. Its exit records are one file for the whole run, `outloc-<material>.dat` (`.bin`), untagged: a restart that
+reads the population back appends to it, so the records a stopped run wrote after the field the restart reads are
+in it twice. In a cycle it sits out IGLOO writes at the common outputs too, until MOSE's last iteration of the
+schedule: its parcels where they stopped, at the time of its last shared step; the first such output closes its wall
+window, the later ones write it again (IGLOO says ` [IGLOO] wall window without a step: wall<tag> repeats the last
+window`). A common output at MOSE's last iteration of the schedule or after it writes no IGLOO file: the end of the
+run writes them. Its population goes with every write of MOSE's field a restart reads ([restart](#restart)), after
+its outputs of the same step; a restart whose cycles all leave IGLOO frozen does not read it back, and writes no IGLOO
+file.
 
 ### MOSE, ICE and a time-accurate IGLOO
 
@@ -659,8 +662,9 @@ field resumes no counters: it is a new run from that field, not a continuation.
   `[ICE-IO]`).
   With a time-accurate IGLOO the message begins `newrun = false with a time-accurate IGLOO, and its population is not
   read back: <why>`, e.g. `OUTPUT/part-population.bin (t =   7.378167899782469E-05 s) is not of the gas field restored
-  (t =   1.478117808281397E-04 s): its parcels are of an earlier time (IGLOO sat out the steps since, ...)` (a field
-  written while IGLOO was frozen: a restart in which IGLOO shares steps again is a resume after a gap) or
+  (t =   1.478117808281397E-04 s): its parcels are of an earlier time: IGLOO sat out the steps since (...), ...` (a
+  field written while IGLOO was frozen: a restart in which IGLOO shares steps again is a resume after a gap; or a run
+  stopped between the write of MOSE's field and that of the population, which follows IGLOO's outputs) or
   `OUTPUT/part-population.bin is missing` (also a field written before IGLOO's first shared step). A restart in which
   IGLOO iterates in no cycle does not read the population.
 - **Stop**, too, when ICE's hand-off cannot be used and ICE iterates in no cycle (`ICE-iter = 0` everywhere). The gas

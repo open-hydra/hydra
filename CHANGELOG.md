@@ -35,8 +35,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   [MOSE, ICE and a time-accurate IGLOO](docs/user/mi2.md#mose-ice-and-a-time-accurate-igloo).
 - `hydra-MI2`: a time-accurate IGLOO writes its outputs (its source, its parcels in flight, with `[IGLOO-Erosion]` its
   wall file) at every common output of `[HYDRA-IO]`, also in a cycle it sits out, and at the end of the run, named as
-  MOSE's fields by `[MOSE-IO] sol-overwrite`; its population is written after them, once per write of MOSE's restart
-  field, so that a restart goes on with the wall window they leave open. Test case `igloo-outputs`.
+  MOSE's fields by `[MOSE-IO] sol-overwrite`; its population is written after them, with each write of MOSE's restart
+  field and at each of its outputs while that field holds the current state, so that a restart goes on with the wall
+  window they leave open. Test case `igloo-outputs`.
 
 ### Changed
 

@@ -39,7 +39,7 @@ module hydraMI2_Shared_Step
 
   public :: Shares_Step, ICE_Shares, IGLOO_Shares, Set_IGLOO_Clock, Check_Shared_Cycles, Align_Clocks, Set_Shared_Step
   public :: Run_Time_Reached, Step_Stages, Last_Stage_Weight, Stage_Weight, Align_IGLOO_Clock, iglooClock, Step_Group
-  public :: Check_Step_Clocks, Check_Clocks
+  public :: Check_Step_Clocks, Check_Clocks, iglooTA, FROZEN_WRITES
 
   !> The two clocks agree, and the end of the run is reached, to this part of the time.
   real(R8), parameter :: TOL_TIME = 1.e-12_R8
@@ -47,7 +47,9 @@ module hydraMI2_Shared_Step
   character(len=*), parameter :: E_ = ' [ERROR] MI2: '
 
   !> IGLOO is time-accurate (Set_IGLOO_Clock, after IGLOO's setup).
-  logical :: iglooTA = .false.
+  logical, protected :: iglooTA = .false.
+  !> A time-accurate IGLOO writes its outputs at the common outputs of a cycle it sits out, too.
+  logical, parameter :: FROZEN_WRITES = .true.
   !> A time-accurate IGLOO's parcels have a time: MOSE's, given at the first step IGLOO shares (Align_IGLOO_Clock), or
   !  that of the population a restart read back (Restore_Population); MOSE's time handed to IGLOO (set_time).
   logical :: iglooClock = .false., iglooTimeGiven = .false.

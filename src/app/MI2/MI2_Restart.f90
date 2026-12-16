@@ -344,7 +344,8 @@ contains
   !> A time-accurate IGLOO's population read back from Population_File (read_population), at the gas's restored time
   !  [s]: lost = '' when it is, else why not (missing, not a file IGLOO reads, of another time). The file holds IGLOO's
   !  clock: it is the field's only when IGLOO shared the step of that field; an earlier one means IGLOO sat out the
-  !  steps since (or the file is an older run's), and a time-accurate IGLOO does not resume after steps it sat out.
+  !  steps since (a time-accurate IGLOO does not resume after steps it sat out), the run stopped between the write of
+  !  the field and that of the population, or the file is an older run's.
   subroutine Restore_Population ( IGLOO, time, lost )
     use IGLOO_module,          only: obj_IGLOO
     use IGLOO_Mod_Step,        only: read_population
@@ -372,9 +373,9 @@ contains
     if ( abs(tPop - time) > 1.e-12_R8*max(abs(tPop), abs(time)) ) then
       write(at,'(2(A,ES23.15),A)') ' (t = ', tPop, ' s) is not of the gas field restored (t = ', time, ' s)'
       lost = Population_File()//trim(at)
-      if ( tPop < time ) lost = lost//': its parcels are of an earlier time (IGLOO sat out the steps since, or the '// &
-                                'file is an older run''s), and a time-accurate IGLOO resuming after steps it sat out is '// &
-                                'not available'
+      if ( tPop < time ) lost = lost//': its parcels are of an earlier time: IGLOO sat out the steps since (a '// &
+                                'time-accurate IGLOO resuming after steps it sat out is not available), the run stopped '// &
+                                'between the write of that field and that of the population, or the file is an older run''s'
       return
     endif
     lost = ''

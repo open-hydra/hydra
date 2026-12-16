@@ -43,7 +43,8 @@ program hydra_MI2_program
                                      Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
                                      Last_Stage_Weight, Set_IGLOO_Clock, ICE_Shares, IGLOO_Shares, Stage_Weight, &
-                                     Align_IGLOO_Clock, Step_Group, Check_Step_Clocks, Check_Clocks, iglooClock
+                                     Align_IGLOO_Clock, Step_Group, Check_Step_Clocks, Check_Clocks, iglooClock, &
+                                     FROZEN_WRITES
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
                                      Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
                                      Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation, &
@@ -94,8 +95,6 @@ program hydra_MI2_program
   integer :: sweepStep = 0, wroteStep = 0
   logical :: sweepWrote = .false.
   character(len=:), allocatable :: wroteTag
-  !> A time-accurate IGLOO writes its outputs at the common outputs of a cycle it sits out, too (TA_IGLOO_Output).
-  logical, parameter :: FROZEN_WRITES = .true.
 
   ! ---------------------------------------------------------------------------
   ! Setup
