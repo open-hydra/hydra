@@ -46,6 +46,8 @@
 #   three mid    : a restart from hydra's common output in the middle of a cycle: the fields, ICE's hand-off and
 #                  IGLOO's population of the run in one go
 #   three refuse : ICE's time-scheme other than MOSE's; tau-factor = 0
+#   three reread : ICE reading its own input.ini again during the run: a time-scheme other than MOSE's is refused at
+#                  the next step
 #   three bound  : drops and parcels of 1 um, 5 times the gas mass each: the first step is 1/(1/relax + 1/offer) from
 #                  the two loads, shorter than either offer, and 1 - R(z) of the way to the equilibrium; again with
 #                  tau-factor 0.5 and ICE's dt-max between the two (relax at ICE's tau-factor, not ICE's own offer)
@@ -550,6 +552,35 @@ expect "three refuse: ICE's time-scheme, at set-up (no cycle begins)" eval "! gr
 d=$(three three-tau 5); key "$d" ICE-Numerics tau-factor 0
 refused "$d" 'which adds the two loads, is not available without it' "three refuse: tau-factor = 0"
 expect "three refuse: tau-factor = 0, at set-up (no cycle begins)" eval "! grep -q 'Cycle 1 of' '$d/run.log'"
+
+# --- three reread ---------------------------------------------------------------------------------------------------
+# steer <dir> <message> <section> <key> <value>: the run of <dir>, held at the first line that holds <message> while
+# [<section>] <key> of its input.ini takes <value>; the solver's exit code in <dir>/rc. Held, the awk reads no more and
+# the solver is stopped, or blocks on the full pipe (64 KiB, 56 steps of three-exchange's 1158 bytes of report): a
+# re-read more than 60 steps after <message> reads the edited file
+steer() {
+  local pid s
+  rm -f "$1/held" "$1/go" "$1/solver.pid" "$1/rc"
+  (cd "$1" && rm -rf OUTPUT && mkdir OUTPUT && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
+     && { KMP_STACKSIZE=100M "$exe" 2>&1 & echo $! > solver.pid; wait $!; echo $? > rc; } \
+     | awk -v m="$2" '{print; fflush()} !h && index($0, m) {h = 1; system("touch held; n=0; until [ -f go ] || [ $n -ge 6000 ]; do sleep 0.05; n=$((n+1)); done")}' \
+     > run.log) &
+  pid=$!
+  until [ -f "$1/held" ]; do kill -0 $pid 2>/dev/null || break; sleep 0.05; done
+  s=$(cat "$1/solver.pid" 2>/dev/null); [ -n "$s" ] && kill -STOP "$s" 2>/dev/null
+  key "$1" "$3" "$4" "$5"
+  [ -n "$s" ] && kill -CONT "$s" 2>/dev/null; touch "$1/go"
+  wait $pid
+}
+# ICE reads its input.ini again at its iteration 100 ([ICE-IO] ini-diter); its time-scheme, set to euler while the
+# run is held at step 5, is refused before the step after, which ICE would take with one stage of MOSE's three
+d=$(three three-reread-scheme 200); key "$d" ICE-IO ini-diter 100
+steer "$d" ' [MI2-report] cycle 1 step 5 ' ICE-Numerics time-scheme euler
+n=$(grep -c ' \[MI2-report\] cycle 1 step ' "$d/run.log"); rc=$(cat "$d/rc" 2>/dev/null)
+expect "three reread, ICE's time-scheme: the 100 steps up to ICE's re-read, none after (found $n)" [ "$n" = 100 ]
+expect "three reread, ICE's time-scheme: refused (exit $rc)" eval "[ '$rc' != 0 ] && ! grep -q 'GAME OVER' '$d/run.log'"
+expect "three reread, ICE's time-scheme: the stage counts named" \
+  grep -qF "at MOSE's 3 stages, and ICE's time-scheme has 1: a step the three share" "$d/run.log"
 
 # --- three bound ----------------------------------------------------------------------------------------------------
 d=$(three three-bound 60); both "$d" RK3
