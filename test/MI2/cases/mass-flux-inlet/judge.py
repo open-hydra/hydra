@@ -3,7 +3,7 @@
 injects from it. Prints PASS/FAIL lines with the numbers compared; exits 1 on any FAIL.
   usage: judge.py <run-dir> <log> 403 <g>      gas inlet 403 with the prescribed mass flux g [kg/(s m2)]
          judge.py <run-dir> <log> 401 <g>      gas inlet 401 (T0, p0); g is the 403 twin's flux, a bound only
-<run-dir> holds INPUT/{gas-bc.txt,part-bc.txt}, MESH/mesh.tec and OUTPUT/{gas-field.tec,part-euler1-sweep*.tec}.
+<run-dir> holds INPUT/{gas-bc.txt,part-bc.txt}, MESH/mesh.tec and OUTPUT/{gas-field.tec,part-euler1.tec}.
   report : every ' [MI2-report] igloo-inlet-mdot <sum> <n>' line of the log has n = the inlet records of gas-bc.txt
            (codes 401-407, 420) and, for 403, sum = g * SUM(cell%area) to 1e-8 relative, cell%area recomputed from the
            mesh exactly as IGLOO does (mean of the two i-faces of the first-column hexahedron, each quad split along
@@ -154,9 +154,8 @@ def main():
                 f'401: every report sum is MOSE\'s positive computed inflow within [0.5, 2] x g*SUM(area)')
 
     # --- inlet-column condensed flux ---
-    # IGLOO's final write: part-euler1.tec after one sweep, part-euler1-sweep<k>.tec after several
-    eul = sorted(glob.glob(run + '/OUTPUT/part-euler1*.tec'),
-                 key=lambda f: int(f.rsplit('sweep', 1)[1].split('.')[0]) if 'sweep' in f else 0)
+    # IGLOO's last sweep writes part-euler1.tec
+    eul = [f for f in [run + '/OUTPUT/part-euler1.tec'] if os.path.exists(f)]
     gas = run + '/OUTPUT/gas-field.tec'
     if not eul or not os.path.exists(gas):
         verdict(False, f'{mode}: inlet-column flux not measurable (missing ' +

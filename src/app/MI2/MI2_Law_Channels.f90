@@ -264,8 +264,13 @@ contains
       use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_EULER
       use hydraMI2_Mod_Coupling,   only: handRates
       use ICE_Global_m,            only: solid_of
+      use IGLOO_Mod_Step,          only: IGLOO_time_accurate => time_accurate
       type(law_channel_t), intent(inout) :: c
       type(obj_IGLOO),     intent(in)    :: IGLOO
+      ! a time-accurate IGLOO takes no imported rate (absorption, removal, birth)
+      if (Has_IGLOO(c) .and. IGLOO_time_accurate(IGLOO)) &
+        call Refuse('IGLOO is time-accurate ([IGLOO-Numerics] time-accurate = true) and takes no mass a channel '// &
+                    'moves: absorption, removal and birth in IGLOO are not supported in that mode')
       if (c%to%at == AT_GAS) call Refuse('a channel ends in ICE or IGLOO: the gas receives a condensed mass through '// &
                                          'the reaction of its process (the coupling file)')
       if (c%from%at == c%to%at) call Refuse('a channel joins two solvers')

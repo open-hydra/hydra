@@ -2,6 +2,8 @@
 
 A check prints one PASS or FAIL line per claim and ends with done(), which exits 1 on any FAIL. Text only, no numpy.
 """
+import glob
+import os
 import re
 import sys
 
@@ -67,7 +69,8 @@ def read_log(path):
 
 def report(txt):
     """The [MI2-report] lines grouped per coupling step: cycle, step, t0, t1, p0, p1, E0, E1 and the rates a step
-    applies (F, Q, M of IGLOO; iceF, iceQ, iceM of ICE; chF, chQ, chM of the channels), channel moved {name: kg/s}."""
+    applies (F, Q, M of IGLOO, tau when it shared the step; iceF, iceQ, iceM of ICE; chF, chQ, chM of the channels),
+    channel moved {name: kg/s}, IGLOO's parcels at the start and the end of a step it shared (parcels0, parcels1)."""
     steps, cur = [], None
     for line in txt.split('\n'):
         if '[MI2-report]' not in line:
@@ -85,6 +88,11 @@ def report(txt):
             cur['E0'], cur['E1'] = float(f[2]), float(f[3])
         elif tag == 'igloo-to-gas':
             cur['F'], cur['Q'], cur['M'] = [float(x) for x in f[2:5]], float(f[5]), float(f[6])
+            if len(f) > 7:
+                cur['tau'] = float(f[7])     # a step IGLOO shared: its relaxation time
+        elif tag == 'igloo-parcels':
+            v = [float(x) for x in f[2:12]]  # IGLOO's parcels in flight: mass, momentum (3), energy at start and end
+            cur['parcels0'], cur['parcels1'] = v[:5], v[5:]
         elif tag == 'ice-to-gas':
             cur['iceF'], cur['iceQ'] = [float(x) for x in f[2:5]], float(f[5])
         elif tag == 'ice-to-gas-mass':
@@ -294,6 +302,20 @@ def history_times(path):
         except (ValueError, IndexError):
             pass
     return rows
+
+
+def sweep_tags(out, stem, ext):
+    """The tags of the files <stem><tag><ext> of out/ that IGLOO's writing sweeps left, in sweep order: '-<n>' by MOSE's
+    output number n (a deck with [HYDRA-IO] sol-dcoupling = 1 and [MOSE-IO] sol-overwrite = false), then '' (the last
+    sweep's). A '-step<n>' file, a sweep written without MOSE, has no place in that order: it stops the reader."""
+    num = []
+    for f in glob.glob(os.path.join(glob.escape(out), glob.escape(stem) + '-*' + ext)):
+        t = os.path.basename(f)[len(stem) + 1:len(os.path.basename(f)) - len(ext)]
+        if t.isdigit():
+            num.append(int(t))
+        elif t.startswith('step') and t[4:].isdigit():
+            raise SystemExit('sweep_tags: %s was written without MOSE; give the deck [HYDRA-IO] sol-dcoupling = 1' % f)
+    return ['-%d' % k for k in sorted(num)] + ([''] if os.path.exists(os.path.join(out, stem + ext)) else [])
 
 
 def outloc(path):

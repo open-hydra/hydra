@@ -6,7 +6,7 @@ module hydraMI2_Read_Ini
 
   implicit none
   private
-  public :: Read_Inifile_MI2, Read_Inifile_MI2_Runtime
+  public :: Read_Inifile_MI2, Read_Inifile_MI2_Runtime, Reread_At
   public :: Check_MOSE_Grid_Levels, Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter
   public :: Report_Schedule
 
@@ -60,8 +60,8 @@ contains
 
   !> Hot re-read of input.ini every [HYDRA-IO] ini-diter coupling steps (0: never), so a long run
   !  can be steered without restarting: refreshes the values of the registered keys (sizes are not
-  !  re-scanned).
-  subroutine Read_Inifile_MI2_Runtime(n_couple)
+  !  re-scanned); the running cycle and the later ones are checked again.
+  subroutine Read_Inifile_MI2_Runtime(n_couple, n_cycle)
     use Finer,                   only: file_ini
     use hydra_Backend_INI,       only: Load_Ini
     use hydra_Config_Types_m,    only: hydra_obj_io
@@ -70,11 +70,11 @@ contains
     use hydraMI2_Shared_Step,    only: Check_Shared_Cycles
     implicit none
     integer, intent(in) :: n_couple      !> coupling step of the cycle
+    integer, intent(in) :: n_cycle       !> the running cycle
     type(file_ini) :: fini
     character(len=1024) :: out
 
-    if (hydra_obj_io%ini_diter <= 0) return
-    if (mod(n_couple, hydra_obj_io%ini_diter) /= 0) return
+    if (.not. Reread_At(n_couple)) return
 
     call fini%load(filename='input.ini')
     call Load_Ini(fini)
@@ -85,11 +85,23 @@ contains
     endif
 
     call Normalize_MI2_Params()
-    call Check_Shared_Cycles()
+    call Check_Shared_Cycles(n_cycle)
     ! relaxation read again under a start on MOSE's coarse grids
     if (hydra_MI2_obj%coarse_start) call Check_Coarse_Start()
 
   end subroutine Read_Inifile_MI2_Runtime
+
+
+  !> Coupling step n of a cycle reads input.ini again ([HYDRA-IO] ini-diter).
+  logical function Reread_At(n) result(due)
+    use hydra_Config_Types_m, only: hydra_obj_io
+    implicit none
+    integer, intent(in) :: n
+
+    due = .false.
+    if (hydra_obj_io%ini_diter > 0) due = mod(n, hydra_obj_io%ini_diter) == 0
+
+  end function Reread_At
 
 
   !> The shared keys of solvers MI2 does not run (FUSS, the multigrid levels) are not required.
@@ -104,6 +116,21 @@ contains
     enddo
 
   end subroutine Release_Unused_Keys
+
+
+  !> The key was given in a reading of input.ini (the registry's is_set, which a later reading without it keeps).
+  logical function Key_Given(section, name) result(given)
+    use hydra_Input_Registry, only: reg
+    implicit none
+    character(len=*), intent(in) :: section, name
+    integer :: i
+
+    given = .false.
+    do i = 1, reg%size
+      if (reg%params(i)%section == section .and. reg%params(i)%name == name) given = reg%params(i)%is_set
+    enddo
+
+  end function Key_Given
 
 
   !> Allocate the MI2 arrays at the length the file carries and record whether each key is present.
@@ -185,6 +212,14 @@ contains
     else
       ! relaxation off: coefficient 1
       o%relCoeff = 1._R8
+    endif
+
+    ! --- [HYDRA-IO] sol-dcoupling, sol-diter, sol-dtime: hydra's common outputs when given ---
+    o%dcoupling_given = Key_Given('HYDRA-IO', 'sol-dcoupling')
+    o%diter_given     = Key_Given('HYDRA-IO', 'sol-diter') .or. Key_Given('HYDRA-IO', 'sol-dtime')
+    if ( o%sol_dcoupling <= 0 .or. o%sol_diter <= 0 .or. .not. o%sol_dtime > 0._R8 ) then
+      write(*,'(A)') '[ERROR] HYDRA-IO: sol-dcoupling, sol-diter and sol-dtime must be > 0.'
+      error stop 1
     endif
 
     ! --- cycle-length agreement: every list has one entry per cycle, as MOSE-iter ---
@@ -293,7 +328,7 @@ contains
   subroutine Report_Schedule()
     use hydra_Config_Types_m,    only: hydra_obj_sim_param
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
-    use hydraMI2_Shared_Step,    only: Shares_Step, Step_Stages
+    use hydraMI2_Shared_Step,    only: Shares_Step, Step_Stages, IGLOO_Shares, Step_Group
     use MOSE_Config_Types_m,     only: MOSE_time_scheme => obj_time_scheme
     use hydra_Mod_Print,         only: Print_Group, Print_Item, Print_More
     implicit none
@@ -330,9 +365,13 @@ contains
         endif
       endif
       call Print_Item('Cycle '//trim(a), trim(what))
-      if (Shares_Step(c)) then
-        if (Step_Stages() > 1) then
-          write(b,'(I0)') Step_Stages()
+      if (IGLOO_Shares(c)) then
+        write(b,'(I0)') Step_Stages(c)
+        call Print_More(Step_Group(c)//' share each time step, stage by stage ('//trim(b)//' stage'// &
+                        trim(merge('s)', ') ', Step_Stages(c) > 1)))
+      elseif (Shares_Step(c)) then
+        if (Step_Stages(c) > 1) then
+          write(b,'(I0)') Step_Stages(c)
           call Print_More('MOSE and ICE share each time step, stage by stage (RK'//trim(b)//')')
         else
           call Print_More('MOSE and ICE share each time step, first order')
@@ -354,8 +393,57 @@ contains
         call Print_Item('Relaxation of IGLOO''s sources', 'off')
       endif
     endif
+    call Report_Outputs()
 
   end subroutine Report_Schedule
+
+
+  !> The outputs of the run: each solver's own interval, IGLOO's cycle ends and the common outputs of [HYDRA-IO] (an
+  !  item of the Coupling section).
+  subroutine Report_Outputs()
+    use hydra_Config_Types_m,    only: hydra_obj_sim_param
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use hydraMI2_Shared_Step,    only: Shares_Step, IGLOO_Shares, iglooTA, FROZEN_WRITES
+    use hydra_Mod_Print,         only: Print_Item, Print_More
+    implicit none
+    character(len=:), allocatable :: text
+    character(len=32) :: a
+    integer :: c
+
+    call Print_Item('Outputs', 'each solver at its own interval ([MOSE-IO], [ICE-IO] sol-diter, sol-dtime)')
+    if ( any( [( IGLOO_Shares(c), c = 1, size(hydra_obj_sim_param%MOSE_iter) )] ) ) then
+      if ( FROZEN_WRITES ) then
+        call Print_More('a time-accurate IGLOO at the common outputs once its parcels have a time, and at the end of the run')
+      else
+        call Print_More('a time-accurate IGLOO at the common outputs of the cycles it shares once its parcels have a time, '// &
+                        'and at the end of the run')
+      endif
+    elseif ( hydra_MI2_obj%run_IGLOO .and. iglooTA ) then
+      call Print_More('no IGLOO file: a time-accurate IGLOO frozen in every cycle')
+    elseif ( hydra_MI2_obj%run_IGLOO ) then
+      call Print_More('IGLOO at the end of each cycle in which it sweeps')
+    endif
+    if ( hydra_MI2_obj%dcoupling_given ) then
+      write(a,'(I0)') hydra_MI2_obj%sol_dcoupling
+      call Print_More('MOSE, ICE and IGLOO every '//trim(a)//' coupling steps of the run ([HYDRA-IO] sol-dcoupling)')
+    endif
+    if ( .not. hydra_MI2_obj%diter_given ) return
+    if ( .not. any( [( Shares_Step(c), c = 1, size(hydra_obj_sim_param%MOSE_iter) )] ) ) then
+      call Print_More('[HYDRA-IO] sol-diter, sol-dtime time the shared steps only: this run has none')
+      return
+    endif
+    text = 'MOSE, ICE and a time-accurate IGLOO in the shared steps'
+    if ( Key_Given('HYDRA-IO', 'sol-diter') ) then
+      write(a,'(I0)') hydra_MI2_obj%sol_diter
+      text = text//', every '//trim(a)//' MOSE iterations'
+    endif
+    if ( Key_Given('HYDRA-IO', 'sol-dtime') ) then
+      write(a,'(ES10.3)') hydra_MI2_obj%sol_dtime
+      text = text//', every '//trim(adjustl(a))//' s'
+    endif
+    call Print_More(text//' ([HYDRA-IO])')
+
+  end subroutine Report_Outputs
 
 
   ! ---------------------------------------------------------------------------------------------
@@ -443,9 +531,9 @@ contains
   end subroutine Check_ICE_Grid_Levels
 
 
-  !> After every solver's setup: a cycle that cannot advance MOSE and ICE together in physical time, and the Eulerian
-  !  coupling of an IGLOO material that converts, are refused; a material both
-  !  condensed solvers run and burn with two models is warned about.
+  !> After every solver's setup: a cycle that cannot advance MOSE and ICE (and IGLOO) together in physical time, and
+  !  the Eulerian coupling of an IGLOO material that converts, are refused; a material both condensed solvers run and
+  !  burn with two models is warned about.
   subroutine Check_Coupled_Inputs ( IGLOO )
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_EULER
     use hydraMI2_Chemistry,      only: chemIGLOO
@@ -454,7 +542,7 @@ contains
     implicit none
     type(obj_IGLOO), intent(in) :: IGLOO
 
-    call Check_Shared_Cycles()
+    call Check_Shared_Cycles( 1 )
 
     if ( chemIGLOO%active .and. any(hydra_MI2_obj%IGLOO_coupling == IGLOO_EULER) ) then
       write(*,'(A)') ' [ERROR] MI2: an IGLOO material evaporates or burns and a cycle has IGLOO-coupling = euler: '// &

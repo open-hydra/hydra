@@ -23,6 +23,12 @@ module hydraMI2_Config_Types_m
     logical :: report           = .false.   ! print, per coupling step, what the coupler hands the gas
     logical :: datum_correction = .true.    ! apply the enthalpy-datum offsets (false: diagnostic only)
     real(R8) :: shortage_limit  = 0.01_R8   ! the largest share of a consumed species a cell may lack before the run stops
+    ! [HYDRA-IO]
+    integer  :: sol_dcoupling   = 1000000000  ! coupling steps of the run between common outputs (cycles not shared)
+    integer  :: sol_diter       = 1000000000  ! MOSE iterations between common outputs (shared steps)
+    real(R8) :: sol_dtime       = 1.e30_R8    ! MOSE physical time between them
+    logical  :: dcoupling_given = .false.     ! sol-dcoupling given
+    logical  :: diter_given     = .false.     ! sol-diter or sol-dtime given
     ! DERIVED (set by Scan_Ini_MI2 from what input.ini carries)
     logical :: run_ICE   = .false.   ! true when ICE-iter   is present in input.ini
     logical :: run_IGLOO = .false.   ! true when IGLOO-coupling is present in input.ini

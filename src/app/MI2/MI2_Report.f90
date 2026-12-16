@@ -14,7 +14,7 @@ module hydraMI2_Report
   private
 
   public :: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet
-  public :: Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources
+  public :: Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources, Report_Parcels
 
   !> The books: the mass of each gas species [kg] (allocated by the first block or delivery that carries a mass
   !  coupling), the energy [J] and its datum-offset part, handed to the gas over the run.
@@ -30,6 +30,8 @@ module hydraMI2_Report
 
   !> The current MOSE block: its domain clock at the start and, under report, the gas momentum and energy there.
   real(R8) :: tBlock0 = 0._R8, momBlock0(3) = 0._R8, enBlock0 = 0._R8
+  !> A step IGLOO shares, under report: its parcels' mass [kg], momentum (3) [kg m/s] and energy [J] at the start.
+  real(R8) :: parcels0(5) = 0._R8
 
   !> The cumulative MOSE iteration of the last frozen-source notice.
   integer :: frozenPrintIter = -1
@@ -163,6 +165,33 @@ contains
   end subroutine Report_Frozen_Sources
 
 
+  !> A step IGLOO shares, under report: the totals of IGLOO's parcels in flight over its materials (parcel_totals) at
+  !  the start of the step (start), and at its end the line igloo-parcels: mass, momentum (3), energy at both.
+  subroutine Report_Parcels ( IGLOO, start )
+    use hydraMI2_Config_Types_m, only: hydra_MI2_obj
+    use IGLOO_module,            only: obj_IGLOO
+    use IGLOO_Mod_Step,          only: parcel_totals
+    implicit none
+    type(obj_IGLOO), intent(in) :: IGLOO
+    logical,         intent(in) :: start
+    real(R8) :: tot(5), mass, momentum(3), energy
+    integer  :: m
+
+    if ( .not. hydra_MI2_obj%report ) return
+    tot = 0._R8
+    do m = 1, size(IGLOO%material)
+      call parcel_totals( IGLOO, m, mass, momentum, energy )
+      tot = tot + [mass, momentum, energy]
+    enddo
+    if ( start ) then
+      parcels0 = tot
+    else
+      call Report_Values( 'igloo-parcels', [parcels0, tot] )
+    endif
+
+  end subroutine Report_Parcels
+
+
   !> One [MI2-report] line: the tag, then the values.
   subroutine Report_Values ( tag, v )
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
@@ -218,8 +247,10 @@ contains
   !> After a MOSE block: what it handed the gas, into the books and, under report, onto the log. ICE's stored
   !  removals (rm: the rates in force, or the amounts delivered) and IGLOO's generated mass given to ICE (sm); then the
   !  sources in force, before the solves of this coupling step replace them, over the block's clock; and what ICE's
-  !  removals still hold. ICE_simulation is read only when ICE's sources are ready.
-  subroutine Report_Block_End ( MOSE_domain, ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, rm, sm )
+  !  removals still hold. ICE_simulation is read only when ICE's sources are ready. iglooStep: a step IGLOO shared, what
+  !  its stages handed the gas, weighed as the update weighs them (IGLOO's sources hold its last stage's rates).
+  subroutine Report_Block_End ( MOSE_domain, ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, rm, sm, &
+                                iglooStep )
     use MOSE_Advanced_Types_m,   only: MOSE_domain_type
     use ICE_Advanced_Types_m,    only: ICE_simulation_type
     use ICE_Global_m,            only: ngroups
@@ -230,6 +261,7 @@ contains
     use MOSE_Global_m,           only: nsc
     use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, &
                                        IGLOO_Handed, ICE_Handed, Removals_Handed
+    use IGLOO_Mod_Step,          only: relaxation_time
     implicit none
     type(MOSE_domain_type),    intent(in) :: MOSE_domain
     type(ICE_simulation_type), intent(in) :: ICE_simulation
@@ -238,6 +270,7 @@ contains
     integer,                   intent(in) :: n_cycle, n_couple
     type(removals_t),          intent(in) :: rm
     type(gen_t),               intent(in) :: sm
+    type(handed_t), optional,  intent(in) :: iglooStep
     type(handed_t) :: hIGLOO, hICE, hLaw
     real(R8) :: dt, mom1(3), en1, tau(2)
     integer  :: b, g, n(3)
@@ -265,7 +298,11 @@ contains
     dt       = MOSE_domain%time - tBlock0
     iglooSrc = IGLOO_src%ready .and. .not. IGLOO_src%eulerian
     if ( iglooSrc ) then
-      hIGLOO = IGLOO_Handed( MOSE_domain, IGLOO )
+      if ( present(iglooStep) ) then
+        hIGLOO = iglooStep
+      else
+        hIGLOO = IGLOO_Handed( MOSE_domain, IGLOO )
+      endif
       call Book( hIGLOO, dt )
     elseif ( IGLOO_src%ready ) then
       nAuditSkipped = nAuditSkipped + 1
@@ -305,7 +342,14 @@ contains
         call Report_Handed( 'ice-removed-stored', Removals_Handed( MOSE_domain, 1._R8 ) )
       endif
     endif
-    if ( iglooSrc ) call Report_Values( 'igloo-to-gas', [hIGLOO%mom, hIGLOO%energy, Mass_Of(hIGLOO)] )
+    if ( iglooSrc ) then
+      ! a step IGLOO shared: IGLOO's relaxation time last, as ice-to-gas carries ICE's
+      if ( present(iglooStep) ) then
+        call Report_Values( 'igloo-to-gas', [hIGLOO%mom, hIGLOO%energy, Mass_Of(hIGLOO), relaxation_time(IGLOO)] )
+      else
+        call Report_Values( 'igloo-to-gas', [hIGLOO%mom, hIGLOO%energy, Mass_Of(hIGLOO)] )
+      endif
+    endif
     if ( lawsOn ) then
       call Report_Values( 'channels-to-gas', [hLaw%mom, hLaw%energy, Mass_Of(hLaw)] )
       call Report_Channels( MOSE_domain )

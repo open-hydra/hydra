@@ -79,7 +79,7 @@ The stop point with d and T frozen is x0 + u0 τ_p = 0.0205463 m: the drop evapo
 
 Two sweeps are checked by default (`--sweeps 0,last`): sweep 0 against the initial gas, and the last sweep
 against `OUTPUT/gas-field.tec`, sampled as `[IGLOO-Numerics] gas-order` says (cell-wise constant at 1; at 2, below).
-The sweeps in between are not checkable: their gas is not written.
+The sweeps in between are not checked.
 
 **Gas order 2** (`evap-box-ord2`; IGLOO's default when the key is absent). IGLOO samples the gas on the dual mesh
 whose nodes are the cell centres (`fill_dual_nodes`): each node carries its cell's state, and at the drop's position,
@@ -202,7 +202,7 @@ passes (exit T 302.048731 K and 303.687689 K inside their burnout brackets, S 0.
 | the run (IGLOO cc125f0) with IGLOO's `LK-interface:` warning line planted in its log (`--log`) | L (1 line, quoted) |
 | evap-box-ord2's run against a gas-order-1 reference (`--ini` igloo-evap's `input.ini`, which differs only in `gas-order`; hydra 2afbfc8) | last sweep: E (exit T 0.064–0.106 K off; stream 1 one sample too few), S (11458 budgets), Q (9.4e-2 K), C (samples 4.5e-4 s late), G Eulerian (3.8e-3, 4.3e-3) |
 | igloo-evap's run (gas order 1) against a gas-order-2 reference (`--ini` evap-box-ord2's `input.ini`) | last sweep: E (exit T 0.073–0.120 K off; stream 1 one sample too many), S (18652 budgets), Q (0.131 K), C (samples 5.5e-4 s early), G Eulerian (5.1e-3, 5.9e-3) |
-| each box's run with stream 1's exit T on the last sweep raised by 1e-4 K (`part-outloc-A-sweep<N>.dat`) | E, stream 1 (budget 3.0e-6 K on evap-box, 1.8e-5 K on the others). Gated by `SOLUTIONTIME`, the time-accurate three printed it as information and passed |
+| each box's run with stream 1's exit T on the last sweep raised by 1e-4 K (`part-outloc-A.dat`) | E, stream 1 (budget 3.0e-6 K on evap-box, 1.8e-5 K on the others). Gated by `SOLUTIONTIME`, the time-accurate three printed it as information and passed |
 | each box's run with the `MOSE_ITERATION` line taken out of `gas-field.tec` | I; the last sweep is information. Gated by `SOLUTIONTIME`, evap-box passed (18 rows) |
 
 ## Use

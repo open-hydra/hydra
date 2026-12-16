@@ -60,9 +60,10 @@ if released:
     gen_per_kg = nu_s * (1.0 - xi) + xi * nu_ox * nu_rel
 else:
     worst = 0.0
+    tags = m.sweep_tags(run + '/OUTPUT', 'partL-outloc-AL2O3(L)', '.dat')
     for k, s in enumerate(steps):
         dt = s['t1'] - s['t0']
-        end = m.outloc(run + '/OUTPUT/partL-outloc-AL2O3(L)%s.dat' % ('' if k == 0 else '-sweep%d' % k))
+        end = m.outloc(run + '/OUTPUT/partL-outloc-AL2O3(L)%s.dat' % tags[k])
         for i in range(n):
             Te, ue, de = end[i + 1]
             r = xi * nu_ox

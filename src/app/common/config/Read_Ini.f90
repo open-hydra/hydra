@@ -20,6 +20,14 @@ contains
     ! Load input.ini
     call fini%load(filename='input.ini')
 
+    ! [HYDRA-IO] sol-dcoupling, sol-diter, sol-dtime are hydra-MI2's: refused here, not ignored
+    if ( fini%index(section_name='HYDRA-IO', option_name='sol-dcoupling') > 0 .or. &
+         fini%index(section_name='HYDRA-IO', option_name='sol-diter') > 0 .or.     &
+         fini%index(section_name='HYDRA-IO', option_name='sol-dtime') > 0 ) then
+      write(*,'(A)') '[ERROR] [HYDRA-IO] sol-dcoupling, sol-diter and sol-dtime are keys of hydra-MI2: remove them.'
+      error stop 1
+    endif
+
     ! Scan input.ini for unknown number of probes and multigrid levels
     call Scan_Ini(fini, nmgl)
 

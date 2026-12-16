@@ -318,9 +318,9 @@ def inlet(run):
         u = column(c, lambda n: n.lower().startswith('u_p'))
         k = inlet_k(os.path.join(run, 'INPUT', ph + '-bc.txt'))
         out['ice'] = dict(r=rho[0, :, 0] * u[0, :, 0] / (k * gf), rho=rho.sum(), k=k, phase=ph)
-    eul = glob.glob(os.path.join(run, 'OUTPUT', '*-euler1*.tec'))
+    eul = glob.glob(os.path.join(run, 'OUTPUT', '*-euler1.tec'))
     if eul:
-        last = sorted(eul, key=lambda p: int(p.rsplit('sweep', 1)[1].split('.')[0]) if 'sweep' in p else 0)[-1]
+        last = eul[0]   # IGLOO's last sweep (untagged)
         ph = os.path.basename(last).split('-euler1')[0]
         c = read_cc(last)
         rho = column(c, lambda n: 'rho' in n.lower())

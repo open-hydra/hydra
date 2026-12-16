@@ -1,6 +1,13 @@
 # Tier of every test: light under 5 s, medium 5 s to 100 s, heavy 100 s and more, measured at one thread
 # (test/CMakeLists.txt). Format: <Name> <tier> <seconds>, '-' where not measured.
-# The MI2 seconds: each case alone through test/MI2/run.sh -t 1 on sprop2 (ifx 2024.1 RELEASE build), 2026-11-25.
+# The MI2 seconds: each case alone through test/MI2/run.sh -t 1 on sprop2 (ifx 2024.1 RELEASE build), 2026-11-25;
+# shared-step, igloo-exchange, three-exchange and output-cadence on pcprop4 (ifx 2024.1, Release), 2026-12-16, the
+# shorter of two runs (0.3 s apart at most), binary, tests and scratch on a local disk. Those of 2026-12-15
+# (shared-step 444, a sum of two runs; igloo-exchange 4.6; three-exchange 3.0) were wrong: their runs read the tests
+# on /data10, an NFS mount on pcprop4, and most wrote their scratch there too, which slowed them about 4 to 8 times.
+# output-cadence was heavy without a measurement.
+# igloo-outputs on pcprop4 (ifx 2024.1, Release), 2026-12-16, three runs of 8.4 s to 8.5 s with the tests and the
+# scratch on a local disk (on /data10, an NFS mount on pcprop4, the same case took 90 s to 189 s).
 # fpe: its -fpe0 build (about 90 s) and one run. The validation scripts set their own threads (jpl: three runs of 8
 # at once); evap-box and the hot nozzle at one thread.
 MI2.igloo-evap                 medium 11.5
@@ -12,6 +19,8 @@ MI2.igloo-al-release           light  1.5
 MI2.igloo-al-keep              light  -
 MI2.ice-evap                   light  -
 MI2.ice-exchange               light  0.8
+MI2.igloo-exchange             light  0.6
+MI2.three-exchange             light  0.8
 MI2.ice-burn                   light  3.2
 MI2.ice-burnout                medium 5.0
 MI2.ice-burnout-steady         medium 32.0
@@ -26,7 +35,7 @@ MI2.twins                      medium 16.9
 MI2.burnout                    medium 7.7
 MI2.routing                    medium 5.8
 MI2.coupling-file              medium -
-MI2.shared-step                medium -
+MI2.shared-step                medium 75.4
 MI2.ini-reread                 medium 22.3
 MI2.floor-guard                medium 22.1
 MI2.gas-fraction               medium -
@@ -37,6 +46,8 @@ MI2.mass-flux-inlet            heavy  141.5
 MI2.inlet-face-velocity        medium -
 MI2.restart                    heavy  335.4
 MI2.relax-restart              medium 8.6
+MI2.output-cadence             medium 45.3
+MI2.igloo-outputs              medium 8.4
 MI2.fpe                        heavy  160
 MI2.validation.jpl             heavy  583
 MI2.validation.evap-box        heavy  633

@@ -9,7 +9,8 @@
 !>   ICE   : ICE-iter iterations on the new gas state
 !> A solver that does not run in a cycle leaves its last sources in force: MOSE keeps reading them.
 !> Where MOSE and ICE run together in physical time, a coupling step is one time step that both take, ICE first;
-!> with RK2 or RK3, stage by stage (hydraMI2_Shared_Step).
+!> with RK2 or RK3, stage by stage (hydraMI2_Shared_Step). A time-accurate IGLOO shares the step with MOSE the same
+!> way, stage by stage at MOSE's stages.
 !> When MOSE starts on its coarse grids, IGLOO and ICE see the finest grid filled from the level MOSE steps.
 !>
 !> This file is the schedule. The input and its refusals are in hydraMI2_Read_Ini; the exchange, and what lands
@@ -28,10 +29,10 @@ program hydra_MI2_program
                                      Print_Game_Over
   use hydraMI2_Read_Ini,       only: Read_Inifile_MI2, Read_Inifile_MI2_Runtime, Check_MOSE_Grid_Levels,    &
                                      Check_ICE_Grid_Levels, Check_Coupled_Inputs, Check_MOSE_Level1_Iter, &
-                                     Report_Schedule
+                                     Report_Schedule, Reread_At
   use hydraMI2_Mod_Import,     only: Find_Phases, Take_Phase, Report_Phases
   use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, mdotHanded, nHanded, &
-                                     Check_Shortage, &
+                                     Check_Shortage, handed_t, IGLOO_Handed, Add_Handed, &
                                      Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches, Gas_Field_For_IGLOO, &
                                      MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE, Check_IGLOO_Sources, Check_ICE_Sources, &
                                      Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean,                   &
@@ -41,15 +42,23 @@ program hydra_MI2_program
   use hydraMI2_Law_Channels,   only: Read_Law_Channels, Law_Step_Start, Law_After_Iteration, Law_After_MOSE,       &
                                      Law_After_IGLOO, LawxMOSE, lawsOn
   use hydraMI2_Shared_Step,    only: Shares_Step, Align_Clocks, Set_Shared_Step, Run_Time_Reached, Step_Stages, &
-                                     Last_Stage_Weight
+                                     Last_Stage_Weight, Set_IGLOO_Clock, ICE_Shares, IGLOO_Shares, Stage_Weight, &
+                                     Align_IGLOO_Clock, Step_Group, Check_Step_Clocks, Check_Clocks, iglooClock, &
+                                     FROZEN_WRITES
   use hydraMI2_Restart,        only: Setup_Restart, Remove_Stale_Handoff, Note_Outputs, Save_Handoff_If_Fields_Current, &
-                                     Write_ICE_Exchange, Made_No_Iteration, Restore_Relaxation,              &
-                                     Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
+                                     Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
+                                     Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation, &
+                                     Check_IGLOO_Restart, Remove_Stale_Population, Save_Population_If_Field_Current, &
+                                     Write_Population
   use hydraMI2_Report,         only: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
-                                     Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources
+                                     Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources, &
+                                     Report_Parcels
+  use hydraMI2_Output,         only: Common_Output, Hydra_Output_Due, Write_MOSE_Output, Write_ICE_Output, &
+                                     IGLOO_Output_Tag
 
   use MOSE_Advanced_Types_m, only: MOSE_simulation_type, MOSE_domain_type
-  use MOSE_Config_Types_m,   only: MOSE_obj_sim_param => obj_sim_param, MOSE_obj_multigrid => obj_multigrid
+  use MOSE_Config_Types_m,   only: MOSE_obj_sim_param => obj_sim_param, MOSE_obj_multigrid => obj_multigrid, &
+                                   MOSE_obj_io => obj_io
   use MOSE_Procedures_m,     only: MOSE_type
 
   use ICE_Advanced_Types_m,  only: ICE_simulation_type
@@ -57,6 +66,7 @@ program hydra_MI2_program
   use ICE_Procedures_m,      only: ICE_type
 
   use IGLOO_module,          only: obj_IGLOO
+  use IGLOO_Mod_Step,        only: IGLOO_time_accurate => time_accurate
 
   implicit none
 
@@ -71,8 +81,20 @@ program hydra_MI2_program
   integer :: n_cycle, n_couple, i_MOSE
   !> The solver made the iteration the schedule gives as its last of the run (its postprocess is the end-of-run output).
   logical :: MOSE_ended = .false., ICE_ended = .false.
-  !> MOSE and ICE, advanced together in physical time, have reached the end of the run before that of the schedule.
+  !> MOSE, advanced together in physical time with ICE or IGLOO, has reached the end of the run before the schedule's.
   logical :: timeEnded = .false.
+  !> The coupling steps of the run, counted over its cycles; the current one is a common output of sol-dcoupling.
+  integer :: n_step = 0
+  logical :: commonOut = .false.
+  !> MOSE wrote its solution of the step's end in this coupling step: IGLOO's files of the step take its number.
+  logical :: MOSE_stepOut = .false.
+  !> IGLOO's last sweep was the run's last as the schedule then stood; the tag of its files.
+  logical :: sweptLast = .true.
+  character(len=:), allocatable :: lastTag
+  !> IGLOO's last sweep: its coupling step, whether it wrote its files; the last sweep that wrote: its step and tag.
+  integer :: sweepStep = 0, wroteStep = 0
+  logical :: sweepWrote = .false.
+  character(len=:), allocatable :: wroteTag
 
   ! ---------------------------------------------------------------------------
   ! Setup
@@ -90,7 +112,8 @@ program hydra_MI2_program
     call Print_Marker( Cycle_Text(n_cycle) )
 
     ! the coupling-step count ends a cycle: a solver that meets its own stop condition ends its part of the step, not
-    ! the run. Where MOSE and ICE share their steps, the end time ends the run, and so does either one's own condition
+    ! the run. Where MOSE shares its steps with ICE or IGLOO, the end time ends the run, and so does MOSE's or ICE's
+    ! own condition
     n_couple = 0
     do
       if ( Shares_Step(n_cycle) ) then
@@ -98,7 +121,12 @@ program hydra_MI2_program
         if ( timeEnded ) exit
       endif
       n_couple = n_couple + 1
-      call Read_Inifile_MI2_Runtime( n_couple )
+      n_step   = n_step + 1
+      call Read_Inifile_MI2_Runtime( n_couple, n_cycle )
+      ! MOSE and ICE still on one clock: ICE reads its own input.ini again during the run
+      call Check_Clocks( n_cycle )
+      ! a common output of sol-dcoupling, as input.ini now gives it
+      commonOut = Common_Output( n_step )
 
       if ( Shares_Step(n_cycle) ) then
         call Advance_Together()
@@ -199,8 +227,11 @@ contains
     if ( hydra_MI2_obj%run_IGLOO ) then
       call Gas_Field_For_IGLOO( MOSE_simulation%domain(1), MOSE_simulation%IOfield(1), gas_for_igloo )
       call IGLOO%setup( gas_for_igloo )
+      call Set_IGLOO_Clock( IGLOO_time_accurate(IGLOO) )
       call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )
+      ! a restart: a time-accurate IGLOO's population read back, or IGLOO's restart rule
+      call Check_IGLOO_Restart( IGLOO, MOSE_simulation%domain(1)%time )
       ! a MOSE restart: the under-relaxation store of its gas field, or the first source taken whole
       call Restore_Relaxation()
     endif
@@ -219,6 +250,7 @@ contains
     ! past every set-up refusal: a new ICE run drops the hand-off an earlier run left
     call Remove_Stale_Handoff()
     call Remove_Stale_Relaxation()
+    if ( hydra_MI2_obj%run_IGLOO ) call Remove_Stale_Population( IGLOO )
 
   end subroutine Setup_Solvers
 
@@ -229,7 +261,7 @@ contains
     implicit none
     type(removals_t) :: removals
     type(gen_t)      :: gen
-    integer :: nIter, nRun, itermaxKept, level
+    integer :: nIter, nRun, itermaxKept, level, num0
     logical :: lastIter, rebuilt
 
     nIter = hydra_obj_sim_param%MOSE_iter(n_cycle)
@@ -244,6 +276,8 @@ contains
     if ( MOSE_ended .and. nIter > 0 ) call Resumed( 'MOSE', MOSE_ended )
     MOSE_obj_sim_param%TODO = 1
     nRun = 0
+    num0 = MOSE_obj_io%output_number
+    level = MOSE_obj_multigrid%MG_level
     do i_MOSE = 1, nIter
       if ( MOSE_obj_sim_param%TODO > 2 ) exit
       ! the run's last MOSE iteration ends on MOSE's own iteration limit (TODO = 3), as a run of MOSE alone: its
@@ -277,9 +311,22 @@ contains
       ! MOSE's postprocess reads input.ini again at its own interval
       call Check_MOSE_Level1_Iter()
       call Note_Outputs()
-      ! the field MOSE has just written, if any, takes IGLOO's under-relaxation store with it
+      ! the field MOSE has just written, if any, takes IGLOO's under-relaxation store with it, and a time-accurate
+      ! IGLOO's population (a cycle where it does not take the step): after IGLOO's outputs if a common output follows
       if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
+      if ( hydra_MI2_obj%run_IGLOO .and. .not. (commonOut .and. i_MOSE == nIter) ) &
+        call Save_Population_If_Field_Current( IGLOO )
     enddo
+
+    ! a common output: MOSE's solution of the step's end, the state its own output would have written; not after a
+    ! block whose last iteration stepped a coarse level (level: that iteration's; MG_level may be lowered since)
+    if ( commonOut .and. level == 1 ) call MOSE_Step_Output()
+    MOSE_stepOut = MOSE_obj_io%output_number /= num0 .and. Output_Current('MOSE')
+    ! a time-accurate IGLOO sitting this cycle out writes at a common output; its population then follows MOSE's field
+    if ( commonOut ) then
+      if ( .not. MOSE_ended ) call TA_IGLOO_Output( IGLOO_Output_Tag( .false., MOSE_stepOut, n_step ), .false. )
+      if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO )
+    endif
 
     ! the gas the coupler reads from here on is the finest grid's
     call Fill_Finest_Grid( MOSE_simulation )
@@ -323,11 +370,37 @@ contains
   end subroutine MOSE_external_routine
 
 
+  !> A common output's MOSE solution, after MOSE's iterations: written as MOSE writes an output of its own on its finest
+  !  grid, unless that state is on disk already, its end-of-run output follows, or MOSE steps a coarse level; then
+  !  noted, with IGLOO's under-relaxation store when it is the field a restart reads. A time-accurate IGLOO's population
+  !  follows IGLOO's outputs of the step: the caller saves it.
+  subroutine MOSE_Step_Output()
+    implicit none
+
+    if ( MOSE_ended .or. MOSE_obj_multigrid%MG_level /= 1 .or. Output_Current('MOSE') ) return
+    call Write_MOSE_Output( MOSE_simulation )
+    call Note_Outputs()
+    if ( hydra_MI2_obj%run_IGLOO ) call Save_Relaxation_If_Field_Current()
+
+  end subroutine MOSE_Step_Output
+
+
+  !> A common output's ICE solution, after ICE's iterations (ICE runs on one level): as MOSE_Step_Output.
+  subroutine ICE_Step_Output()
+    implicit none
+
+    if ( ICE_ended .or. Output_Current('ICE') ) return
+    call Write_ICE_Output( ICE_simulation )
+    call Note_Outputs()
+
+  end subroutine ICE_Step_Output
+
+
   !> IGLOO's part of a coupling step: one sweep on the gas state MOSE has just reached, in the coupling mode of the
   !  cycle. Nothing when IGLOO-coupling = none: its sources stay frozen.
   subroutine Advance_IGLOO()
     implicit none
-    logical :: eulerian
+    logical :: eulerian, cycleEnd, sweepWrites
 
     if ( hydra_MI2_obj%IGLOO_coupling(n_cycle) == IGLOO_NONE ) return
 
@@ -342,13 +415,29 @@ contains
     call Evaluate_Gas_Once( MOSE_simulation%domain(1) )
     call MOSExIGLOO( MOSE_simulation%domain(1), IGLOO )
     call Report_Inlet( mdotHanded, nHanded )
+    ! IGLOO writes at a common output, at the end of its cycle, and before a re-read of input.ini (which may switch it
+    ! off); the run's last sweep is untagged
+    cycleEnd    = n_couple >= hydra_obj_sim_param%N_Coupling(n_cycle)
+    sweptLast   = cycleEnd .and. all( hydra_MI2_obj%IGLOO_coupling(n_cycle+1:) == IGLOO_NONE )
+    sweepWrites = commonOut .or. cycleEnd .or. Reread_At( n_couple + 1 )
+    lastTag     = IGLOO_Output_Tag( sweptLast, MOSE_stepOut, n_step )
+    call IGLOO%set_output( sweepWrites, lastTag )
     call IGLOO%solve()
+    sweepStep  = n_step
+    sweepWrote = sweepWrites
+    if ( sweepWrites ) then
+      wroteStep = n_step
+      wroteTag  = lastTag
+    endif
 
     ! IGLOO%source / %euler are valid from here until the next reset_state
     IGLOO_src = source_state_t( ready=.true., eulerian=eulerian, cycle=n_cycle, step=n_couple )
 
     ! refuse a non-finite value before MOSE applies it: the source-mode rates, or the Eulerian fields
     call Check_IGLOO_Sources( MOSE_simulation%domain(1), IGLOO, eulerian )
+
+    ! a writing sweep's grid files: the source and Eulerian fields, valid until the next reset_state
+    if ( sweepWrites ) call IGLOO%writeout()
 
   end subroutine Advance_IGLOO
 
@@ -388,6 +477,9 @@ contains
       ICE_src = source_state_t( ready=.true., cycle=n_cycle, step=n_couple )
     enddo
 
+    ! a common output: ICE's solution of the step's end, the state its own output would have written
+    if ( commonOut ) call ICE_Step_Output()
+
     call ICE_Block_Mean( ICE_simulation%domain(1) )
     ! the ICE time the generated mass's rates were integrated over
     if ( handRates .and. hydra_MI2_obj%ICE_iter(n_cycle) /= 0 ) &
@@ -401,46 +493,112 @@ contains
   end subroutine Advance_ICE
 
 
-  !> A coupling step of a cycle that advances MOSE and ICE together in physical time: the time step both take, ICE's
-  !  step on the gas at its start, then MOSE's with what that step gave it. Each solver's output comes after both have
-  !  stepped. timeEnded: the run has reached its end time, or either solver its own stop condition; the step's output
-  !  is then the end-of-run one.
+  !> A coupling step of a cycle that advances MOSE together in physical time with ICE, with a time-accurate IGLOO, or
+  !  with both: the time step they take, the condensed solvers' step on the gas at its start, then MOSE's with what that
+  !  step gave it (stage by stage with IGLOO, and with ICE under the same RK2 or RK3); the clocks then agree. Each
+  !  solver's output comes after the step.
+  !  timeEnded: the run has reached its end time, or a solver its own stop condition; the step's output is then the
+  !  end-of-run one.
   subroutine Advance_Together()
     implicit none
     type(removals_t) :: removals
     type(gen_t)      :: gen
-    logical :: atEnd, lastMOSE, lastICE
+    type(handed_t)   :: iglooStep
+    character(len=:), allocatable :: group
+    logical :: atEnd, lastMOSE, lastICE, withICE, withIGLOO
+    integer :: it0, num0
+    real(R8) :: t0
 
-    call Align_Clocks( MOSE_simulation%domain(1), ICE_simulation%domain(1), n_cycle )
+    withICE   = ICE_Shares( n_cycle )
+    withIGLOO = IGLOO_Shares( n_cycle )
+    group     = Step_Group( n_cycle )
+    if ( withICE ) call Align_Clocks( MOSE_simulation%domain(1), ICE_simulation%domain(1), n_cycle )
+    if ( withIGLOO ) call Align_IGLOO_Clock( MOSE_simulation%domain(1), IGLOO, n_cycle )
+    it0  = MOSE_simulation%domain(1)%iter
+    t0   = MOSE_simulation%domain(1)%time
+    num0 = MOSE_obj_io%output_number
+    ! the sources of a solver that does not iterate in this cycle stay in force
+    call Report_Frozen_Sources( IGLOO_src, ICE_src, n_cycle, n_couple )
     call Report_Block_Start( MOSE_simulation%domain(1) )
+    if ( withIGLOO ) call Report_Parcels( IGLOO, .true. )
 
-    ! the gas at the start of the step, then the step
-    call MOSExICE( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
-    call Set_Shared_Step( MOSE_simulation%domain(1), ICE_simulation%domain(1), hydra_obj_sim_param%time_threshold, atEnd )
+    ! the gas at the start of the step, then the step; before MOSE's first iteration of the run its boundary records
+    ! (the inflow mass flow MOSExIGLOO hands) are not computed yet
+    if ( withICE ) call MOSExICE( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+    if ( withIGLOO ) then
+      call Evaluate_Gas_Once( MOSE_simulation%domain(1) )
+      call MOSExIGLOO( MOSE_simulation%domain(1), IGLOO )
+      call Report_Inlet( mdotHanded, nHanded )
+    endif
+    call Set_Shared_Step( MOSE_simulation%domain(1), ICE_simulation, IGLOO, n_cycle, hydra_obj_sim_param%time_threshold, &
+                          atEnd )
     lastMOSE = atEnd .or. Last_Of_Run( hydra_obj_sim_param%MOSE_iter, 1 )
-    lastICE  = atEnd .or. Last_Of_Run( hydra_MI2_obj%ICE_iter, 1 )
+    lastICE  = .false.
+    if ( withICE ) lastICE = atEnd .or. Last_Of_Run( hydra_MI2_obj%ICE_iter, 1 )
 
-    if ( Step_Stages() > 1 ) then
-      call Advance_Stages( lastMOSE, lastICE, removals )
+    if ( withIGLOO .or. Step_Stages(n_cycle) > 1 ) then
+      call Advance_Stages( lastMOSE, lastICE, removals, iglooStep )
     else
       call Advance_Euler( lastMOSE, lastICE, removals )
     endif
-    call Report_Block_End( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, &
-                           removals, gen )
+    call Check_Step_Clocks( MOSE_simulation%domain(1), ICE_simulation, IGLOO, n_cycle )
+    ! a step IGLOO shared: the books take what its stages handed, weighed as the update weighs them
+    if ( withIGLOO ) then
+      call Report_Block_End( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, &
+                             removals, gen, iglooStep )
+      call Report_Parcels( IGLOO, .false. )
+    else
+      call Report_Block_End( MOSE_simulation%domain(1), ICE_simulation, IGLOO, IGLOO_src, ICE_src, n_cycle, n_couple, &
+                             removals, gen )
+    endif
 
     ! a solver that meets its own stop condition ends the run for both
     timeEnded = atEnd
-    if ( MOSE_obj_sim_param%TODO > 2 .and. .not. lastMOSE ) call Stopped( 'MOSE' )
-    if ( ICE_obj_sim_param%TODO  > 2 .and. .not. lastICE )  call Stopped( 'ICE' )
+    if ( MOSE_obj_sim_param%TODO > 2 .and. .not. lastMOSE ) call Stopped( 'MOSE', group )
+    if ( withICE ) then
+      if ( ICE_obj_sim_param%TODO  > 2 .and. .not. lastICE )  call Stopped( 'ICE', group )
+    endif
     if ( timeEnded ) return
 
-    if ( ICE_obj_sim_param%TODO  <= 2 ) call ICE%postprocess( ICE_simulation )
+    if ( withICE ) then
+      if ( ICE_obj_sim_param%TODO  <= 2 ) call ICE%postprocess( ICE_simulation )
+    endif
     if ( MOSE_obj_sim_param%TODO <= 2 ) call MOSE%postprocess( MOSE_simulation )
     call Check_MOSE_Level1_Iter()
     call Note_Outputs()
-    call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
+    ! a common output of [HYDRA-IO] sol-diter, sol-dtime, after the solvers' own outputs of the step are noted; a
+    ! cycle MOSE shares with IGLOO alone takes no ICE step, and its common output writes no ICE file
+    if ( Hydra_Output_Due( it0, MOSE_simulation%domain(1)%iter, t0, MOSE_simulation%domain(1)%time ) ) then
+      call MOSE_Step_Output()
+      if ( withICE ) call ICE_Step_Output()
+      ! a time-accurate IGLOO, sharing the step or frozen, under MOSE's number of this step; none at the schedule's last step
+      if ( .not. MOSE_ended ) call TA_IGLOO_Output( IGLOO_Output_Tag( .false., &
+        MOSE_obj_io%output_number /= num0 .and. Output_Current('MOSE'), n_step ), .false. )
+    endif
+    if ( hydra_MI2_obj%run_ICE ) call Save_Handoff_If_Fields_Current( ICE_simulation, ICE_src%ready )
+    ! the population follows every write of MOSE's restart field, whatever [HYDRA-IO] sol-diter says, in a cycle IGLOO
+    ! shares and in one it does not (a time-accurate IGLOO frozen)
+    ! after IGLOO's outputs of the step: it holds the wall window they leave open
+    if ( hydra_MI2_obj%run_IGLOO ) call Save_Population_If_Field_Current( IGLOO )
 
   end subroutine Advance_Together
+
+
+  !> A time-accurate IGLOO's outputs (source, parcels in flight, wall window) under tag, once its parcels have a time:
+  !  at the end of the run (last), at a common output of a step it shares, and of a cycle it sits out (FROZEN_WRITES).
+  subroutine TA_IGLOO_Output ( tag, last )
+    implicit none
+    character(len=*), intent(in) :: tag
+    logical,          intent(in) :: last
+
+    if ( .not. (hydra_MI2_obj%run_IGLOO .and. iglooClock) ) return
+    if ( .not. last ) then
+      if ( .not. (IGLOO_Shares( n_cycle ) .or. FROZEN_WRITES) ) return
+    endif
+    call IGLOO%set_output( .true., tag )
+    call IGLOO%writeout()
+
+  end subroutine TA_IGLOO_Output
 
 
   !> The shared step with euler: ICE's step, then MOSE's with what ICE's gave it.
@@ -483,96 +641,138 @@ contains
   end subroutine Advance_Euler
 
 
-  !> The shared step with RK2 or RK3, stage by stage (hydraMI2_Shared_Step): at each stage ICE receives the gas of
-  !  the stage's state and takes its stage, then MOSE takes its own with ICE's exchange of that stage. The drops that
-  !  burn out leave after ICE's last stage, and the gas receives them in its last.
-  subroutine Advance_Stages( lastMOSE, lastICE, removals )
+  !> The shared step stage by stage (hydraMI2_Shared_Step): with ICE under the same RK2 or RK3, with a time-accurate
+  !  IGLOO at MOSE's stages (1, 2 or 3), or with both at MOSE's stages. At each stage the condensed solvers receive the
+  !  gas of the stage's state and take their stages, then MOSE takes its own with their exchanges. The drops that burn
+  !  out leave after ICE's last stage, and the gas receives them in its last; IGLOO's parcels meet the boundaries after
+  !  its last stage. ICE's stored removals reach the gas in the last stage whichever solver shares the step. iglooStep:
+  !  what IGLOO's stages handed the gas, weighed as the update weighs them (Stage_Weight).
+  subroutine Advance_Stages( lastMOSE, lastICE, removals, iglooStep )
     use MOSE_Mod_Explicit,     only: MOSE_Begin => Shared_Step_Begin, MOSE_Stage => Shared_Step_Stage, &
                                      MOSE_End => Shared_Step_End
     use ICE_Mod_Explicit,      only: ICE_Begin => Shared_Step_Begin, ICE_Stage => Shared_Step_Stage, &
                                      ICE_Events => Shared_Step_Events, ICE_End => Shared_Step_End
     use ICE_Mod_GhostExchange, only: select_ghost_level
     use ICE_Mod_Timers,        only: ICE_timer_iter_begin => timer_iter_begin, ICE_timer_iter_end => timer_iter_end
+    use IGLOO_Mod_Step,        only: IGLOO_Begin => Shared_Step_Begin, IGLOO_Stage => Shared_Step_Stage, &
+                                     IGLOO_Events => Shared_Step_Events, IGLOO_End => Shared_Step_End
     implicit none
     logical,          intent(in)    :: lastMOSE, lastICE
     type(removals_t), intent(inout) :: removals
-    logical  :: rebuilt
+    type(handed_t),   intent(out)   :: iglooStep
+    logical  :: rebuilt, withICE, withIGLOO
     integer  :: itermaxMOSE, itermaxICE, k, n
     real(R8) :: w
 
+    withICE   = ICE_Shares( n_cycle )
+    withIGLOO = IGLOO_Shares( n_cycle )
     if ( lawsOn ) then
-      write(*,'(A)') ' [ERROR] MI2: MOSE and ICE advance together stage by stage (time-scheme RK2 or RK3), and '// &
-        '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together. Use '// &
-        'time-scheme = euler'
+      if ( withICE .and. .not. withIGLOO ) then
+        write(*,'(A)') ' [ERROR] MI2: MOSE and ICE advance together stage by stage (time-scheme RK2 or RK3), and '// &
+          '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together. Use '// &
+          'time-scheme = euler'
+      elseif ( withICE ) then
+        write(*,'(A)') ' [ERROR] MI2: MOSE, ICE and a time-accurate IGLOO advance together stage by stage, and '// &
+          '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together'
+      else
+        write(*,'(A)') ' [ERROR] MI2: MOSE and a time-accurate IGLOO advance together stage by stage, and '// &
+          '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together'
+      endif
       error stop 1
     endif
-    n = Step_Stages()
+    n = Step_Stages( n_cycle )
     w = Last_Stage_Weight( n )
 
-    if ( ICE_ended )  call Resumed( 'ICE', ICE_ended )
+    if ( withICE ) then
+      if ( ICE_ended )  call Resumed( 'ICE', ICE_ended )
+    endif
     if ( MOSE_ended ) call Resumed( 'MOSE', MOSE_ended )
-    ICE_obj_sim_param%TODO  = 1
+    if ( withICE ) ICE_obj_sim_param%TODO  = 1
     MOSE_obj_sim_param%TODO = 1
     i_MOSE = 1
-    itermaxICE  = ICE_simulation%domain(1)%itermax
+    if ( withICE ) itermaxICE  = ICE_simulation%domain(1)%itermax
     itermaxMOSE = MOSE_simulation%domain(1)%itermax
     if ( lastICE )  ICE_simulation%domain(1)%itermax  = ICE_obj_sim_param%iter_from_call + 1
     if ( lastMOSE ) MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
     call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
     MOSE_obj_sim_param%HYDRA_time_accurate = .true.
 
-    call ICE_timer_iter_begin()
-    call select_ghost_level( 1 )
-    call ICE_Begin( ICE_simulation%domain(1) )
+    if ( withICE ) then
+      call ICE_timer_iter_begin()
+      call select_ghost_level( 1 )
+      call ICE_Begin( ICE_simulation%domain(1) )
+    endif
+    if ( withIGLOO ) call IGLOO_Begin( IGLOO, n )
     call MOSE_Begin( MOSE_simulation%domain )
 
     do k = 1, n
-      ! the gas of the stage's state (that of the step's start, for the first, ICE has: Advance_Together)
-      if ( k > 1 ) call MOSExICE( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
-      call ICE_Stage( ICE_simulation%domain(1), k )
-      if ( k == n ) then
-        ! the burn-out and births of ICE's step; its removals reach the gas in this stage, weighed w by the update
-        call ICE_Events( ICE_simulation%domain(1) )
-        call Take_ICE_Removals( ICE_simulation%domain(1) )
-        call Open_Removals( MOSE_simulation%domain(1), .true., 1, removals, w )
+      ! the gas of the stage's state (that of the step's start, for the first, ICE or IGLOO has: Advance_Together)
+      if ( k > 1 ) then
+        if ( withICE )   call MOSExICE( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+        if ( withIGLOO ) call MOSExIGLOO( MOSE_simulation%domain(1), IGLOO )
       endif
-      ICE_src = source_state_t( ready=.true., cycle=n_cycle, step=n_couple )
+      if ( withICE ) call ICE_Stage( ICE_simulation%domain(1), k )
+      if ( withIGLOO ) then
+        call IGLOO_Stage( IGLOO, k )
+        ! refuse a non-finite rate before MOSE's stage applies it
+        call Check_IGLOO_Sources( MOSE_simulation%domain(1), IGLOO, .false. )
+        call Add_Handed( iglooStep, IGLOO_Handed( MOSE_simulation%domain(1), IGLOO ), Stage_Weight( n, k ) )
+      endif
+      if ( k == n ) then
+        if ( withICE ) then
+          ! the burn-out and births of ICE's step; its removals reach the gas in this stage, weighed w by the update
+          call ICE_Events( ICE_simulation%domain(1) )
+          call Take_ICE_Removals( ICE_simulation%domain(1) )
+        endif
+        ! IGLOO's parcels over the step: the boundaries they meet, their exits
+        if ( withIGLOO ) call IGLOO_Events( IGLOO )
+        ! ICE's stored removals: of this step, or of ICE's last step in an earlier cycle
+        if ( hydra_MI2_obj%run_ICE ) &
+          call Open_Removals( MOSE_simulation%domain(1), withICE .or. ICE_src%ready, 1, removals, w )
+      endif
+      if ( withICE )   ICE_src   = source_state_t( ready=.true., cycle=n_cycle, step=n_couple )
+      if ( withIGLOO ) IGLOO_src = source_state_t( ready=.true., cycle=n_cycle, step=n_couple )
       call MOSE_Stage( MOSE_simulation%domain, k, MOSE_external_routine )
     enddo
-    call Close_Removals( MOSE_simulation%domain(1), 1, removals, w )
+    if ( hydra_MI2_obj%run_ICE ) call Close_Removals( MOSE_simulation%domain(1), 1, removals, w )
 
-    call ICE_End( ICE_simulation%domain(1) )
-    call ICE_timer_iter_end()
+    if ( withICE ) then
+      call ICE_End( ICE_simulation%domain(1) )
+      call ICE_timer_iter_end()
+    endif
+    if ( withIGLOO ) call IGLOO_End( IGLOO )
     call MOSE_End( MOSE_simulation%domain )
     MOSE_obj_sim_param%HYDRA_time_accurate = .false.
-    ICE_simulation%domain(1)%itermax  = itermaxICE
+    if ( withICE ) ICE_simulation%domain(1)%itermax  = itermaxICE
     MOSE_simulation%domain(1)%itermax = itermaxMOSE
-    ICE_ended  = lastICE
+    if ( withICE ) ICE_ended  = lastICE
     MOSE_ended = lastMOSE
 
     ! the step's rates, as after a step of euler
-    call Add_ICE_Means( ICE_simulation%domain(1) )
-    call ICE_Block_Mean( ICE_simulation%domain(1) )
-    call Check_ICE_Sources( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+    if ( withICE ) then
+      call Add_ICE_Means( ICE_simulation%domain(1) )
+      call ICE_Block_Mean( ICE_simulation%domain(1) )
+      call Check_ICE_Sources( MOSE_simulation%domain(1), ICE_simulation%domain(1) )
+    endif
     call Check_Shortage()
 
   end subroutine Advance_Stages
 
 
-  !> A solver's own stop condition, met in a step MOSE and ICE take together, ends the run.
-  subroutine Stopped ( solver )
+  !> A solver's own stop condition, met in a step the solvers of group take together, ends the run.
+  subroutine Stopped ( solver, group )
     implicit none
-    character(len=*), intent(in) :: solver
+    character(len=*), intent(in) :: solver, group
 
     write(*,'(A)') ' [MI2] '//solver//' has met its own stop condition ([' //solver//'-Parameters] iter-threshold '// &
-      'or time-threshold), which ends the run: MOSE and ICE advance together'
+      'or time-threshold), which ends the run: '//group//' advance together'
     timeEnded = .true.
 
   end subroutine Stopped
 
 
   !> Each solver's end-of-run output (TODO = 3): its last iteration's rows and the solution due there, written once,
-  !  then its final solution; ICE's hand-off; IGLOO's fields of its last sweep; the books closed.
+  !  then its final solution; ICE's hand-off; the books closed. A steady IGLOO wrote its files at its writing sweeps.
   subroutine Final_Postprocess()
     implicit none
 
@@ -587,6 +787,11 @@ contains
       call MOSE%postprocess( MOSE_simulation )
     endif
     if ( hydra_MI2_obj%run_IGLOO ) call Write_Relaxation()
+    ! a time-accurate IGLOO's last outputs, untagged, then its parcels with the gas field MOSE has just written
+    if ( hydra_MI2_obj%run_IGLOO .and. .not. Made_No_Iteration('MOSE') ) then
+      call TA_IGLOO_Output( IGLOO_Output_Tag( .true., .false., n_step ), .true. )
+      call Write_Population( IGLOO )
+    endif
     if ( hydra_MI2_obj%run_ICE ) then
       ICE_obj_sim_param%TODO = 3
       if ( Made_No_Iteration('ICE') ) then
@@ -596,12 +801,46 @@ contains
       endif
       call Write_ICE_Exchange( ICE_simulation, ICE_src%ready, MOSE_obj_sim_param%iter_general )
     endif
-    ! IGLOO's fields are those of its last sweep: none when no cycle advanced it
-    if ( IGLOO_src%ready ) call IGLOO%writeout()
+    ! IGLOO's last sweep is not on disk, or carries a non-last tag, when the sweeps after it were not made (input.ini
+    ! read again, or the run ended before them)
+    if ( sweepStep > 0 ) call Last_Sweep_Notice()
 
     call Report_End( MOSE_simulation%domain(1) )
 
   end subroutine Final_Postprocess
+
+
+  !> IGLOO's last sweep was not the schedule's last when it was made: the sweeps that were to follow it were not made
+  !  (input.ini, read again, removed them, or the run ended before them: an end time or a solver's stop in a shared
+  !  cycle), so its files carry the tag of a sweep that is not the last. A last sweep that wrote no file is not on disk:
+  !  the notice names the files that are, those of the last sweep that wrote, whatever sol-overwrite says (a guard: the
+  !  sweep before a re-read of input.ini writes, so a re-read that switches IGLOO off finds its last sweep on disk).
+  subroutine Last_Sweep_Notice ()
+    implicit none
+    character(len=12) :: a, b
+    character(len=:), allocatable :: onDisk
+
+    if ( sweepWrote ) then
+      if ( sweptLast .or. lastTag == '' ) return
+      write(*,'(A)') ' [MI2] IGLOO''s files of its last sweep carry the tag "'//lastTag//'": the sweeps that were '// &
+        'to follow it were not made (input.ini, read again, removed them, or the run ended before them)'
+      return
+    endif
+    write(a,'(I0)') sweepStep
+    if ( wroteStep == 0 ) then
+      onDisk = 'IGLOO wrote no file in this run'
+    else
+      write(b,'(I0)') wroteStep
+      if ( wroteTag == '' ) then
+        onDisk = 'IGLOO''s files on disk are those of coupling step '//trim(b)//', untagged'
+      else
+        onDisk = 'IGLOO''s files on disk are those of coupling step '//trim(b)//', tag "'//wroteTag//'"'
+      endif
+    endif
+    write(*,'(A)') ' [MI2] IGLOO''s last sweep (coupling step '//trim(a)//') is not on disk: it wrote no file, and '// &
+      'input.ini, read again, set IGLOO-coupling = none before the sweep that would have written. '//onDisk
+
+  end subroutine Last_Sweep_Notice
 
 
   !> Whether IGLOO makes a sweep in the current coupling step (a run without IGLOO has no list of cycles).

@@ -11,9 +11,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
   in which the others took mass: none, as the first are served first.
+- `hydra-MI2`, `[HYDRA-IO]`: outputs the solvers write together. `sol-dcoupling` sets the coupling steps of the run
+  between those of MOSE, ICE and IGLOO in the cycles that do not share their steps; `sol-diter` and `sol-dtime` set the
+  MOSE iterations and the physical time between those of MOSE and ICE in the cycles that do. `hydra-MF` and
+  `hydra-AF` refuse the three keys. See [Output files](docs/user/mi2.md#output-files).
+- `hydra-MI2`: IGLOO writes its particle and grid files at those outputs, at the end of each cycle in which it sweeps,
+  at the sweep before each re-read of `input.ini` and at its last sweep, tagged with MOSE's output number or the
+  coupling step when `[MOSE-IO] sol-overwrite = false`; the end of the run says which of its sweeps is on disk.
+- `hydra-MI2`: MOSE and a time-accurate IGLOO (`[IGLOO-Numerics] time-accurate = true`) take each time step together,
+  stage by stage at MOSE's stages; the books of such a step and IGLOO's relaxation time in the coupling report. IGLOO's
+  parcels start at MOSE's time at the first step IGLOO shares, and their time advances with the steps it shares: ICE
+  may share MOSE's steps in the cycles before, or after once IGLOO is frozen to the end of the run, and a cycle in
+  which IGLOO would share steps again after steps it sat out is refused. The population of a time-accurate IGLOO, at
+  its parcels' time, is written with MOSE's restart field and read back by a restart. Test case `igloo-exchange` and
+  the IGLOO blocks of `shared-step`. See
+  [MOSE and a time-accurate IGLOO](docs/user/mi2.md#mose-and-a-time-accurate-igloo).
+- `hydra-MI2`: MOSE, ICE and a time-accurate IGLOO take each time step of a cycle together, stage by stage at MOSE's
+  stages, both condensed solvers on the gas of each stage; the step bounds the two loads together (1/dt = 1/ICE's
+  relaxation step + 1/IGLOO's offer). Such a cycle needs ICE's time-scheme equal to MOSE's and `tau-factor` above 0,
+  checked before each step too, with ICE's `time-accurate`, as ICE reads its own `input.ini` again during the run; the
+  clocks of the solvers that share a step are checked after it. ICE and IGLOO exchange no mass with each other in
+  such a cycle. Test case `three-exchange` and the three's blocks of `shared-step`. See
+  [MOSE, ICE and a time-accurate IGLOO](docs/user/mi2.md#mose-ice-and-a-time-accurate-igloo).
+- `hydra-MI2`: a time-accurate IGLOO writes its outputs (its source, its parcels in flight, with `[IGLOO-Erosion]` its
+  wall file) at every common output of `[HYDRA-IO]`, also in a cycle it sits out, and at the end of the run, named as
+  MOSE's fields by `[MOSE-IO] sol-overwrite`; its population is written after them, with each write of MOSE's restart
+  field and at each of its outputs while that field holds the current state, so that a restart goes on with the wall
+  window they leave open. Test case `igloo-outputs`.
+
+### Changed
+
+- `hydra-MI2` requires IGLOO 2.1 or a later 2.x release (`cmake/Releases.cmake`): IGLOO's writes during the run,
+  its time-accurate step and the time of its parcels.
 
 ### Fixed
 
+- `hydra-MI2`: a cycle in which MOSE and ICE take their steps together stops before its next step when ICE, reading its
+  own `input.ini` again during the run (`[ICE-IO] ini-diter`), is no longer time-accurate; the cycle went on, MOSE
+  in physical time and ICE in pseudo-time.
+- `hydra-MI2`: a re-read of `input.ini` checks the running cycle and the later ones only; a finished cycle, which a
+  later edit (or ICE's own re-read of its `input.ini`) made illegal, no longer stops the run.
 - `hydra-MI2`, `[MI2-Channels]`: where the gas could not give the channels IGLOO holds all they asked, a round-off
   residue of the cell's species could go to the other channels; they now take nothing there.
 

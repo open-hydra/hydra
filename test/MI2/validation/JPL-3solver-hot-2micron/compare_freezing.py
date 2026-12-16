@@ -3,8 +3,9 @@
 usage: compare_freezing.py <run-dir> [--design full|partial] [--log <file>]
 
 <run-dir> holds input.ini, INPUT/ and OUTPUT/ (a run_case.sh scratch directory or a case with its reference).
-ICE: of OUTPUT/partE-field*.tec the one whose DATASETAUXDATA ICE_ITERATION is largest. IGLOO: the last sweep N of
-OUTPUT/partL-*-sweep<N>.* (the untagged files are sweep 0): its trajectories, exit records and Eulerian field.
+ICE: of OUTPUT/partE-field*.tec the one whose DATASETAUXDATA ICE_ITERATION is largest. IGLOO: its last sweep N,
+OUTPUT/partL-*.* (untagged; the deck's [HYDRA-IO] sol-dcoupling = 1 makes every sweep write): its trajectories, exit
+records and Eulerian field.
 Cells (i, j): i = 1..190 along the nozzle, j = 1..40 from the axis; the inner region is j <= 10. --design is the
 caller's: full = the drops freeze completely before the exit (JPL-3solver-hot-2micron), partial = they leave on the
 plateau (JPL-3solver-hot-20micron). One PASS / FAIL / SKIP line per check, exit 1 on any FAIL:
@@ -43,6 +44,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 from tec_cc import read_cc                     # noqa: E402
+import mi2check                                # noqa: E402
 
 INNER = 10              # rows j <= 10
 MASS = 1e-3             # a cell carries mass: bulk density above 1e-3 of the solver's own peak
@@ -126,11 +128,9 @@ def ice_field(run):
 
 
 def igloo_files(run):
-    sweeps = [int(m.group(1)) for f in glob.glob(os.path.join(run, 'OUTPUT', 'partL-*-sweep*.*'))
-              for m in [re.search(r'-sweep(\d+)\.', f)] if m]
-    n = max(sweeps) if sweeps else 0
-    tag = '-sweep%d' % n if n else ''
     o = os.path.join(run, 'OUTPUT')
+    n = len(mi2check.sweep_tags(o, 'partL-outloc-A', '.dat')) - 1
+    tag = ''
     return n, dict(traj=os.path.join(o, 'partL-trajectories-A%s.dat' % tag), exit=os.path.join(o, 'partL-outloc-A%s.dat' % tag),
                    euler=os.path.join(o, 'partL-euler1%s.tec' % tag))
 

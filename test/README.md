@@ -15,7 +15,7 @@ time at one thread:
 
 ```bash
 ctest --test-dir build/MI2 -L light               # under 5 s each
-ctest --test-dir build/MI2 -L "light|medium" -j 8 # under 100 s each: about 1 min
+ctest --test-dir build/MI2 -L "light|medium" -j 8 # under 100 s each, shared-step the longest (75 s)
 ctest --test-dir build/MI2 -L heavy               # restart, mass-flux-inlet, fpe and the validation
 ```
 

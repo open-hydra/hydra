@@ -10,7 +10,7 @@ Every material injects the DB streams of [IGLOO-BC] (mass flow mdot_i, diameter 
 MOSE block with IGLOO's sources (duration dt_k = t1 - t0 of its report line) carries the sources of sweep k (sweep 0
 writes the untagged files): the mass rate material m loses there is IGLOO's own record,
   r_m(k) = SUM_i mdot_i (1 - rho_m(T_end) d_end^3 / (rho_m(T0_i) d0_i^3))
-over the end records of OUTPUT/part-outloc-<m>[-sweep<k>].dat (burnt out, or stopped at time-end), rho_m the Density
+over the end records of OUTPUT/part-outloc-<m>[-<n>].dat (burnt out, or stopped at time-end), rho_m the Density
 column of the material's zone of part-properties.dat, and L_m = SUM_k r_m(k) dt_k what it lost over the run. nu(m,s) is
 its reaction in part-coupling.txt (kg of species s per kg of m converted).
   M1  setup: two materials, each injected (groups >= 1), each with one reaction; their species do not overlap
@@ -155,7 +155,8 @@ def main():
         dt = s['t1'] - s['t0']
         rk = {}
         for m in names:
-            path = '%s/OUTPUT/part-outloc-%s%s.dat' % (run, m, '' if k == 0 else '-sweep%d' % k)
+            tags = eb.sweep_tags(run + '/OUTPUT', 'part-outloc-' + m, '.dat')
+            path = '%s/OUTPUT/part-outloc-%s%s.dat' % (run, m, tags[k] if k < len(tags) else '-none')
             end = outloc(path) if os.path.exists(path) else {}
             if sorted(end) != list(range(1, n + 1)):
                 nrec_bad.append('%s sweep %d: %d end records' % (m, k, len(end)))

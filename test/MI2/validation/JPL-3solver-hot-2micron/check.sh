@@ -111,6 +111,7 @@ for v in $VARIANTS; do
   if [ -z "${P14_RUN:-}" ]; then   # keep the last three ICE fields of the scratch run (each ~3 MB, 100 of them)
     ls "$run"/OUTPUT/partE-field[0-9]*.tec 2>/dev/null | sed 's/.*partE-field\([0-9]*\)\.tec/\1 &/' | sort -n | head -n -3 \
       | cut -d' ' -f2 | xargs -r rm -f
+    rm -f "$run"/OUTPUT/gas-field[0-9]*.tec "$run"/OUTPUT/gas-diagnostic[0-9]*.tec   # MOSE's numbered outputs
   fi
 done
 echo "== $P passed, $F failed"

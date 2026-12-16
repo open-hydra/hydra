@@ -47,6 +47,19 @@ contains
                  'Short of it, the reaction is scaled down: the gas receives no product of what it did not hold. '// &
                  '0 stops at the first shortage, 1 never stops', '>= 0', .false. )
 
+    section = 'HYDRA-IO'
+
+    call reg%add(section,'sol-dcoupling', hydra_MI2_obj%sol_dcoupling, '1000000000', &
+                 'Coupling steps of the run, counted over its cycles, between the outputs MOSE, IGLOO and ICE '// &
+                 'write together, in the cycles that do not share their steps', '> 0', .false. )
+
+    call reg%add(section,'sol-diter', hydra_MI2_obj%sol_diter, '1000000000', &
+                 'MOSE iterations between the outputs MOSE and ICE write together in the shared steps', '> 0', .false. )
+
+    call reg%add(section,'sol-dtime', hydra_MI2_obj%sol_dtime, '1e30', &
+                 'MOSE physical time between the outputs MOSE and ICE write together in the shared steps', '> 0', &
+                 .false. )
+
   end subroutine Register_MI2_Params
 
 end module hydraMI2_Read_Params

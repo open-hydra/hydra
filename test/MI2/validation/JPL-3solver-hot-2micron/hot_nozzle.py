@@ -344,7 +344,7 @@ def g2(run, log, design):
         mesh = cf.Mesh(E['x'][0], E['y'][0])
 
         def tagged(kind, n):
-            return os.path.join(out, 'partL-%s-A%s.dat' % (kind, '-sweep%d' % n if n else ''))
+            return os.path.join(out, 'partL-%s-A%s.dat' % (kind, cf.mi2check.sweep_tags(out, 'partL-%s-A' % kind, '.dat')[n]))
 
         def recs(n, bc):
             fcol = cf.has_column(tagged('outloc', n), 'f')

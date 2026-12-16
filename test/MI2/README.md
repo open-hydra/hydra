@@ -25,6 +25,8 @@ lie outside `test/`. Each case's PASS/FAIL lines are left in `<scratch>/<case>.c
 | `igloo-al-keep` | IGLOO aluminium keeps all its oxide (`share = 1`), no ICE: an oxide parcel at burnout | the carry reaction alone, with its oxidiser; the residues; species, momentum, energy |
 | `ice-evap` | ICE drops evaporate into the gas, MOSE and ICE together in physical time | mass, momentum, energy: the gas's gain against the drops' loss |
 | `ice-exchange` | ICE drag and heat to the gas, no mass | the frozen source against closed forms |
+| `igloo-exchange` | IGLOO drag and heat to the gas, no mass, MOSE and a time-accurate IGLOO in one step, stage by stage | the two-way exchange against an oracle of the same equations; the books of both solvers step by step |
+| `three-exchange` | ICE and IGLOO drag and heat to the gas, the same particles in both in unequal amounts, MOSE, ICE and a time-accurate IGLOO in one step, stage by stage | the exchange against the two-way oracle of their total mass; ICE's force over IGLOO's in every step; the books of the three solvers |
 | `ice-burn` | ICE drops burn into the gas | mass, heat of reaction, energy against closed forms |
 | `ice-burnout` | ICE drops burn out; what is left at d-burnout is stored and handed whole to the gas | the books of the removal |
 | `ice-burnout-steady` | `ice-burnout` in pseudo-time on a nozzle | the converged field independent of ICE's step |
@@ -55,6 +57,8 @@ The cases below test what is not a path of mass: the solvers against each other,
 | `inlet-face-velocity` | the gas velocity of the face handed to IGLOO (MOSE's `bc%u_face`): a grain of mode 2 before the first gas iteration, the same from a restart, a 404 with an angle | each parcel's first row against kV times the face state computed apart |
 | `restart` | MOSE + ICE restarts (`newrun = false`), killed runs, IGLOO restarts | every value equal to the run in one go; the stops and their way out |
 | `relax-restart` | IGLOO's under-relaxation across a MOSE restart (`relaxation = true`) | the gas field equal to the run in one go with the store read back; the first source taken whole without it, never ramped from zero |
+| `output-cadence` | `[HYDRA-IO] sol-dcoupling` (MOSE, ICE and IGLOO every K coupling steps of the run; IGLOO at each cycle's end and its last sweep) and `sol-diter`, `sol-dtime` (the shared steps) | the files each solver leaves, their numbers, iterations and tags; the fields, histories and IGLOO's files against the run that writes every sweep, byte for byte; the solvers' own outputs against hydra's; a restart; the refusal of 0 |
+| `igloo-outputs` | a time-accurate IGLOO's outputs at the common outputs of `[HYDRA-IO]` and at the end of the run: parcels that reach a wall of IGLOO's phase, `[IGLOO-Erosion]`, text and binary particle files | the names and tags of its files (`[MOSE-IO] sol-overwrite`, MOSE's own outputs beside the common ones); its snapshot against the population of the same step; each wall file's mass against the exit records at the wall in its window; a cycle it sits out, before its first shared step and after its last; ICE sharing the steps too; restarts at an output and between two: the wall file of the run in one go, byte for byte |
 | `fpe` | `igloo-evap` at gas-order 2 under `-fpe0` | no trap |
 
 A variant case holds its own `input.ini` and links to its base's `INPUT/` and `MESH/`. A `check.sh` builds its decks

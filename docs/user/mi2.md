@@ -242,7 +242,8 @@ pseudo-time integrals, not physical amounts).
 - A cycle that advances MOSE and ICE together needs the same `time-accurate` in both. When both are time-accurate,
   they [share their time step](#mose-and-ice-in-physical-time).
 - MOSE and IGLOO can run together with MOSE time-accurate. IGLOO's own solve has no time step: each sweep tracks the
-  parcels through the gas as it is then.
+  parcels through the gas as it is then. A time-accurate IGLOO (`[IGLOO-Numerics] time-accurate = true`) keeps its
+  parcels in physical time and [shares MOSE's time steps](#mose-and-a-time-accurate-igloo).
 - When MOSE or ICE steps in pseudo-time, what the coupler moves between ICE and the gas or IGLOO (ICE's burn-out
   removals, the mass IGLOO's materials generate) is handed as **rates**, so that a converged steady field does not depend on the local time
   steps. When both are time-accurate it is handed as **amounts**.
@@ -280,6 +281,9 @@ time-accurate = true
 [ICE-Numerics]
 time-accurate = true
 ```
+
+Both stay time-accurate through the cycle: ICE reads its own `input.ini` again during the run (`[ICE-IO]
+ini-diter`), and a cycle in which only one of the two is then time-accurate stops before its next step, as at set-up.
 
 Each coupling step is **one time step that both solvers take**:
 
@@ -342,7 +346,143 @@ both. The run says so.
 yet: drops can start in a gas that already runs, after a cycle of MOSE alone or from a MOSE restart. A restart with
 `newrun = false` in both goes on as the run in one go.
 
-**Not supported:** IGLOO in the same run, more than one iteration per step, and `[MI2-Channels]` with an ICE end.
+**Not supported:** a steady IGLOO iterating in the same cycle (a time-accurate one
+[shares the step too](#mose-ice-and-a-time-accurate-igloo); with `IGLOO-coupling = none` there IGLOO's last sources stay
+in force, as any [frozen source](#frozen-sources)), more than one iteration per step, and `[MI2-Channels]` with an ICE
+end.
+
+### MOSE and a time-accurate IGLOO
+
+A time-accurate IGLOO (`[IGLOO-Numerics] time-accurate = true`) keeps its parcels from one step to the next and starts
+from the population file of `[IGLOO-Parameters] population`. In each cycle where it iterates it shares MOSE's time
+steps (`test/MI2/cases/igloo-exchange`):
+
+```ini
+[HYDRA-Parameters]
+N-coupling     = 200      ; the number of time steps, at most
+MOSE-iter      = 1
+IGLOO-coupling = sources
+relaxation     = false
+time-accurate  = true     ; labels the end-of-run balances
+
+[MOSE-Numerics]
+time-accurate = true
+time-scheme   = RK3
+
+[IGLOO-Parameters]
+population = INPUT/part-population.txt
+
+[IGLOO-Numerics]
+time-accurate = true
+```
+
+Each coupling step is **one time step that both take, stage by stage at MOSE's stages** (one with `euler`, two with
+RK2, three with RK3: IGLOO has no time scheme of its own):
+
+1. IGLOO receives the gas at the start of the step.
+2. The step is the smaller of MOSE's and the one IGLOO offers for MOSE's stages (its bound on the fastest relaxation
+   of a cell, `step-tolerance` in `[IGLOO-Numerics]`). The last step of the run, cut to land on `time-threshold`, is
+   never longer than IGLOO's offer.
+3. At each stage IGLOO receives the gas of the stage's state and takes its stage; MOSE then takes its own with IGLOO's
+   rates of that stage. After the last stage IGLOO's parcels meet the boundaries.
+
+The two weigh each stage's rates alike, so over each step the gas receives what the parcels lose, away from the
+boundaries: the parcels that leave the domain in a step take their mass, momentum and energy out of the two, and a wall
+that reflects a parcel takes twice its normal momentum; the report lines print neither. The coupled step has the order
+of MOSE's scheme ([measured](../vv/mi2-time.md#mose-and-a-time-accurate-igloo)) while the parcels stay in their cells
+(`gas-order = 1`) or in their dual cells, between cell centres (`gas-order = 2`): a parcel's source moves by a jump
+where it crosses their edges, and parcels that do take the order down. The schedule says
+`MOSE and IGLOO share each time step, stage by stage (<n> stages)`.
+
+A cycle in which a time-accurate IGLOO iterates needs MOSE time-accurate (one clock), `IGLOO-coupling = sources`,
+`MOSE-iter = 1`, `relaxation = false`, MOSE without Strang splitting of its chemistry, without multirate stepping and
+with no multigrid cycle (MOSE refuses the last two itself under hydra), no `[MI2-Channels]` channel with an IGLOO end
+(a time-accurate IGLOO takes no imported rate); with ICE iterating in it too, those of
+[MOSE, ICE and a time-accurate IGLOO](#mose-ice-and-a-time-accurate-igloo). A run without one of them stops at set-up
+with a message; one with `[MI2-Channels]` channels that have no IGLOO end stops at the first step such a cycle takes
+(a channel hands the gas its amounts between the solvers' steps). IGLOO's parcels start at MOSE's time at the first
+step IGLOO shares, whatever cycles came before it, and their time then advances only with the steps IGLOO shares: ICE
+may share MOSE's steps in cycles before IGLOO's first shared cycle, or after it once IGLOO is frozen
+(`IGLOO-coupling = none`) to the end of the run, and a cycle in which IGLOO shares steps again after steps it sat out
+stops the run at its first step (a time-accurate IGLOO resuming after a gap is not available). A steady IGLOO beside a
+time-accurate MOSE runs as before.
+
+Once its parcels have a time, a time-accurate IGLOO writes its outputs at each common output of `[HYDRA-IO]`
+([Output files](#output-files)) and at the end of the run: the source of its last stage
+(`OUTPUT/<IGLOO prefix>source<tag>.tec`), its parcels in flight (`snapshot-<material><tag>.dat`, `.bin` with
+`[IGLOO-IO] particle-format = binary`) and, with `[IGLOO-Erosion]`, the wall file of the impacts since its previous
+output (`wall<tag>.tec`, rates averaged over the time its parcels advanced since then: in a cycle it sits out, up to
+the end of its last shared step). The tag is that of MOSE's fields: none with `[MOSE-IO] sol-overwrite = true` (each
+write replaces the last); with `false`, `-<n>` beside MOSE's `<gas>field<n>.tec` of the same step (written at MOSE's
+own interval or at the common output), and none at the end of the run. A common output that finds MOSE's field of
+that state already written at an earlier step (a cycle without MOSE iterations) takes `-step<n>`, the coupling step of
+the run. Its exit records are one file for the whole run, `outloc-<material>.dat` (`.bin`), untagged: a restart that
+reads the population back appends to it, so the records a stopped run wrote after the field the restart reads are
+in it twice. In a cycle it sits out IGLOO writes at the common outputs too, until MOSE's last iteration of the
+schedule: its parcels where they stopped, at the time of its last shared step; the first such output closes its wall
+window, the later ones write it again (IGLOO says ` [IGLOO] wall window without a step: wall<tag> repeats the last
+window`). A common output at MOSE's last iteration of the schedule or after it writes no IGLOO file: the end of the
+run writes them. Its population goes with every write of MOSE's field a restart reads ([restart](#restart)), after
+its outputs of the same step; a restart whose cycles all leave IGLOO frozen does not read it back, and writes no IGLOO
+file.
+
+### MOSE, ICE and a time-accurate IGLOO
+
+ICE and a time-accurate IGLOO can share MOSE's steps in the same cycle (`test/MI2/cases/three-exchange`): give the
+cycle `MOSE-iter = 1`, `ICE-iter = 1` and `IGLOO-coupling = sources`, make MOSE, ICE and IGLOO time-accurate, and use
+the same `time-scheme` in `[MOSE-Numerics]` and `[ICE-Numerics]`:
+
+```ini
+[HYDRA-Parameters]
+N-coupling     = 200
+MOSE-iter      = 1
+ICE-iter       = 1
+IGLOO-coupling = sources
+relaxation     = false
+time-accurate  = true
+
+[MOSE-Numerics]
+time-accurate = true
+time-scheme   = RK3
+
+[ICE-Numerics]
+time-accurate = true
+time-scheme   = RK3
+
+[IGLOO-Numerics]
+time-accurate = true
+```
+
+Each coupling step is **one time step that the three take, stage by stage at MOSE's stages** (one with `euler`, also
+for ICE):
+
+1. ICE and IGLOO receive the gas at the start of the step.
+2. The step is the smallest of MOSE's, ICE's, IGLOO's, and the step that bounds the two loads together: with
+   \(\Delta t_{ICE}\) ICE's relaxation step (`tau-factor`) and \(\Delta t_{IGLOO}\) IGLOO's offer,
+   $$
+   \frac{1}{\Delta t} = \frac{1}{\Delta t_{ICE}} + \frac{1}{\Delta t_{IGLOO}}.
+   $$
+   Each solver's offer sees only its own drops; where both carry a load, the gas relaxes to both at once, and this
+   step keeps that relaxation within the limit each solver's offer keeps alone, each limit applying to its share of the
+   load. In a model of one cell with a linear drag and a gas of constant properties, the limit of ICE alone is
+   `tau-factor` up to 2 with euler and RK2, 2.5 with RK3: limits of that model, not measured ones (the drag laws, the
+   heat exchange and IGLOO's gas order 2 lie outside it). The step is shorter than either offer, down to half the
+   smaller one when the two are alike.
+3. At each stage ICE and IGLOO receive the same gas, of the stage's state, and take their stages; MOSE then takes its
+   own with both exchanges of that stage, weighed alike.
+
+After the step the three clocks are checked to agree. Drops that burn out in ICE leave after ICE's last stage, as with
+ICE alone; IGLOO's parcels meet the boundaries after the last stage. The books add what each solver handed the gas
+(`ice-to-gas`, `igloo-to-gas` report lines), and the gas receives what the drops and the parcels lose. The schedule says
+`MOSE, ICE and IGLOO share each time step, stage by stage (<n> stages)`.
+
+Such a cycle needs what each pair needs ([MOSE and ICE](#mose-and-ice-in-physical-time),
+[MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo)), the same time-scheme in MOSE and ICE, and
+`tau-factor` above 0 in `[ICE-Numerics]`. ICE reads its own `input.ini` again during the run (`[ICE-IO] ini-diter`):
+these and ICE's `time-accurate` are checked before each step, as at set-up and when `input.ini` is read again. A steady
+IGLOO iterating in a cycle MOSE and ICE share is not available.
+ICE and IGLOO exchange nothing with each other in such a cycle: a `[MI2-Channels]` channel between them is not
+supported there.
 
 ### MOSE's grid levels
 
@@ -390,7 +530,8 @@ have): without it the run stops after MOSE's set-up. IGLOO and ICE always see th
 Every `[HYDRA-IO] ini-diter` coupling steps (default 1000) the values of the `[HYDRA-*]` keys are read again, so a
 long run can be steered without a restart; the number of values of a list is not. The re-read checks the registry
 (required keys and the allowed range of each scalar key): `N-coupling` and `time-accurate` must then be present (`[ERROR] Required parameter not set: <key>`); `FUSS-iter` and
-the multigrid levels are not required. `[MI2-Coupling]` is read once, at start.
+the multigrid levels are not required. `[MI2-Coupling]` is read once, at start. The re-read checks the running cycle and
+the later ones as at set-up; a finished cycle is not checked again.
 
 ### Restart
 
@@ -452,6 +593,23 @@ The store is not carried from one coefficient to the next: a cycle whose coeffic
 it as it was, so a first cycle run with `relaxation-coeff = 1` only moves the ramp from zero to the next relaxed
 cycle.
 
+**A time-accurate IGLOO's population.** The parcels of a [time-accurate IGLOO](#mose-and-a-time-accurate-igloo) are
+not in MOSE's field file either. Once IGLOO has shared a step, MI2 writes them with IGLOO's own writer to
+`OUTPUT/<IGLOO prefix>population.bin` each time MOSE writes the field a restart reads (after a step IGLOO shares,
+after a MOSE iteration of another cycle, at a common output), and at the end of the run; each write goes to a `.part`
+file, then is renamed. The file holds the time the parcels are at: the field's while IGLOO shares the steps, the end of
+its last shared step once it is frozen. A restart whose MOSE continues its run reads it back after IGLOO's set-up when
+it is of the restored field's time (to $10^{-12}$):
+
+```text
+ [MI2] IGLOO restarts with its population from OUTPUT/part-population.bin (t =   1.107662472737148E-04 s)
+```
+
+and goes on as the run in one go: `shared-step`'s 30 + 30 steps end with the gas field and the population of the 60
+steps in one go, byte for byte. A new MOSE run removes the population an earlier run left. With `[IGLOO-Erosion]` the
+file also holds the wall impacts since IGLOO's last output (it is written after IGLOO's outputs of its step), so a
+restart writes the wall files of the run in one go (`igloo-outputs`).
+
 With `sol-overwrite = false` in `[MOSE-IO]` or `[ICE-IO]`, a restart reads the unnumbered `<prefix>field.tec` that
 the end of the last completed run wrote, not the numbered outputs that follow it. The hand-off of that end is the one
 that matches, so the numbered outputs in between write none. A run that never ended (its first run stopped) has
@@ -461,10 +619,13 @@ numbered fields and no hand-off: the rule below applies to it.
 
 Two things make a restart other than the run in one go:
 
-- **IGLOO iterates** (`IGLOO-coupling` ≠ `none` in some cycle, and `newrun = false` in MOSE or ICE). IGLOO keeps neither its
+- **IGLOO iterates** (`IGLOO-coupling` ≠ `none` in some cycle, and `newrun = false` in MOSE or ICE). A steady IGLOO keeps neither its
   parcels nor the sources it hands the gas from one run to the next, so it starts empty on the restored fields: the
   gas receives no source of IGLOO until IGLOO's first sweep of the restart (start the schedule with a cycle of
-  `MOSE-iter = 0`, `IGLOO-coupling = sources`). Only the under-relaxation store is carried over (above).
+  `MOSE-iter = 0`, `IGLOO-coupling = sources`). Only the under-relaxation store is carried over (above). A
+  time-accurate IGLOO goes on from its population (above); it starts from its initial population when that is not
+  read back: the file is missing, is not a file IGLOO reads, is of another time than the gas field, or MOSE does not
+  continue the run of its field.
 - **ICE's hand-off cannot be used.** This happens when the file
   - is missing (a run stopped before its first step end with both outputs, or fields of an older binary);
   - is of another coupling step than the fields (the run stopped after a solver wrote its field in the middle of a
@@ -499,6 +660,13 @@ field resumes no counters: it is a new run from that field, not a continuation.
   `copy OUTPUT/gas-field.vtm to INPUT/gas-ic.vtm and OUTPUT/vtk/gas-fieldBlock*.vts to INPUT/vtk/`. When a solver's
   `ic-format` differs from its `sol-format`, the way out also says `set ic-format = <sol-format> in [MOSE-IO]` (or
   `[ICE-IO]`).
+  With a time-accurate IGLOO the message begins `newrun = false with a time-accurate IGLOO, and its population is not
+  read back: <why>`, e.g. `OUTPUT/part-population.bin (t =   7.378167899782469E-05 s) is not of the gas field restored
+  (t =   1.478117808281397E-04 s): its parcels are of an earlier time: IGLOO sat out the steps since (...), ...` (a
+  field written while IGLOO was frozen: a restart in which IGLOO shares steps again is a resume after a gap; or a run
+  stopped between the write of MOSE's field and that of the population, which follows IGLOO's outputs) or
+  `OUTPUT/part-population.bin is missing` (also a field written before IGLOO's first shared step). A restart in which
+  IGLOO iterates in no cycle does not read the population.
 - **Stop**, too, when ICE's hand-off cannot be used and ICE iterates in no cycle (`ICE-iter = 0` everywhere). The gas
   receives ICE's source only once ICE has solved or the hand-off was read, so the run would end without it.
 - **One warning** otherwise (a steady schedule, or counters not resumed); the run goes on:
@@ -728,6 +896,49 @@ per cycle (its coupling steps, the iterations of each solver that runs in it, an
 the reactions and datum offsets of each solver, and the generated masses. Each cycle starts with a marker line,
 `--- Cycle <c> of <n>: ...`.
 
+### Output files
+
+Each solver writes its solutions at its own interval (`[MOSE-IO]`, `[ICE-IO]` `sol-diter`, `sol-dtime`) and its
+end-of-run output. `[HYDRA-IO]` adds the outputs the solvers write together:
+
+- In the cycles that do not share their steps (IGLOO sweeps there), `sol-dcoupling = K`: at the end of every K-th
+  coupling step of the run, counted over its cycles, MOSE and ICE write their solutions, and IGLOO its files if it sweeps
+  in that step, or its outputs if it is a time-accurate IGLOO frozen there. With `N-coupling = 1 5 20 20` and K = 15
+  that is the 9th step of cycle 3, the 4th and the 19th of
+  cycle 4. A solver whose solution of that state is already written (its own interval fell on the step's end, or it has
+  not iterated since) writes nothing more, nor does a solver whose end-of-run output follows; MOSE writes no common
+  output while it steps a coarse level. A
+  multiple of K that falls in a cycle where MOSE and ICE share their steps writes nothing: `sol-diter` and `sol-dtime`
+  time those cycles.
+- IGLOO writes its particle and grid files only at those steps, at the end of each cycle in which it sweeps, and at its
+  last sweep: with `N-coupling = 1 20 10 100`, at steps 1, 21, 31 and 131. The sweep before each re-read of
+  `input.ini` (`[HYDRA-IO] ini-diter`) writes too, so a re-read that switches IGLOO off finds its last sweep on disk;
+  with `ini-diter = 1` every sweep writes. Its other sweeps write nothing.
+  `[HYDRA-IO] sol-diter` and `[MOSE-IO] sol-diter` do not time IGLOO's sweeps.
+- In the cycles where MOSE shares its steps with ICE or with a time-accurate IGLOO, `sol-diter` (MOSE iterations) and
+  `sol-dtime` (MOSE's time, its multiples from 0) make MOSE and its partner write at their multiples, beside their own
+  intervals (a time-accurate IGLOO its outputs, [MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo), also
+  in a cycle MOSE shares with ICE while IGLOO is frozen): with `[MOSE-IO] sol-diter = 10000` and `[HYDRA-IO] sol-diter =
+  11000`, MOSE writes at 10000, 11000, 20000, 22000, ..., ICE at 11000, 22000, ...
+  In the other cycles they do nothing (the Coupling section says so). Both count MOSE's iterations from the start of the
+  computation: a restart that resumes MOSE's counters (`newrun = false` from a field of a run of the same kind) goes on
+  with the same multiples; any other restart starts both counts again from its first iteration.
+
+IGLOO's file names: with `[MOSE-IO] sol-overwrite = true` one untagged set, replaced at each write; with `false` the
+set of a step where MOSE wrote its solution takes MOSE's number (`outloc-<material>-<n>.dat` beside
+`<gas>field<n>.tec`), another takes the coupling step of the run (`-step<n>`), and the last sweep's is untagged. A writing
+sweep of a cycle before the last one with IGLOO writes the grid files of that cycle's coupling only (`source` with
+`IGLOO-coupling = sources`, the Eulerian fields with `euler`). The counter of coupling steps starts at 1 in every run, a
+restarted one included: a restarted run writes at its own K-th, 2K-th, ... coupling steps, not at those of the run it
+continues; its `-step<n>` files replace the files of the same name the earlier run left in `OUTPUT/`, while MOSE's and
+ICE's numbered files, and IGLOO's sets tagged with MOSE's number, go on from the restored output numbers. The Coupling
+section's item `Outputs` lists what the run writes. When `input.ini`, read again,
+removes the cycles with IGLOO after the one that held its last sweep, or the run ends before them (its end time or a
+solver's stop in a shared cycle), that sweep's files keep their tag and the run's end says so (`IGLOO's files of its
+last sweep carry the tag "<tag>"`). When it sets `IGLOO-coupling = none` in the cycle IGLOO sweeps in, before the
+cycle's end, IGLOO's last sweep is the one before that re-read, which writes (`-step<n>`, or MOSE's number), and the
+run's end names its tag in the same way.
+
 ### End-of-run balances
 
 After the marker `--- End of run: final output`, the section **Balances of the run** compares what the coupler handed the
@@ -769,7 +980,8 @@ interior cells):
 | `cycle <c> step <s> t0 <t> t1 <t>` | the MOSE block's start and end time |
 | `gas-momentum` | gas momentum before and after the block (3 + 3) |
 | `gas-energy` | gas total energy before and after the block |
-| `igloo-to-gas` | IGLOO's force (3), energy rate, mass rate on the gas (source coupling) |
+| `igloo-to-gas` | IGLOO's force (3), energy rate, mass rate on the gas (source coupling); in a step a time-accurate IGLOO shares, each stage's rates weighed as MOSE's update weighs them, and IGLOO's relaxation time last |
+| `igloo-parcels` | a step a time-accurate IGLOO shares: the mass, momentum (3) and energy (IGLOO's datum) of its parcels in flight at the start and at the end of the step; the parcels that leave in the step and the momentum walls take in reflections are not in it |
 | `ice-to-gas` | ICE's force (3), energy rate, and the range of its relaxation time |
 | `ice-to-gas-mass` | ICE's mass rate on the gas (a converting material) |
 | `ice-removed-stored` | what ICE's burn-out removals still hold for the gas: mass, momentum (3), energy |
@@ -807,13 +1019,24 @@ table quotes their characteristic words.
 | coupling file | `INPUT/<name>-coupling.txt line <n> ...`; `... is of another gas`; `... that does not close the mass` | the file is not of this case, or was edited: run ATLAS GPB again |
 | coupling file | `the carry reaction of IGLOO material ... forms ... kg per kg, and IGLOO has yield = ...` | [carried material](#carried-material-igloo) |
 | input | `IGLOO-coupling takes none, sources or euler, one per cycle` | a word that is none of them |
+| input | `HYDRA-IO: sol-dcoupling, sol-diter and sol-dtime must be > 0.` | (read again, the registry's check stops first: `<key> must be > 0`) |
 | `input.ini` read again | `IGLOO-coupling has <n> values; it had <m> when the run started` | |
 | setup | `an IGLOO material evaporates or burns and a cycle has IGLOO-coupling = euler` | |
 | setup, or `input.ini` read again | `[MI2-Channels] <name>: IGLOO absorbs and gives up mass with IGLOO-coupling = sources only` | a channel with `birth-d` into IGLOO runs with both |
 | setup | `its combustion row gives no d-gen`; `cannot be born in ICE: ...`; `is born in the phase of INPUT/..., and ICE runs that of INPUT/...`; `born in ICE, and ICE is not run`; `relaxation = true blends two coupling steps` | [generated mass](#generated-mass) |
-| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together, and only ... is time-accurate` | set `time-accurate` alike in both |
-| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together in physical time: ...`; `..., and IGLOO runs too` | [MOSE and ICE in physical time](#mose-and-ice-in-physical-time) |
+| setup, `input.ini` read again, or step (ICE read its own again) | `cycle <c> advances MOSE and ICE together, and only ... is time-accurate` | set `time-accurate` alike in both |
+| setup, or `input.ini` read again | `cycle <c> advances MOSE and ICE together in physical time: ...`; `..., and IGLOO iterates in it too: a step the three share is not available with a steady IGLOO` | [MOSE and ICE in physical time](#mose-and-ice-in-physical-time) |
+| setup, `input.ini` read again, or step | `cycle <c> advances MOSE, ICE and a time-accurate IGLOO together stage by stage at MOSE's <n> stages, and ICE's time-scheme has <m>`; `..., and [ICE-Numerics] tau-factor = 0` | [MOSE, ICE and a time-accurate IGLOO](#mose-ice-and-a-time-accurate-igloo) |
+| step | `cycle <c>: the clocks of MOSE, ICE and IGLOO differ after the step` (or of a pair) | a fault of the coupler: report it |
+| setup, or `input.ini` read again | `cycle <c> advances a time-accurate IGLOO ..., and MOSE steps in pseudo-time: the two need the same clock`; `... in the Eulerian mode (IGLOO-coupling = euler)`; `... Set MOSE-iter = 1 there`; `... relaxation = true would blend IGLOO's rates of each stage`; `... MOSE's Strang splitting of the chemistry`; `... MOSE's multirate stepping and multigrid cycles are not supported` | [MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo) |
+| setup | `<channel>: IGLOO is time-accurate ([IGLOO-Numerics] time-accurate = true) and takes no mass a channel moves` | the same |
+| step | `IGLOO does not take the time step of MOSE and IGLOO: <why>`; `the time step of MOSE and IGLOO is <dt> s` | the same |
+| step | `ICE does not take the time step of MOSE, ICE and IGLOO: <why>` (or IGLOO); `the time step of MOSE, ICE and IGLOO is <dt> s` | a fault of the coupler: report it |
+| step | `MOSE and a time-accurate IGLOO advance together stage by stage, and [MI2-Channels] hands the gas amounts between solver steps` (or MOSE, ICE and a time-accurate IGLOO) | the same |
+| setup | `newrun = false with a time-accurate IGLOO, and its population is not read back: <why>` | [restart](#a-restart-that-cannot-be-continued-exactly) |
+| step | `cannot rename OUTPUT/<prefix>population.bin.part to ...` | the file system refused the rename |
 | step | `MOSE is at ... s while ICE is at ... s. Start both from the same time` | the same |
+| step | `cycle <c> advances MOSE and a time-accurate IGLOO together in physical time, and MOSE is at ... s while IGLOO's parcels are at ... s: ... is not available` (or MOSE, ICE and a time-accurate IGLOO) | IGLOO shares steps again after steps it sat out ([MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo), [MOSE, ICE and a time-accurate IGLOO](#mose-ice-and-a-time-accurate-igloo)) |
 | setup | `ICE restarts ([ICE-Parameters] newrun = false) and its hand-off cannot be used: ...` (a time-accurate continuation, or ICE in no cycle) | [restart](#a-restart-that-cannot-be-continued-exactly) |
 | setup | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and the run is time-accurate ...` | run steady, or set `level<m>-iter = 0` for every m > 1 |
 | setup, step | `[MOSE-Multigrid] level<m>-iter > 0 (m > 1) starts MOSE on its coarse grids, and relaxation = true ...` | set `relaxation = false`, or `level<m>-iter = 0` for every m > 1 |
@@ -839,11 +1062,15 @@ Warnings and notes do not stop the run:
 | `[WARNING] MI2: in <n> cells ... ... born with no parcel's state` | generated mass born at rest, 298.15 K |
 | `[MI2] ... source FROZEN this cycle` | [frozen sources](#frozen-sources) |
 | `[MI2] ICE starts at MOSE's time` | drops that start in a gas that already runs |
+| `[MI2] IGLOO's parcels start at MOSE's time, <t> s` | the first step a time-accurate IGLOO shares ([MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo)) |
 | `[MI2] the run ends at ... s` | `time-threshold` was reached, or a solver's own condition was met |
-| `[MI2] ... has met its own stop condition` | MOSE and ICE advance together, so it ends the run for both |
+| `[MI2] ... has met its own stop condition` | MOSE and its partner (ICE or IGLOO) advance together, so it ends the run for both |
 | `[WARNING] MI2: an overset mesh: <n> chimera (102) boundary cells on <b> block(s)` | set-up: the coupler makes no correction for a chimera overlap; every sum over the domain it prints (the gas content, what ICE and IGLOO hand the gas, the [coupling report](#coupling-report), the [end-of-run balances](#end-of-run-balances)) counts the overlap once per block that covers it |
 | `[WARNING] MI2: input.ini, read again, advances <solver> after the iteration the schedule had made its last` | the rows and the solution due at that iteration were not written ([one coupling step](#one-coupling-step)) |
 | `[WARNING] MI2: newrun = false with IGLOO` | IGLOO starts empty on the restored fields ([restart](#a-restart-that-cannot-be-continued-exactly)) |
+| `[WARNING] MI2: newrun = false with a time-accurate IGLOO, and its population is not read back` | IGLOO starts from its initial population (a steady schedule, or counters not resumed) |
+| `[MI2] IGLOO restarts with its population from OUTPUT/<prefix>population.bin` | a restart read the population of its gas field ([restart](#restart)) |
+| `[MI2] MOSE starts anew: OUTPUT/<prefix>population.bin of an earlier run removed` | [restart](#restart) |
 | `[WARNING] MI2: ICE's hand-off is not used: ...` | the hand-off cannot be used and no time-accurate run is continued: the first MOSE block runs without ICE's source ([restart](#a-restart-that-cannot-be-continued-exactly)) |
 | `[MI2] ICE starts anew: OUTPUT/<prefix>coupling.tec of an earlier run removed` | [restart](#restart) |
 | `[MI2] IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration <n>` | a MOSE restart read the under-relaxation store of its field ([restart](#restart)) |
