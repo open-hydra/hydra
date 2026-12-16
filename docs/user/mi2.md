@@ -407,9 +407,21 @@ may share MOSE's steps in cycles before IGLOO's first shared cycle, or after it 
 stops the run at its first step (a time-accurate IGLOO resuming after a gap is not available). A steady IGLOO beside a
 time-accurate MOSE runs as before.
 
-IGLOO writes its grid file (the source of its last stage) at each common output of `[HYDRA-IO] sol-diter` and
-`sol-dtime` and at the end of the run, untagged: each write replaces the last. Its population goes with every write of
-MOSE's field a restart reads ([restart](#restart)).
+Once its parcels have a time, a time-accurate IGLOO writes its outputs at each common output of `[HYDRA-IO]`
+([Output files](#output-files)) and at the end of the run: the source of its last stage
+(`OUTPUT/<IGLOO prefix>source<tag>.tec`), its parcels in flight (`snapshot-<material><tag>.dat`, `.bin` with
+`[IGLOO-IO] particle-format = binary`) and, with `[IGLOO-Erosion]`, the wall file of the impacts since its previous
+output (`wall<tag>.tec`, rates averaged over the time its parcels advanced since then: in a cycle it sits out, up to
+the end of its last shared step). The tag is that of MOSE's fields: none with `[MOSE-IO] sol-overwrite = true` (each
+write replaces the last); with `false`, `-<n>` beside MOSE's `<gas>field<n>.tec` of the same output, and none at the
+end of the run. A common output at which MOSE writes no field (a cycle without MOSE iterations) takes `-step<n>`, the
+coupling step of the run. Its exit records are one file for the whole run, `outloc-<material>.dat` (`.bin`),
+untagged. In a cycle it sits out IGLOO writes at the common outputs too: its parcels where they stopped, at the time
+of its last shared step; the first such output closes its wall window, the later ones write it again (IGLOO says
+` [IGLOO] wall window without a step: wall<tag> repeats the last window`). A common output that falls on the
+schedule's last step writes no IGLOO file: the end of the run writes them. Its population goes with every write of
+MOSE's field a restart reads ([restart](#restart)), after its outputs of the same step; a restart whose cycles all
+leave IGLOO frozen does not read it back, and writes no IGLOO file.
 
 ### MOSE, ICE and a time-accurate IGLOO
 
@@ -591,7 +603,9 @@ it is of the restored field's time (to $10^{-12}$):
 ```
 
 and goes on as the run in one go: `shared-step`'s 30 + 30 steps end with the gas field and the population of the 60
-steps in one go, byte for byte. A new MOSE run removes the population an earlier run left.
+steps in one go, byte for byte. A new MOSE run removes the population an earlier run left. With `[IGLOO-Erosion]` the
+file also holds the wall impacts since IGLOO's last output (it is written after IGLOO's outputs of its step), so a
+restart writes the wall files of the run in one go (`igloo-outputs`).
 
 With `sol-overwrite = false` in `[MOSE-IO]` or `[ICE-IO]`, a restart reads the unnumbered `<prefix>field.tec` that
 the end of the last completed run wrote, not the numbered outputs that follow it. The hand-off of that end is the one
@@ -885,7 +899,8 @@ end-of-run output. `[HYDRA-IO]` adds the outputs the solvers write together:
 
 - In the cycles that do not share their steps (IGLOO sweeps there), `sol-dcoupling = K`: at the end of every K-th
   coupling step of the run, counted over its cycles, MOSE and ICE write their solutions, and IGLOO its files if it sweeps
-  in that step. With `N-coupling = 1 5 20 20` and K = 15 that is the 9th step of cycle 3, the 4th and the 19th of
+  in that step, or its outputs if it is a time-accurate IGLOO frozen there. With `N-coupling = 1 5 20 20` and K = 15
+  that is the 9th step of cycle 3, the 4th and the 19th of
   cycle 4. A solver whose solution of that state is already written (its own interval fell on the step's end, or it has
   not iterated since) writes nothing more, nor does a solver whose end-of-run output follows; MOSE writes no common
   output while it steps a coarse level. A
@@ -898,7 +913,8 @@ end-of-run output. `[HYDRA-IO]` adds the outputs the solvers write together:
   `[HYDRA-IO] sol-diter` and `[MOSE-IO] sol-diter` do not time IGLOO's sweeps.
 - In the cycles where MOSE shares its steps with ICE or with a time-accurate IGLOO, `sol-diter` (MOSE iterations) and
   `sol-dtime` (MOSE's time, its multiples from 0) make MOSE and its partner write at their multiples, beside their own
-  intervals (a time-accurate IGLOO its grid file): with `[MOSE-IO] sol-diter = 10000` and `[HYDRA-IO] sol-diter =
+  intervals (a time-accurate IGLOO its outputs, [MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo); in a
+  cycle it sits out, at those of `sol-dcoupling` too): with `[MOSE-IO] sol-diter = 10000` and `[HYDRA-IO] sol-diter =
   11000`, MOSE writes at 10000, 11000, 20000, 22000, ..., ICE at 11000, 22000, ...
   In the other cycles they do nothing (the Coupling section says so). Both count MOSE's iterations from the start of the
   computation: a restart that resumes MOSE's counters (`newrun = false` from a field of a run of the same kind) goes on
