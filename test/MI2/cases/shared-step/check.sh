@@ -297,8 +297,11 @@ cross() {
   python3 -B "$here/shared.py" cross "$d" "$2" "$3" || ko "$1: the deck could not be set"
   echo "$d"
 }
-# parcels at 40 m/s from the cell centres cross two cells: the books
-d=$(cross igloo-cross 40 0); key "$d" HYDRA-Parameters time-threshold 3.2e-4
+# parcels at 40 m/s cross two cells, primary and dual faces: the books. They start 0.137 of a cell off the centres in
+# x and y, off the dual faces, and no step ends on one: on a dual face the dual cell is the one the last bit of the
+# node coordinates gives, two legal runs for two compilers. A population on the nodes is deliberately not tested
+# until IGLOO's tie-break is decided
+d=$(cross igloo-cross 40 0.137); key "$d" HYDRA-Parameters time-threshold 3.2e-4
 go "$d"
 judge "igloo cross, books" igloo-books "$d" 1e-13 1e-11
 judge "igloo cross" igloo-travel "$d" 1.5
