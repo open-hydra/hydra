@@ -161,27 +161,31 @@ the stage's state and take their stages, then MOSE takes its own with both excha
 
 ### The three-way exchange
 
-`three-exchange` holds `igloo-exchange`'s parcels and `ice-exchange`'s drops in the same box: the same particles in
-both solvers (20 µm, 1000 kg/m³, $c_p$ = 4184 J/(kg K), 1 m/s, 300 K, Stokes drag and Stokes heat), each 0.3 times the
-gas mass, 200 steps of RK3. ICE's drag time and IGLOO's drag rate are the same function of the gas, and so are their
-heat rates: the two phases keep the same speed and temperature, and the gas sees their sum. The reference is
-`igloo-exchange`'s two-way integration with the two masses added.
+`three-exchange` holds parcels like `igloo-exchange`'s and `ice-exchange`'s drops in the same box: the same particles
+in both solvers (20 µm, 1000 kg/m³, $c_p$ = 4184 J/(kg K), 1 m/s, 300 K, Stokes drag and Stokes heat), 0.3 times the
+gas mass in ICE and 0.2 times in IGLOO, 200 steps of RK3. ICE's drag time and IGLOO's drag rate are the same function
+of the gas, and so are their heat rates: the two phases keep the same speed and temperature, and the gas sees their
+sum. The reference is `igloo-exchange`'s two-way integration with the two masses added. The loadings differ so that
+MOSE taking one solver's source for the other's shows: with ICE's source in IGLOO's place at the second stage the gas
+gains $3.3\times10^{-2}$ more momentum each step than the two solvers handed it, where equal loadings leave every
+number of the case the same.
 
 | Claim | Measured | Tolerance |
 |---|---|---|
-| ICE's drops and IGLOO's parcels at the start: mass, diameter, speed, temperature | $5.1\times10^{-16}$ (the diameters; the rest equal) | $10^{-12}$ |
-| Each step: ICE's force on the gas over IGLOO's vs the ratio of their masses (worst step) | $2.8\times10^{-14}$ | $10^{-10}$ |
-| Each step: the gas gains the reported $(F_{ICE} + F_{IGLOO})\,\Delta t$ (worst step) | $5.1\times10^{-13}$ | $10^{-10}$ |
-| Gas momentum gained vs the reference | $4.8\times10^{-9}$ | $10^{-7}$ |
-| Gas energy gained vs $\sum (Q_{ICE} + Q_{IGLOO})\,\Delta t$; vs the reference | $2.0\times10^{-14}$; $1.8\times10^{-9}$ | $10^{-11}$; $10^{-7}$ |
-| Gas, drop and parcel temperature changes (−39.74 K, +11.81 K, +11.81 K) vs the reference | $1.8\times10^{-9}$ | $10^{-7}$ |
-| Momentum of gas + drops + parcels over the run (of $(M_{ICE} + M_{IGLOO})\,v_0$) | $6.8\times10^{-15}$ | $10^{-12}$ |
-| Energy of gas + drops + parcels over the run (of the drops' and parcels' change) | $1.6\times10^{-15}$ | $10^{-11}$ |
-| The three clocks at the end: IGLOO's population; MOSE's and ICE's last residual rows (10 digits) | 0; $3.5\times10^{-11}$ | $10^{-12}$; $10^{-9}$ |
+| ICE's drops and IGLOO's parcels at the start: diameter, speed, temperature | $5.1\times10^{-16}$ (the diameters; the rest equal) | $10^{-12}$ |
+| The loadings: $M_{ICE}/M_{IGLOO}$ | 1.5 | at least 0.25 from 1 |
+| Each step: ICE's force on the gas over IGLOO's vs the ratio of their masses (worst step) | $2.5\times10^{-14}$ | $10^{-10}$ |
+| Each step: the gas gains the reported $(F_{ICE} + F_{IGLOO})\,\Delta t$ (worst step) | $5.6\times10^{-13}$ | $10^{-10}$ |
+| Gas momentum gained vs the reference | $4.3\times10^{-9}$ | $10^{-7}$ |
+| Gas energy gained vs $\sum (Q_{ICE} + Q_{IGLOO})\,\Delta t$; vs the reference | $3.9\times10^{-14}$; $1.4\times10^{-9}$ | $10^{-11}$; $10^{-7}$ |
+| Gas, drop and parcel temperature changes (−34.59 K, +12.33 K, +12.33 K) vs the reference | $1.4\times10^{-9}$ | $10^{-7}$ |
+| Momentum of gas + drops + parcels over the run (of $(M_{ICE} + M_{IGLOO})\,v_0$) | $8.4\times10^{-15}$ | $10^{-12}$ |
+| Energy of gas + drops + parcels over the run (of the drops' and parcels' change) | $3.0\times10^{-15}$ | $10^{-11}$ |
+| The three clocks at the end: IGLOO's population; MOSE's and ICE's last residual rows (10 digits) | 0; $6.3\times10^{-11}$ | $10^{-12}$; $10^{-9}$ |
 
 The books are those of the three solvers' own states: MOSE's gas and IGLOO's parcels in flight as the report sums them,
 ICE's drops from its field files. With MOSE's CFL number moved by $10^{-12}$ to $5\times10^{-3}$ (four runs) the books
-stay within $1.5\times10^{-13}$ (energy, the run), $6\times10^{-15}$ (momentum) and $3.5\times10^{-12}$ (a step's
+stay within $9.3\times10^{-14}$ (energy, the run), $9.3\times10^{-15}$ (momentum) and $1.7\times10^{-12}$ (a step's
 momentum); the tolerances sit above them.
 
 ### Order in time
@@ -191,16 +195,17 @@ The same box on a gas of constant $c_p$, $\mu$ and $k$, the same scheme in MOSE 
 
 | Scheme | Gas speed | Gas temperature |
 |---|---|---|
-| euler | differences $1.72\times10^{-4}$, $8.61\times10^{-5}$: 2.0012 | $1.69\times10^{-2}$, $8.43\times10^{-3}$ K: 1.9996 |
-| RK2 | $5.15\times10^{-7}$, $1.29\times10^{-7}$: 3.9972 | $3.16\times10^{-5}$, $7.91\times10^{-6}$ K: 3.9933 |
-| RK3 | $8.98\times10^{-10}$, $1.12\times10^{-10}$: 7.9859 | $3.46\times10^{-8}$, $4.33\times10^{-9}$ K: 7.9852 |
+| euler | differences $1.39\times10^{-4}$, $6.94\times10^{-5}$: 2.0046 | $1.28\times10^{-2}$, $6.37\times10^{-3}$ K: 2.0029 |
+| RK2 | $3.89\times10^{-7}$, $9.70\times10^{-8}$: 4.0080 | $2.08\times10^{-5}$, $5.19\times10^{-6}$ K: 4.0039 |
+| RK3 | $6.34\times10^{-10}$, $7.91\times10^{-11}$: 8.0112 | $1.98\times10^{-8}$, $2.47\times10^{-9}$ K: 7.9974 |
 
 With one stage the three's step is ICE's own euler step: beside an IGLOO that exchanges nothing (`NoDrag`, `NoHeat`),
 MOSE's and ICE's fields, ICE's hand-off and both residual histories have the same bytes as with
 `IGLOO-coupling = none`, where MOSE and ICE take their euler step without IGLOO.
 
 The windows are 1.9–2.1 (euler), 3.8–4.2 (RK2) and 7–9 (RK3). ICE or IGLOO handed the gas of the step's start at the
-later stages brings RK2 and RK3 down to 1.99–2.00.
+later stages brings RK2 and RK3 down to 1.987–2.003; ICE's source taken for IGLOO's at the second stage, to
+2.003–2.088.
 
 ### The step of the three
 

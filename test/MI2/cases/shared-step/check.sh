@@ -48,9 +48,10 @@
 #   three refuse : ICE's time-scheme other than MOSE's; tau-factor = 0
 #   three reread : ICE reading its own input.ini again during the run: a time-scheme other than MOSE's, or ICE no
 #                  longer time-accurate, is refused at the next step; hydra's re-read does not check a finished cycle
-#   three bound  : drops and parcels of 1 um, 5 times the gas mass each: the first step is 1/(1/relax + 1/offer) from
-#                  the two loads, shorter than either offer, and 1 - R(z) of the way to the equilibrium; again with
-#                  tau-factor 0.5 and ICE's dt-max between the two (relax at ICE's tau-factor, not ICE's own offer)
+#   three bound  : drops and parcels of 1 um, 5 and 2 times the gas mass: the first step is 1/(1/relax + 1/offer)
+#                  from the two loads, shorter than either offer, and 1 - R(z) of the way to the equilibrium; again
+#                  with 3 and 5 times, tau-factor 0.5 and ICE's dt-max between the two (relax at ICE's tau-factor, not
+#                  ICE's own offer)
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -607,14 +608,14 @@ expect "three reread, a finished cycle: hydra's re-read finds cycle 2 at first o
 d=$(three three-bound 60); both "$d" RK3
 for s in ICE IGLOO; do key "$d" $s-Physics heat-transfer NoHeat; done
 python3 -B "$here/shared.py" three-cloud "$d" 5 1e-6 || ko "three-bound: the drops could not be set"
-python3 -B "$cases/igloo-exchange/make_population.py" "$d" 5 1e-6 || ko "three-bound: the parcels could not be set"
+python3 -B "$cases/igloo-exchange/make_population.py" "$d" 2 1e-6 || ko "three-bound: the parcels could not be set"
 go "$d"
 judge "three bound" three-bound "$d"
-# ICE's dt-max (1.5e-7 s) below its relaxation step at tau-factor 0.5 and above the step of the three
+# ICE's dt-max (2e-7 s) below its relaxation step at tau-factor 0.5 and above the step of the three
 d=$(three three-bound-half 60); both "$d" RK3
 for s in ICE IGLOO; do key "$d" $s-Physics heat-transfer NoHeat; done
-key "$d" ICE-Numerics tau-factor 0.5; key "$d" ICE-Numerics dt-max 1.5e-7
-python3 -B "$here/shared.py" three-cloud "$d" 5 1e-6 || ko "three-bound-half: the drops could not be set"
+key "$d" ICE-Numerics tau-factor 0.5; key "$d" ICE-Numerics dt-max 2e-7
+python3 -B "$here/shared.py" three-cloud "$d" 3 1e-6 || ko "three-bound-half: the drops could not be set"
 python3 -B "$cases/igloo-exchange/make_population.py" "$d" 5 1e-6 || ko "three-bound-half: the parcels could not be set"
 go "$d"
 judge "three bound, tau-factor 0.5" three-bound "$d"

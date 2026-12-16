@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """three-exchange: MOSE, ICE and a time-accurate IGLOO take each time step together, stage by stage (RK3), with the
-same particles in both condensed solvers.
+same particles in both condensed solvers, in unequal amounts.
 
 usage: check.py <run-dir>   (the run's log: <run-dir>/run.log)
 
@@ -26,15 +26,16 @@ import mi2check as m
 NU = 2.0             # Stokes heat in both
 SUB = 32             # oracle: RK4 substeps per step of the run
 HEADER = 'material group x y z u v w T d N'.split()   # the population's header; the group column is optional
-TOL_SAME = 1e-12     # P0  ICE's drops vs IGLOO's parcels: mass, diameter, speed, temperature
+TOL_SAME = 1e-12     # P0  ICE's drops vs IGLOO's parcels: diameter, speed, temperature
+UNEQUAL = 0.25       # P0  |M_ICE/M_IGLOO - 1| at least: a solver's source in the other's slot of MOSE's residual shows
 TOL_RATIO = 1e-10    # C0  each step: ICE's force over IGLOO's vs M_ICE/M_IGLOO
 TOL_STEP = 1e-10     # A1  each step: the gas's momentum gain vs (F_ICE + F_IGLOO) dt of the report
-TOL_OR = 1e-7        # A1, A2, A5  the run vs the oracle (RK3 at MOSE's step: 4.8e-9 in the model)
-TOL_EN = 1e-11       # A2  the run's energy gain vs sum (Q_ICE + Q_IGLOO) dt (measured to 3.4e-14)
+TOL_OR = 1e-7        # A1, A2, A5  the run vs the oracle (RK3 at MOSE's step: 4.3e-9 in the model)
+TOL_EN = 1e-11       # A2  the run's energy gain vs sum (Q_ICE + Q_IGLOO) dt (measured to 3.8e-14)
 TOL_YZ = 1e-10       # A1  |dp_y|, |dp_z| relative to dp_x
 TOL_UNI = 1e-10      # A4  spread of the gas speed over the cells
 TOL_P = 1e-12        # B1  momentum of gas + ICE + IGLOO over the run, of (M_ICE + M_IGLOO) v0
-TOL_E = 1e-11        # B2  energy of gas + ICE + IGLOO over the run, of the condensed change (measured to 1.5e-13)
+TOL_E = 1e-11        # B2  energy of gas + ICE + IGLOO over the run, of the condensed change (measured to 9.3e-14)
 TOL_ROW = 1e-9       # K   MOSE's and ICE's last residual rows vs the report's end
 TOL_CLOCK = 1e-12    # K   IGLOO's population time vs the report's end
 NON_VAC = 0.05       # A3  gas speed gained, fraction of v0
@@ -108,7 +109,8 @@ def main():
     ice0 = m.family(a, vol, 1, H, 0.0)
     ME = ice0['M']
     dE = [2.0 * (3.0 * r / (4.0 * math.pi * q * rho_m)) ** (1.0 / 3.0) for r, q in zip(a['rho_p1'], a['n_p1'])]
-    m.judge('P0 same particles', ME, ML, TOL_SAME, 'ICE\'s mass vs IGLOO\'s')
+    m.claim(abs(ME / ML - 1.0) >= UNEQUAL, 'P0 unequal loadings: M_ICE/M_IGLOO = %.6f (at least %g from 1)'
+            % (ME / ML, UNEQUAL))
     m.judge('P0 same particles', max(dE), d, TOL_SAME, 'ICE\'s largest diameter vs IGLOO\'s')
     m.judge('P0 same particles', min(dE), d, TOL_SAME, 'ICE\'s smallest diameter vs IGLOO\'s')
     m.judge('P0 same particles', ice0['P'][0] / ME, v0, TOL_SAME, 'ICE\'s speed vs IGLOO\'s')

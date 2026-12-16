@@ -26,7 +26,7 @@ lie outside `test/`. Each case's PASS/FAIL lines are left in `<scratch>/<case>.c
 | `ice-evap` | ICE drops evaporate into the gas, MOSE and ICE together in physical time | mass, momentum, energy: the gas's gain against the drops' loss |
 | `ice-exchange` | ICE drag and heat to the gas, no mass | the frozen source against closed forms |
 | `igloo-exchange` | IGLOO drag and heat to the gas, no mass, MOSE and a time-accurate IGLOO in one step, stage by stage | the two-way exchange against an oracle of the same equations; the books of both solvers step by step |
-| `three-exchange` | ICE and IGLOO drag and heat to the gas, the same particles in both, MOSE, ICE and a time-accurate IGLOO in one step, stage by stage | the exchange against the two-way oracle of their total mass; ICE's force over IGLOO's in every step; the books of the three solvers |
+| `three-exchange` | ICE and IGLOO drag and heat to the gas, the same particles in both in unequal amounts, MOSE, ICE and a time-accurate IGLOO in one step, stage by stage | the exchange against the two-way oracle of their total mass; ICE's force over IGLOO's in every step; the books of the three solvers |
 | `ice-burn` | ICE drops burn into the gas | mass, heat of reaction, energy against closed forms |
 | `ice-burnout` | ICE drops burn out; what is left at d-burnout is stored and handed whole to the gas | the books of the removal |
 | `ice-burnout-steady` | `ice-burnout` in pseudo-time on a nozzle | the converged field independent of ICE's step |
