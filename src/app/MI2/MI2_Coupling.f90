@@ -722,6 +722,12 @@ contains
             else
               mdot = abs(MOSE_domain%bc(i)%mdot) * IGLOO%geoblock(b)%face(f)%cell(m,n)%area
             end if
+          case (504)                       ! a pyrolysing wall that injects the phase (ATLAS: <phase>-krho in its section):
+            ! the gas mass flux the wall last blew [kg/(s m2)], bc%g_gsi >= 0, 0 while the surface is inert and before
+            ! MOSE's first flux evaluation; IGLOO injects krho/(1 - krho_tot) times it. On the other cells of a 504,
+            ! a symmetry for the particles, nothing is handed
+            if (.not. any(IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == [401, 411])) cycle
+            mdot = MOSE_domain%bc(i)%g_gsi * IGLOO%geoblock(b)%face(f)%cell(m,n)%area
           case default                     ! no mass flow in the record: a particle inlet that scales with it (401, or 411,
                                            ! its variant whose field 2 is the acceleration length delta) is refused below
             if (any(IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == [401, 411])) noFlow = max(noFlow, i)
@@ -732,7 +738,7 @@ contains
           ! face state MOSE's inflow flux last took (bc%u_face; 0 while MOSE holds the face closed, a slip wall). A
           ! 405-407 or 420 record has no such state (a Riemann or characteristic face): a 401/411 there is refused below
           select case (MOSE_domain%bc(i)%type)
-          case (401:404)
+          case (401:404, 504)              ! 504: the blowing velocity g_gsi/rho_wall along the normal, into the gas
             IGLOO%geoblock(b)%face(f)%cell(m,n)%uGasFace = MOSE_domain%bc(i)%u_face
           case default
             if (any(IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == [401, 411])) noFace = max(noFace, i)
@@ -750,7 +756,7 @@ contains
         if (noFace > 0) then
           write(*,'(A,I0,A,I0,A,I0,A)') E_//'block ', b, ' face ', f, ': particles injected at the gas velocity of '// &
             'the face (particle BC 401 or 411) on a gas boundary of kind ', MOSE_domain%bc(noFace)%type, &
-            ', which has no face state of its own (only the inlets 401-404 have one)'
+            ', which has no face state of its own (only the inlets 401-404 and the pyrolysing wall 504 have one)'
           error stop 1
         endif
         mdotHanded = mdotHanded + mSum
