@@ -38,6 +38,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   MOSE's fields by `[MOSE-IO] sol-overwrite`; its population is written after them, with each write of MOSE's restart
   field and at each of its outputs while that field holds the current state, so that a restart goes on with the wall
   window they leave open. Test case `igloo-outputs`.
+- `hydra-MI2`: a pyrolysing fuel wall (MOSE `504`) loaded with IGLOO's phase injects it: on the cells whose section
+  gives `<phase>-krho` (a particle inlet `401` there, ATLAS) the coupler hands IGLOO the gas mass flow the wall blows
+  and its blowing velocity, and IGLOO injects `krho/(1 - krho_tot)` times that flow at kV times that velocity; nothing
+  while the surface is inert. Before, a `401` on a `504` stopped the run. Needs the MOSE that sets the blown flux of a
+  `504` for the couplers (with the binder volume fraction of a loaded fuel). ICE is not handed the wall's flow, and the
+  heat that brings the particles to the wall temperature is not in MOSE's wall balance. Test case
+  `pyrolysis-wall-inlet`. See [Gas to the condensed solvers](docs/user/mi2.md#gas-to-the-condensed-solvers).
 
 ### Changed
 

@@ -714,10 +714,15 @@ At each coupling step in which it runs, each condensed solver receives the gas s
   speed comes from the acceleration length delta instead of the ratio kV). The mass flow is the
   one MOSE computes at the face for gas boundaries 401, 402, 405, 406 and 407, and the prescribed mass flux times the
   face area for 403, 404 and 420 (for a solid-propellant grain in its inflow mode, the burn law's flux at the cell
-  pressure). A particle inlet 401 or 411 on a gas boundary of another kind stops the run. When IGLOO solves before MOSE's
-  first iteration of the run (`MOSE-iter = 0` in the first cycle, or a restart that runs IGLOO first), the coupler
-  first has MOSE evaluate the finest grid as an iteration does before its update (fluxes and boundary records, no
-  update, no condensed source): the mass flow is then that of the initial field.
+  pressure). A pyrolysing fuel wall (504) whose section gives the inlet keys of IGLOO's phase (`<phase>-krho` ...: a
+  particle inlet 401 on those cells, ATLAS) hands the gas mass flux it blows times the face area, 0 while the surface
+  is inert; its other cells hand nothing. The particle inlet injects `krho/(1 - krho_tot)` times that mass flow, and
+  a 401 starts its parcels at kV times the gas velocity of the face: that of the face state MOSE's inflow flux takes
+  on 401 to 404, the blowing velocity (the blown mass flux over the gas density at the wall, along the normal into
+  the gas) on a 504. A particle inlet 401 or 411 on a gas boundary of another kind stops the run. When IGLOO solves
+  before MOSE's first iteration of the run (`MOSE-iter = 0` in the first cycle, or a restart that runs IGLOO
+  first), the coupler first has MOSE evaluate the finest grid as an iteration does before its update (fluxes and
+  boundary records, no update, no condensed source): the mass flow is then that of the initial field.
 - **ICE**: density, velocity, temperature, gas constant, ratio of specific heats, viscosity and conductivity.
 
 Each material also reads the gas around its drops ([The local gas](#the-local-gas)): ICE receives the value of every
@@ -1047,6 +1052,7 @@ table quotes their characteristic words.
 | step | `MOSExIGLOO: IGLOO gasblock <b> extends beyond MOSE's ghosted range` | the gas and particle meshes disagree |
 | step | `record <i> of INPUT/<gas>-bc.txt is of block ...` | gas boundary records out of order |
 | step | `particles injected in proportion to the gas mass flow (particle BC 401 or 411) on a gas boundary of kind ...` | |
+| step | `particles injected at the gas velocity of the face (particle BC 401 or 411) on a gas boundary of kind ...` | only the inlets 401-404 and the pyrolysing wall 504 have a face state |
 | step | `ICE family <g> (material <m>) loses mass and INPUT/<name>-coupling.txt has no reaction for its material` | |
 | step | `ICE handed a non-finite source`; `IGLOO handed a non-finite source`; `IGLOO handed a non-finite Eulerian field` | |
 | re-read | `[ERROR] Required parameter not set: <key>` | see [Reading `input.ini` again](#reading-inputini-again) |
