@@ -49,6 +49,5 @@ wall temperature is not in MOSE's wall balance.
 
 `INPUT/` is written by ATLAS GPB, BCB and ICB from `input.ini` and `MESH/mesh.tec` (`regen_case.sh <case> <scratch> GPB
 BCB ICB` reproduces it byte for byte) with an ATLAS whose BCB writes the 401 of a `504` section with `<phase>-krho` and
-the binder volume fraction as the last field of the `504` record (ATLAS branch `feat/gsi504-dispersed-phase`); the run
-needs a MOSE that reads that field and sets `bc%g_gsi` and `bc%u_face` on a `504` (MOSE branch
-`feat/gsi504-dispersed-phase`). Neither is on their `main` on 2026-12-17.
+the binder volume fraction as the last field of the `504` record (ATLAS `main`); the run needs MOSE
+1.2.0 or later, which reads that field and sets `bc%g_gsi` and `bc%u_face` on a `504`.

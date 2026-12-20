@@ -41,15 +41,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `hydra-MI2`: a pyrolysing fuel wall (MOSE `504`) loaded with IGLOO's phase injects it: on the cells whose section
   gives `<phase>-krho` (a particle inlet `401` there, ATLAS) the coupler hands IGLOO the gas mass flow the wall blows
   and its blowing velocity, and IGLOO injects `krho/(1 - krho_tot)` times that flow at kV times that velocity; nothing
-  while the surface is inert. Before, a `401` on a `504` stopped the run. Needs the MOSE that sets the blown flux of a
-  `504` for the couplers (with the binder volume fraction of a loaded fuel). ICE is not handed the wall's flow, and the
-  heat that brings the particles to the wall temperature is not in MOSE's wall balance. Test case
+  while the surface is inert. Before, a `401` on a `504` stopped the run. Needs MOSE 1.2.0, which sets the blown flux
+  of a `504` for the couplers (with the binder volume fraction of a loaded fuel). ICE is not handed the wall's flow,
+  and the heat that brings the particles to the wall temperature is not in MOSE's wall balance. Test case
   `pyrolysis-wall-inlet`. See [Gas to the condensed solvers](docs/user/mi2.md#gas-to-the-condensed-solvers).
 
 ### Changed
 
-- `hydra-MI2` requires IGLOO 2.1 or a later 2.x release (`cmake/Releases.cmake`): IGLOO's writes during the run,
-  its time-accurate step and the time of its parcels.
+- `hydra-MF` and `hydra-MI2` require MOSE 1.2 or a later 1.x release (`cmake/Releases.cmake`): the gas flux a
+  pyrolysing wall `504` blows and its blowing velocity, which `hydra-MI2` hands IGLOO (with MOSE 1.1 `hydra-MI2` does
+  not compile). A `deps.lock` that holds an older MOSE selects again.
+- `hydra-MI2` requires IGLOO 2.1.2 or a later 2.x release (`cmake/Releases.cmake`): IGLOO's writes during the run,
+  its time-accurate step and the time of its parcels; the offer and the relaxation time inside a step, taken in the
+  cell of each parcel's stage state. A `deps.lock` that holds an older IGLOO selects again.
 
 ### Fixed
 
