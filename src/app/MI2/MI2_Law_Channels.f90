@@ -84,9 +84,9 @@ module hydraMI2_Law_Channels
   logical, protected :: lawsOn = .false.
 
   !> A gas species that channels take (id; n of them), and per cell the part of what they ask that the gas gives:
-  !  NOW in the current MOSE iteration, MEAN over the block; LOST sums (1 - NOW) times the iterations' step over the
-  !  block, TIME their step. NOW, MEAN and LOST are those of the kept channels, and KINDS further on of the others.
-  integer, parameter :: NOW = 1, MEAN = 2, LOST = 3, KINDS = 3, TIME = 7
+  !  NOW in the current MOSE iteration, MEAN over the block; GIVEN sums NOW times the iterations' step over the block,
+  !  TIME their step. NOW, MEAN and GIVEN are those of the kept channels, and KINDS further on of the others.
+  integer, parameter :: NOW = 1, MEAN = 2, GIVEN = 3, KINDS = 3, TIME = 7
   type :: donor_t
     integer :: id = 0, n = 0
     type(book_t), allocatable :: blk(:)
@@ -402,7 +402,7 @@ contains
     do n = 1, size(donor)
       do b = 1, size(donor(n)%blk)
         donor(n)%blk(b)%g([NOW, MEAN, NOW+KINDS, MEAN+KINDS],:,:,:) = 1._R8
-        donor(n)%blk(b)%g([LOST, LOST+KINDS, TIME],:,:,:)           = 0._R8
+        donor(n)%blk(b)%g([GIVEN, GIVEN+KINDS, TIME],:,:,:)         = 0._R8
       enddo
     enddo
 
@@ -487,9 +487,9 @@ contains
   end subroutine Law_Step_Start
 
 
-  !> After a MOSE iteration on the level MOSE_domain: for each gas donor, what it could not give of what the channels
-  !  asked (1 - NOW), times the iteration's step, added to the block's sums, cell by cell of the finest grid. Outside
-  !  any parallel region.
+  !> After a MOSE iteration on the level MOSE_domain: for each gas donor, the part it gave of what the channels asked
+  !  (NOW), times the iteration's step, added to the block's sums, cell by cell of the finest grid. Outside any parallel
+  !  region.
   subroutine Law_After_Iteration ( MOSE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     implicit none
@@ -506,7 +506,7 @@ contains
         do i = 1, size(f, 2)
           p  = ([i, j, k] - 1)/r + 1
           dt = MOSE_domain%blk(b)%dtlocal(p(1),p(2),p(3))
-          f([LOST, LOST+KINDS],i,j,k) = f([LOST, LOST+KINDS],i,j,k) + (1._R8 - f([NOW, NOW+KINDS],i,j,k))*dt
+          f([GIVEN, GIVEN+KINDS],i,j,k) = f([GIVEN, GIVEN+KINDS],i,j,k) + f([NOW, NOW+KINDS],i,j,k)*dt
           f(TIME,i,j,k) = f(TIME,i,j,k) + dt
           if (any(f([NOW, NOW+KINDS],i,j,k) < 1._R8)) nLawLimited = nLawLimited + 1
           ! the other kind is looked at only where the kept got less than they asked
@@ -558,7 +558,9 @@ contains
           if (nIter == 0) then
             g(MEAN+q,:,:,:) = g(NOW+q,:,:,:)
           else
-            where (g(TIME,:,:,:) > 0._R8) g(MEAN+q,:,:,:) = 1._R8 - g(LOST+q,:,:,:)/g(TIME,:,:,:)
+            ! in [0, 1], and 1 where never cut: a division by the reciprocal (ifx -O3) can leave GIVEN/TIME an ulp off
+            where (g(TIME,:,:,:) > 0._R8) g(MEAN+q,:,:,:) = merge(1._R8, min(g(GIVEN+q,:,:,:)/g(TIME,:,:,:), 1._R8), &
+                                                                  g(GIVEN+q,:,:,:) >= g(TIME,:,:,:))
           endif
         enddo
         end associate
