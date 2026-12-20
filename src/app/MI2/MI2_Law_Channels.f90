@@ -1027,24 +1027,29 @@ contains
   end subroutine Laws_Handed
 
 
-  !> One report line per channel: the mass it moved over MOSE's block [kg/s], summed over the cells; and one for what
-  !  one end could not move with the other, when there is any.
+  !> One report line per channel: the mass it moved over MOSE's block [kg/s], summed over the cells; one for what one
+  !  end could not move with the other, when there is any; and, when the gas is its donor, the least and the most over
+  !  the cells of the part of what it asked that the gas gave over the block.
   subroutine Report_Channels ( MOSE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: np
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
-    integer  :: n, b, d(3)
-    real(R8) :: moved
+    integer  :: n, b, d(3), q
+    real(R8) :: moved, part(2)
 
     do n = 1, size(ch)
       moved = 0._R8
+      part  = [huge(1._R8), -huge(1._R8)]
       do b = 1, size(MOSE_domain%blk)
         d = MOSE_domain%blk(b)%dim(1:3)
         if (ch(n)%gas > 0) then
           moved = moved + sum(ch(n)%blk(b)%g(np+1,:,:,:) &
                               *donor(ch(n)%gas)%blk(b)%g(MEAN + merge(0, KINDS, ch(n)%kept),:,:,:) &
                               *MOSE_domain%blk(b)%vol(1:d(1), 1:d(2), 1:d(3)))
+          q    = MEAN + merge(0, KINDS, ch(n)%kept)
+          part = [min(part(1), minval(donor(ch(n)%gas)%blk(b)%g(q,:,:,:))), &
+                  max(part(2), maxval(donor(ch(n)%gas)%blk(b)%g(q,:,:,:)))]
         else
           moved = moved + sum(ch(n)%blk(b)%g(np+1,:,:,:)*MOSE_domain%blk(b)%vol(1:d(1), 1:d(2), 1:d(3)))
         endif
@@ -1052,6 +1057,8 @@ contains
       write(*,'(A,ES24.16)') ' [MI2-report] channel '//trim(ch(n)%name)//' moved [kg/s] ', moved
       if (ch(n)%short > 0._R8) &
         write(*,'(A,ES24.16)') ' [MI2-report] channel-short '//trim(ch(n)%name)//' [kg/s] ', ch(n)%short
+      if (ch(n)%gas > 0) &
+        write(*,'(A,2ES24.16)') ' [MI2-report] channel-part '//trim(ch(n)%name)//' least, most ', part
     enddo
 
   end subroutine Report_Channels

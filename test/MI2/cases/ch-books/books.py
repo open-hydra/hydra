@@ -13,6 +13,8 @@
       (species, cell, iteration), not per block, whose totals mix the iterations a cell was short in with those it was
       not (the most of b short in a block after the first goes from 0.02 to 0.98 when MOSE's cfl moves by a few 1e-12;
       0.02 to 0.82 with FLINT 2.1.0): the run counts them
+  B5  limit-born, limit-two: the part the gas gave of what each channel asked, over a block, lies in [0, 1] in every
+      cell and step (the report's least and most), and is below 1 somewhere
 """
 import os
 import re
@@ -81,4 +83,12 @@ x = re.search(r'IGLOO already holds were short in (\d+) .* those took mass in (\
 short, served = (int(x.group(1)), int(x.group(2))) if x else (0, -1)
 m.claim(short > 0 and served == 0, 'B4 limit-two: b was short in %d (species, cell, iteration) in which a asked too; a '
         'took mass in %d of them' % (short, served))
+
+# B5: the part the gas gave lies in [0, 1]
+for name in ('limit-born', 'limit-two'):
+    parts = [l.split()[-2:] for l in log(name).split('\n') if '[MI2-report] channel-part ' in l]
+    least = min([float(p[0]) for p in parts] or [float('nan')])
+    most = max([float(p[1]) for p in parts] or [float('nan')])
+    m.claim(0.0 <= least < 1.0 and most <= 1.0, 'B5 %s: the part the gas gave of what the channels asked is in [0, 1], '
+            '%d report lines, least %.3e, most - 1 = %.3e' % (name, len(parts), least, most - 1.0))
 m.done('books')
