@@ -60,6 +60,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   later edit (or ICE's own re-read of its `input.ini`) made illegal, no longer stops the run.
 - `hydra-MI2`, `[MI2-Channels]`: where the gas could not give the channels IGLOO holds all they asked, a round-off
   residue of the cell's species could go to the other channels; they now take nothing there.
+- `hydra-MI2`, `[MI2-Channels]`: the part of what a channel asked that the gas gave over a block, by which the books
+  hand the gas what the channel moved and the births in IGLOO and ICE are sized, is the sum of what the gas gave over
+  the block's iterations. It was 1 minus the sum of what the gas could not give, which kept none of the digits of a
+  small part (what the books handed the gas was off by about 1e-16 of the channel's rate) and could come out below 0
+  where the gas gave nothing. The coupling report gives the least and the most of that part per channel
+  (`channel-part`).
 
 ## [1.0.0] - 2026-12-14
 

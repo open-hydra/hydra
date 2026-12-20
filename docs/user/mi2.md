@@ -995,6 +995,7 @@ interior cells):
 | `igloo-gen-withheld`, `igloo-gen-rate` | steady run: the generated mass kept out of the gas over the block; the rates handed to ICE (mass, momentum (3), energy, number) |
 | `igloo-gen-delivered` | time-accurate run: the generated mass added to ICE after the block |
 | `igloo-inlet-mdot` | the gas inflow handed to IGLOO [kg/s] and the number of face records |
+| `channel-part <name>` | a `[MI2-Channels]` channel whose donor is the gas: the least and the most, over the cells, of the part of what it asked that the gas gave over the block |
 | `restricted block <b> <quantity>` | start on the coarse grids, at each rebuild of the coarse level's sources: the finest grid's total, the coarse level's, the sum of magnitudes |
 | `residual level <m> <routine> row <q>` | the same: what IGLOO's (`igloo-source`, `igloo-euler`) or ICE's (`ice`) per-stage routine subtracts from row q of the residual on copies of the finest grid and of level m, with the reaction guard off, and the sum of magnitudes on the finest grid |
 | `ice-time` | steady run: ICE's time at the start and end of its block |
