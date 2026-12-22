@@ -8,6 +8,8 @@
 # output-cadence was heavy without a measurement.
 # igloo-outputs on pcprop4 (ifx 2024.1, Release), 2026-12-16, three runs of 8.4 s to 8.5 s with the tests and the
 # scratch on a local disk (on /data10, an NFS mount on pcprop4, the same case took 90 s to 189 s).
+# igloo-injection on pcprop4 (ifx 2024.1, Release), 2026-12-22, two runs of 5.3 s and 5.4 s with the tests and the
+# scratch on a local disk, the host at a load of about 4 on its 24 cores.
 # pyrolysis-wall-inlet on sprop2 (ifx 2023.1, RELEASE), 2026-12-17, one run of its three legs at a load of about 67 on
 # 48 cores.
 # fpe: its -fpe0 build (about 90 s) and one run. The validation scripts set their own threads (jpl: three runs of 8
@@ -51,6 +53,7 @@ MI2.restart                    heavy  335.4
 MI2.relax-restart              medium 8.6
 MI2.output-cadence             medium 45.3
 MI2.igloo-outputs              medium 8.4
+MI2.igloo-injection            medium 5.3
 MI2.fpe                        heavy  160
 MI2.validation.jpl             heavy  583
 MI2.validation.evap-box        heavy  633
