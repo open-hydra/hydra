@@ -987,6 +987,7 @@ interior cells):
 | `gas-energy` | gas total energy before and after the block |
 | `igloo-to-gas` | IGLOO's force (3), energy rate, mass rate on the gas (source coupling); in a step a time-accurate IGLOO shares, each stage's rates weighed as MOSE's update weighs them, and IGLOO's relaxation time last |
 | `igloo-parcels` | a step a time-accurate IGLOO shares: the mass, momentum (3) and energy (IGLOO's datum) of its parcels in flight at the start and at the end of the step; the parcels that leave in the step and the momentum walls take in reflections are not in it |
+| `igloo-injected` | a step a time-accurate IGLOO shares: per material, the mass its inlet faces have released since the run's start (a restart from the population file of a run with `[IGLOO-BC] parcels-per-cell` above 0 goes on counting, from any other file it starts at 0) and the mass they hold; 0 and 0 for a material without inlet faces or with `[IGLOO-BC] parcels-per-cell = 0` |
 | `ice-to-gas` | ICE's force (3), energy rate, and the range of its relaxation time |
 | `ice-to-gas-mass` | ICE's mass rate on the gas (a converting material) |
 | `ice-removed-stored` | what ICE's burn-out removals still hold for the gas: mass, momentum (3), energy |
