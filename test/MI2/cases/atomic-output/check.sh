@@ -5,7 +5,7 @@
 # stands at the temporary name of one file of each solver (MOSE's gas-field.tec, ICE's drop-field.tec, IGLOO's
 # part-source.tec) and of the coupler's two files (drop-coupling.tec, part-population.bin): a write under that name
 # fails, and the warning '[WARNING] OUTPUT/<file> was not written (status N)' says which writers used a temporary name
-# (MOSE names its field without the extension, after a second '/').
+# (a solver's field too: OUTPUT/gas-field.tec).
 #  ref      : the key absent, nothing planted: the run ends, no temporary file left
 #  default *: the key absent: the five files warned (true everywhere), the run ends, the other files ref's
 #  false   *: [HYDRA-IO] atomic-output = false: no warning, every file ref's byte for byte (the coupler's files and the
@@ -39,7 +39,7 @@ go() {
      && KMP_STACKSIZE=100M timeout 600 "$exe" > run.log 2>&1)
 }
 # warned <log>: the files the warnings name, sorted
-warned() { sed -n 's/^ \[WARNING\] OUTPUT\/\/*\([^ ]*\) was not written (status [1-9][0-9]*)\(: .*\)\{0,1\}$/\1/p' "$1" | sort -u | tr '\n' ' '; }
+warned() { sed -n 's/^ \[WARNING\] OUTPUT\/\([^ ]*\) was not written (status [1-9][0-9]*)\(: .*\)\{0,1\}$/\1/p' "$1" | sort -u | tr '\n' ' '; }
 # same_as_ref <dir> <file...>: each file of <dir>/OUTPUT equal to ref's
 same_as_ref() {
   local d=$1 f bad=""; shift
@@ -60,8 +60,8 @@ done
 d=$(mk default); go "$d" plant; rc=$?
 expect "default: the run ends (exit $rc)" ended "$d/run.log"
 w=$(warned "$d/run.log")
-expect "default: warned [$w], expected drop-coupling.tec drop-field.tec gas-field part-population.bin part-source.tec" \
-  [ "$w" = "drop-coupling.tec drop-field.tec gas-field part-population.bin part-source.tec " ]
+expect "default: warned [$w], expected drop-coupling.tec drop-field.tec gas-field.tec part-population.bin part-source.tec" \
+  [ "$w" = "drop-coupling.tec drop-field.tec gas-field.tec part-population.bin part-source.tec " ]
 expect "default: the files not warned are ref's" same_as_ref "$d" $(echo "$REF" | grep -vxE 'drop-coupling.tec|drop-field.tec|gas-field.tec|part-population.bin|part-source.tec')
 
 d=$(mk false '/^\[HYDRA-IO\]/a atomic-output = false'); go "$d" plant; rc=$?
@@ -79,7 +79,7 @@ d=$(mk own '/^\[HYDRA-IO\]/a atomic-output = false
 expect "own: the deck holds [IGLOO-IO]" grep -qx '\[IGLOO-IO\]' "$d/input.ini"
 expect "own: the run ends (exit $rc)" ended "$d/run.log"
 w=$(warned "$d/run.log")
-expect "own: warned [$w], expected drop-field.tec gas-field part-source.tec" [ "$w" = "drop-field.tec gas-field part-source.tec " ]
+expect "own: warned [$w], expected drop-field.tec gas-field.tec part-source.tec" [ "$w" = "drop-field.tec gas-field.tec part-source.tec " ]
 expect "own: the coupler's files ref's" same_as_ref "$d" drop-coupling.tec part-population.bin
 
 d=$(mk leftover)

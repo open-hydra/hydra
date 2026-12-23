@@ -5,8 +5,7 @@
 # the solvers' fields (<phase>-field.tec of the gas solver, MOSE or ARES, and of FUSS) at the end, one thread. In the
 # legs marked *, a directory stands at the temporary names of the wall file (hydra-wall.part.tec) and of each field
 # (<phase>-field.part.tec): a write under that name fails and is warned, '[WARNING] OUTPUT/<file> was not written
-# (status N)', N > 0 (the solvers name their field without the extension, after a second '/'). One PASS / FAIL line
-# per claim.
+# (status N)', N > 0 (a field too: OUTPUT/<phase>-field.tec). One PASS / FAIL line per claim.
 #  ref      : nothing planted: the run ends, the wall file and the fields written, no temporary file left
 #  dir     *: the key absent: every write of the wall file warned, each field warned (true everywhere), none of them on
 #             disk
@@ -50,7 +49,7 @@ go() {
 # warned <log> [name]: the number of warnings on OUTPUT/<name>; without a name the names warned, sorted, unique
 warned() {
   local names
-  names=$(sed -n 's/^ \[WARNING\] OUTPUT\/\/*\([^ ]*\) was not written (status [1-9][0-9]*)\(: .*\)\{0,1\}$/\1/p' "$1")
+  names=$(sed -n 's/^ \[WARNING\] OUTPUT\/\([^ ]*\) was not written (status [1-9][0-9]*)\(: .*\)\{0,1\}$/\1/p' "$1")
   if [ -n "${2:-}" ]; then echo "$names" | grep -cx -- "$2"; else echo "$names" | grep . | sort -u | tr '\n' ' '; fi
 }
 plant() { mkdir OUTPUT/hydra-wall.part.tec; for f in $FIELDS; do mkdir "OUTPUT/${f%.tec}.part.tec"; done; }
@@ -62,7 +61,7 @@ expect "ref: the run ends (exit $rc)" ended "$d/run.log"
 expect "ref: OUTPUT/hydra-wall.tec written" [ -f "$d/OUTPUT/hydra-wall.tec" ]
 expect "ref: no temporary file left" [ -z "$(find "$d/OUTPUT" -name '*.part*')" ]
 FIELDS=$(cd "$d/OUTPUT" && ls | grep -- '-field\.tec$' | tr '\n' ' ')
-STEMS=$(for f in $FIELDS; do echo "${f%.tec}"; done | sort | tr '\n' ' ')
+SORTED=$(echo $FIELDS | tr ' ' '\n' | sort | tr '\n' ' ')
 expect "ref: the two solvers' fields written ($FIELDS)" [ "$(echo $FIELDS | wc -w)" = 2 ]
 
 d=$(mk dir); go "$d" plant; rc=$?
@@ -70,7 +69,7 @@ expect "dir: the run ends (exit $rc)" ended "$d/run.log"
 n=$(warned "$d/run.log" hydra-wall.tec)
 expect "dir: the wall file's writes warned ($n warnings, at least 2)" [ "$n" -ge 2 ]
 w=$(warned "$d/run.log")
-expect "dir: warned [$w], expected the fields ${STEMS}and hydra-wall.tec" [ "$w" = "$(echo $STEMS hydra-wall.tec | tr ' ' '\n' | sort | tr '\n' ' ')" ]
+expect "dir: warned [$w], expected the fields ${SORTED}and hydra-wall.tec" [ "$w" = "$(echo $SORTED hydra-wall.tec | tr ' ' '\n' | sort | tr '\n' ' ')" ]
 gone=1; for f in hydra-wall.tec $FIELDS; do [ -e "$d/OUTPUT/$f" ] && gone=0; done
 expect "dir: neither the wall file nor a field on disk" [ $gone = 1 ]
 
@@ -84,7 +83,7 @@ d=$(mk own "/^\[HYDRA-IO\]/a atomic-output = false
 /^\[FUSS-IO\]/a atomic-output = true"); go "$d" plant; rc=$?
 expect "own: the run ends (exit $rc)" ended "$d/run.log"
 w=$(warned "$d/run.log")
-expect "own: warned [$w], expected the fields $STEMS" [ "$w" = "$STEMS" ]
+expect "own: warned [$w], expected the fields $SORTED" [ "$w" = "$SORTED" ]
 expect "own: the wall file ref's" same "$d" hydra-wall.tec
 
 d=$(mk leftover)
