@@ -15,6 +15,10 @@
 #  leftover : regular files at drop-coupling-x.part.tec, part-population-x.part.bin, gas-igloo-relaxation.part.bin (the
 #             temporary names of the coupler's files a killed run left) and notes.part (no writer's): the three removed
 #             before the first coupling step (the log line counts them), the fourth kept
+#  late     : regular files planted while the run is held after its set-up (stopped at the log line '--- Cycle 1'):
+#             drop-coupling-late.part.tec, part-population-late.part.bin (the coupler's stems) and
+#             part-source-late.part.tec (IGLOO's): removed at the normal end, the coupler's line (2) and IGLOO's (1)
+#             after the marker '--- End of run: final output'
 #  invalid  : [HYDRA-IO] atomic-output = sometimes: refused at the start, before any step
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 
@@ -88,6 +92,33 @@ expect "leftover: the three removed before the first coupling step (line ${line:
 gone=1; for f in "${LEFT[@]}"; do [ -e "$d/OUTPUT/$f" ] && gone=0; done
 expect "leftover: ${LEFT[*]} gone" [ $gone = 1 ]
 expect "leftover: notes.part kept" [ -f "$d/OUTPUT/notes.part" ]
+
+# held <dir> <marker> <file...>: the run in <dir>; at the first log line holding <marker> the solver (with its timeout,
+# one process group) is stopped, the files planted in OUTPUT/, the solver continued; <dir>/planted when it was running
+held() {
+  local d=$1 m=$2; shift 2
+  printf '%s\n' "$@" > "$d/late.txt"
+  cat > "$d/plant.sh" << 'EOS'
+g=$(cat timeout.pid); kill -STOP -- "-$g" 2>/dev/null || exit 0
+while read -r f; do echo "planted while the run was going" > "OUTPUT/$f"; done < late.txt
+echo "$g" > planted; kill -CONT -- "-$g"
+EOS
+  (cd "$d" && rm -rf OUTPUT && mkdir OUTPUT && rm -f planted && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
+     && { KMP_STACKSIZE=100M timeout 600 "$exe" 2>&1 & echo $! > timeout.pid; wait $!; } \
+     | awk -v m="$m" '{print; fflush()} !h && index($0, m) {h = 1; system("sh ./plant.sh")}' > run.log)
+}
+LATE=(drop-coupling-late.part.tec part-population-late.part.bin part-source-late.part.tec)
+d=$(mk late); held "$d" '--- Cycle 1' "${LATE[@]}"
+expect "late: the files planted while the run was going" [ -f "$d/planted" ]
+expect "late: the run ends" ended "$d/run.log"
+end=$(grep -n -m1 -- '--- End of run: final output' "$d/run.log" | cut -d: -f1)
+mi2=$(grep -n "^ \[MI2\] 2 temporary file(s) of the coupler's files a stopped run left in OUTPUT/ removed$" "$d/run.log" | cut -d: -f1)
+igl=$(grep -n "^ \[IGLOO\] 1 temporary file(s) a stopped run left in OUTPUT/ removed$" "$d/run.log" | cut -d: -f1)
+after() { [ -n "$end" ] && [ -n "$1" ] && [ "$1" -gt "$end" ]; }
+expect "late: the coupler's two removed at the end (log line ${mi2:-none}, end of run at ${end:-none})" after "$mi2"
+expect "late: IGLOO's removed at the end (log line ${igl:-none}, end of run at ${end:-none})" after "$igl"
+gone=1; for f in "${LATE[@]}"; do [ -e "$d/OUTPUT/$f" ] && gone=0; done
+expect "late: ${LATE[*]} gone" [ $gone = 1 ]
 
 d=$(mk invalid '/^\[HYDRA-IO\]/a atomic-output = sometimes'); go "$d" true; rc=$?
 if [ $rc -ne 0 ] && grep -qF '[ERROR] [HYDRA-IO] atomic-output = sometimes is not one of true, nosync, false' "$d/run.log" \

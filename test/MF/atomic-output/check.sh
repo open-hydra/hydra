@@ -17,6 +17,8 @@
 #  leftover : regular files at hydra-wall-x.part.tec and hydra-wall.part.vtm (temporary names a killed run left) and
 #             notes.part (no writer's): the two removed at the start, before the Coupling section of the log (the log
 #             line counts them), the third kept
+#  late     : a regular file planted at hydra-wall-late.part.tec while the run is held after its set-up (stopped at
+#             the log line 'Coupling'): removed at the normal end, the log line after the Coupling section counts it
 #  invalid  : atomic-output = sometimes: refused at the start, before any step
 run=${1:?usage: check.sh <run-dir> <exe> <case-dir>}; exe=${2:?}; src=${3:?}
 case $(basename "$exe") in *AF*) GAS=ARES;; *) GAS=MOSE;; esac
@@ -93,6 +95,29 @@ expect "leftover: the two removed at the start (log line ${line:-none}, Coupling
 expect "leftover: hydra-wall-x.part.tec and hydra-wall.part.vtm gone" \
   [ ! -e "$d/OUTPUT/hydra-wall-x.part.tec" -a ! -e "$d/OUTPUT/hydra-wall.part.vtm" ]
 expect "leftover: notes.part kept" [ -f "$d/OUTPUT/notes.part" ]
+
+# held <dir> <regex> <file...>: the run in <dir>; at the first log line matching <regex> the solver (with its timeout,
+# one process group) is stopped, the files planted in OUTPUT/, the solver continued; <dir>/planted when it was running
+held() {
+  local d=$1 m=$2; shift 2
+  printf '%s\n' "$@" > "$d/late.txt"
+  cat > "$d/plant.sh" << 'EOS'
+g=$(cat timeout.pid); kill -STOP -- "-$g" 2>/dev/null || exit 0
+while read -r f; do echo "planted while the run was going" > "OUTPUT/$f"; done < late.txt
+echo "$g" > planted; kill -CONT -- "-$g"
+EOS
+  (cd "$d" && rm -rf OUTPUT && mkdir OUTPUT && rm -f planted && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
+     && { KMP_STACKSIZE=100M OMP_NUM_THREADS=1 timeout 600 "$exe" 2>&1 & echo $! > timeout.pid; wait $!; } \
+     | awk -v m="$m" '{print; fflush()} !h && $0 ~ m {h = 1; system("sh ./plant.sh")}' > run.log)
+}
+d=$(mk late); held "$d" '^ *Coupling *$' hydra-wall-late.part.tec
+expect "late: the file planted while the run was going" [ -f "$d/planted" ]
+expect "late: the run ends" ended "$d/run.log"
+first=$(grep -n -m1 '^ *Coupling *$' "$d/run.log" | cut -d: -f1)
+line=$(grep -nxE " \[(MF|AF)\] 1 temporary file\(s\) of the coupled walls a stopped run left in OUTPUT/ removed" "$d/run.log" | cut -d: -f1)
+after() { [ -n "$line" ] && [ -n "$first" ] && [ "$line" -gt "$first" ]; }
+expect "late: removed at the end (log line ${line:-none}, Coupling at ${first:-none})" after
+expect "late: hydra-wall-late.part.tec gone" [ ! -e "$d/OUTPUT/hydra-wall-late.part.tec" ]
 
 d=$(mk invalid '/^\[HYDRA-IO\]/a atomic-output = sometimes'); go "$d" true; rc=$?
 if [ $rc -ne 0 ] && grep -qF '[ERROR] [HYDRA-IO] atomic-output = sometimes is not one of true, nosync, false' "$d/run.log" \
