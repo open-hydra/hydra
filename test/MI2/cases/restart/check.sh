@@ -281,17 +281,17 @@ d=$(mk "$JPL" kw-part1 6 $M $K $M $K); mkdir -p "$d/run"; cp -rp "$d/INPUT" "$d/
   export KMP_STACKSIZE=100M OMP_NUM_THREADS=1 && exec "$exe" > "$run/kw-part1.log" 2>&1 ) &
 kpid=$!
 if until_or_end $kpid 600 test -e "$o/part-coupling.tec"; then
-  mkfifo "$o/part-coupling.tec.part"
-  if timeout 120 bash -c "exec 3<'$o/part-coupling.tec.part'; head -c 4096 <&3 > /dev/null; kill -9 $kpid"; then
+  mkfifo "$o/part-coupling.part.tec"
+  if timeout 120 bash -c "exec 3<'$o/part-coupling.part.tec'; head -c 4096 <&3 > /dev/null; kill -9 $kpid"; then
     wait $kpid 2>/dev/null
     c=$(inum "$(auxv "$o/part-coupling.tec" CYCLE)")
     [ $c = $K ] && ok "kw-part1: killed during the write of step 2's hand-off (after 4096 bytes of its temporary file); step 1's hand-off whole (ICE iteration $c)" \
                 || ko "kw-part1: step 1's hand-off not whole after the kill (CYCLE '$c')"
-    rm -f "$o/part-coupling.tec.part"
+    rm -f "$o/part-coupling.part.tec"
     restart "$d/run" "$run/kill-write" 3 $M $K
     warned kill-write "$run/kill-write.log" $? "${HOW}OUTPUT/part-coupling.tec is of ICE iteration $K and MOSE iteration $M, the fields restored of ICE iteration $((2*K))" "$READ"
-  else kill -9 $kpid 2>/dev/null; wait $kpid 2>/dev/null; rm -f "$o/part-coupling.tec.part"
-    ko "kw-part1: the hand-off of step 2 was not written through OUTPUT/part-coupling.tec.part (nothing read from it in 120 s)"; fi
+  else kill -9 $kpid 2>/dev/null; wait $kpid 2>/dev/null; rm -f "$o/part-coupling.part.tec"
+    ko "kw-part1: the hand-off of step 2 was not written through OUTPUT/part-coupling.part.tec (nothing read from it in 120 s)"; fi
 else ko "kw-part1: the run ended before its first hand-off"; fi
 
 # --- sol-overwrite = false: the numbered outputs of a killed restart leave the hand-off of the last end alone ---

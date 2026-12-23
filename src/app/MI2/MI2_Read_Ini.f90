@@ -18,7 +18,7 @@ contains
   subroutine Read_Inifile_MI2()
     use Finer,                only: file_ini
     use hydra_Read_Sim_Param, only: Register_Sim_Param
-    use hydra_Read_IO,        only: Register_IO_Fields
+    use hydra_Read_IO,        only: Register_IO_Fields, Check_Atomic_Output
     use hydra_Read_Numerics,  only: Register_Numerics
     use hydra_Backend_INI,    only: Load_Ini, Scan_Ini
     use hydra_Config_Types_m, only: hydra_obj_multigrid
@@ -41,6 +41,7 @@ contains
     call Release_Unused_Keys()
 
     call Load_Ini(fini)
+    call Check_Atomic_Output()
 
     call Normalize_MI2_Params()
 

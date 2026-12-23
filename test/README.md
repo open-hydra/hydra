@@ -4,6 +4,7 @@
 |---|---|---|
 | `MF/flatplate-Tw/` | hydra-MF (MOSE + FUSS) | conjugate flat plate, three solid conductivities, against the Lindstedt correlation |
 | `AF/flatplate-Tw/` | hydra-AF (ARES + FUSS) | the same plate with a real fluid |
+| `MF/atomic-output/` | hydra-MF and hydra-AF | `[HYDRA-IO] atomic-output` on the coupled wall file of each one's flat plate (`check.sh`, ctest `MF.atomic-output`, `AF.atomic-output`) |
 | `MI2/` | hydra-MI2 (MOSE + IGLOO + ICE) | `cases/`: the coupling tests (`MI2/run.sh`); `validation/`: nozzles and references |
 
 `make-vv-figures.py` writes the figures of `docs/vv/` from the flat plates' `reference/` solutions.
@@ -20,4 +21,4 @@ ctest --test-dir build/MI2 -L heavy               # restart, mass-flux-inlet, fp
 ```
 
 Other labels: the kind of check (`exact`, `identity`, `contract`, `robustness`, `reference`), the application
-(`MI2`) and `validation`. The runs go to `<build>/test/<application>/`.
+(`MI2`, `MF`, `AF`) and `validation`. The runs go to `<build>/test/<application>/`.

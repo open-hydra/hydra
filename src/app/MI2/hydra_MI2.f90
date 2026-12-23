@@ -49,7 +49,7 @@ program hydra_MI2_program
                                      Write_ICE_Exchange, Made_No_Iteration, Output_Current, Restore_Relaxation, &
                                      Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation, &
                                      Check_IGLOO_Restart, Remove_Stale_Population, Save_Population_If_Field_Current, &
-                                     Write_Population
+                                     Write_Population, Clean_Coupler_Files
   use hydraMI2_Report,         only: Report_Start, Report_Grids, Report_Frozen_Sources, Report_Values, Report_Inlet,                &
                                      Report_Block_Start, Report_Block_End, Report_End, Report_Coarse_Sources, &
                                      Report_Parcels
@@ -199,9 +199,11 @@ contains
   !> Set up MOSE, then each enabled condensed solver on MOSE's gas field with its side of the coupler; then what a
   !  restart reads back, the checks that need every solver's inputs and the baseline of the books.
   subroutine Setup_Solvers()
-    use Lib_ORION_data,  only: orion_data
-    use ICE_Global_m,    only: ICE_phase_prefix, ICE_gas_by_coupler
-    use IGLOO_variables, only: IGLOO_phase_prefix
+    use Lib_ORION_data,     only: orion_data
+    use ICE_Global_m,       only: ICE_phase_prefix, ICE_gas_by_coupler
+    use ICE_Config_Types_m, only: ICE_atomic_default
+    use IGLOO_variables,    only: IGLOO_phase_prefix, IGLOO_atomic_default
+    use hydra_Config_Types_m, only: hydra_obj_io
     implicit none
     type(orion_data) :: gas_for_igloo
 
@@ -209,6 +211,9 @@ contains
     ICE_obj_sim_param%twcoupled = hydra_MI2_obj%run_ICE
     ! the gas phase and the species a burnt mass becomes are the coupler's
     ICE_gas_by_coupler = hydra_MI2_obj%run_ICE
+    ! [HYDRA-IO] atomic-output is the default of each solver whose own key is absent
+    ICE_atomic_default   = hydra_obj_io%atomic_output
+    IGLOO_atomic_default = hydra_obj_io%atomic_output
 
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
@@ -251,6 +256,8 @@ contains
     call Remove_Stale_Handoff()
     call Remove_Stale_Relaxation()
     if ( hydra_MI2_obj%run_IGLOO ) call Remove_Stale_Population( IGLOO )
+    ! every run, the restarts too: the temporary files of the coupler's files a stopped run left
+    call Clean_Coupler_Files()
 
   end subroutine Setup_Solvers
 
@@ -804,6 +811,9 @@ contains
     ! IGLOO's last sweep is not on disk, or carries a non-last tag, when the sweeps after it were not made (input.ini
     ! read again, or the run ended before them)
     if ( sweepStep > 0 ) call Last_Sweep_Notice()
+    ! every file written: no temporary file of the coupler's or of IGLOO's stays
+    call Clean_Coupler_Files()
+    if ( hydra_MI2_obj%run_IGLOO ) call IGLOO%clean_outputs()
 
     call Report_End( MOSE_simulation%domain(1) )
 

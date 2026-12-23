@@ -564,8 +564,8 @@ writes them to `OUTPUT/<prefix>coupling.tec` (Tecplot ASCII, 17 digits; per fami
 birth, the removals' store, the relaxation time and, where they exist, the birth rate of a generated mass and the removals'
 rate; ICE's iteration as `CYCLE`, MOSE's as `MI2_MOSE_ITERATION`) at the end of every coupling step after which both
 solvers' fields on disk are of their current iteration, and at the end of the run. Each write goes to
-`<prefix>coupling.tec.part`, then is renamed: a run killed during the write keeps the hand-off it had. An ICE restart
-reads it back before the first MOSE block:
+`<prefix>coupling.part.tec`, then is renamed ([HYDRA-IO] `atomic-output`, [Output files](#how-the-files-are-written)):
+a run killed during the write keeps the hand-off it had. An ICE restart reads it back before the first MOSE block:
 
 ```text
  [MI2] ICE restarts with what its last coupling step handed the gas, from OUTPUT/part-coupling.tec (ICE iteration 100, MOSE iteration 200)
@@ -581,7 +581,7 @@ removes the hand-off an earlier run left, once every set-up check has passed.
 ([under-relaxation](#under-relaxation)) is not in MOSE's field file either. MI2 writes it to
 `OUTPUT/<gas prefix>igloo-relaxation.bin` (unformatted, exact; MOSE's iteration, the cells of each block, the
 variables that are not zero everywhere) each time MOSE writes the field a restart reads, and at the end of the run;
-each write goes to a `.part` file, then is renamed. A MOSE restart with IGLOO reads it back when it was written at the
+each write goes to `igloo-relaxation.part.bin`, then is renamed. A MOSE restart with IGLOO reads it back when it was written at the
 iteration of the restored field:
 
 ```text
@@ -611,8 +611,8 @@ cycle.
 **A time-accurate IGLOO's population.** The parcels of a [time-accurate IGLOO](#mose-and-a-time-accurate-igloo) are
 not in MOSE's field file either. Once IGLOO has shared a step, MI2 writes them with IGLOO's own writer to
 `OUTPUT/<IGLOO prefix>population.bin` each time MOSE writes the field a restart reads (after a step IGLOO shares,
-after a MOSE iteration of another cycle, at a common output), and at the end of the run; each write goes to a `.part`
-file, then is renamed. The file holds the time the parcels are at: the field's while IGLOO shares the steps, the end of
+after a MOSE iteration of another cycle, at a common output), and at the end of the run; each write goes to
+`population.part.bin`, then is renamed. The file holds the time the parcels are at: the field's while IGLOO shares the steps, the end of
 its last shared step once it is frozen. A restart whose MOSE continues its run reads it back after IGLOO's set-up when
 it is of the restored field's time (to $10^{-12}$):
 
@@ -966,6 +966,20 @@ last sweep carry the tag "<tag>"`). When it sets `IGLOO-coupling = none` in the 
 cycle's end, IGLOO's last sweep is the one before that re-read, which writes (`-step<n>`, or MOSE's number), and the
 run's end names its tag in the same way.
 
+### How the files are written
+
+`[HYDRA-IO] atomic-output` (`true`, `nosync`, `false`; default `true`) decides how each whole file replaces the
+previous one: written under a temporary name (`part-source.part.tec`, `part-coupling.part.tec`), synced and renamed
+over the final name (`true`), the same without the sync (`nosync`), or written in place (`false`, no room for a second
+copy; a write that stops leaves the file cut). With `true` and `nosync` a copy taken during a write, a run killed in it
+or a full disk find the previous complete file. The value is the coupler's for its own files (`coupling.tec`,
+`igloo-relaxation.bin`, `population.bin`) and the default of ICE and IGLOO: a solver whose own
+`[<solver>-IO] atomic-output` is set keeps its own (MOSE writes its files as its own `[MOSE-IO]` says). A file that cannot be written is a warning,
+`[WARNING] <file> was not written (status N)`, and the run goes on with the previous file; the restart that follows
+reads the previous one (a field and the coupler's files of different outputs then follow the restart rules above).
+Every run removes at its start, a restart included, and at its normal end the temporary files of the coupler's files a
+stopped run left (a line counts them); each solver does the same for its own.
+
 ### End-of-run balances
 
 After the marker `--- End of run: final output`, the section **Balances of the run** compares what the coupler handed the
@@ -1063,7 +1077,6 @@ table quotes their characteristic words.
 | step | `ICE does not take the time step of MOSE, ICE and IGLOO: <why>` (or IGLOO); `the time step of MOSE, ICE and IGLOO is <dt> s` | a fault of the coupler: report it |
 | step | `MOSE and a time-accurate IGLOO advance together stage by stage, and [MI2-Channels] hands the gas amounts between solver steps` (or MOSE, ICE and a time-accurate IGLOO) | the same |
 | setup | `newrun = false with a time-accurate IGLOO, and its population is not read back: <why>` | [restart](#a-restart-that-cannot-be-continued-exactly) |
-| step | `cannot rename OUTPUT/<prefix>population.bin.part to ...` | the file system refused the rename |
 | step | `MOSE is at ... s while ICE is at ... s. Start both from the same time` | the same |
 | step | `cycle <c> advances MOSE and a time-accurate IGLOO together in physical time, and MOSE is at ... s while IGLOO's parcels are at ... s: ... is not available` (or MOSE, ICE and a time-accurate IGLOO) | IGLOO shares steps again after steps it sat out ([MOSE and a time-accurate IGLOO](#mose-and-a-time-accurate-igloo), [MOSE, ICE and a time-accurate IGLOO](#mose-ice-and-a-time-accurate-igloo)) |
 | setup | `ICE restarts ([ICE-Parameters] newrun = false) and its hand-off cannot be used: ...` (a time-accurate continuation, or ICE in no cycle) | [restart](#a-restart-that-cannot-be-continued-exactly) |

@@ -108,3 +108,9 @@ tracked files were modified, or `unknown` without git. It is written again at ev
 
 Notes of the coupler start with the application's tag (`[MF]`, `[AF]`, `[MI2]`); warnings with `[WARNING]`,
 errors with `[ERROR]`.
+
+The coupler's whole files (`hydra-wall.tec`; in `hydra-MI2` also `coupling.tec`, `igloo-relaxation.bin` and
+`population.bin`) are written under a temporary name, `hydra-wall.part.tec`, and renamed over the previous file when
+complete (`[HYDRA-IO] atomic-output`, [Input](input.md#hydra-io)): a write that fails leaves the previous file, prints
+`[WARNING] OUTPUT/hydra-wall.tec was not written (status N)`, and the run goes on. A run removes at its start and at
+its normal end the temporary files of these files that a stopped run left.

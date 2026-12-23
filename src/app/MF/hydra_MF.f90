@@ -78,6 +78,8 @@ program hydra_program
 
   ! Populate hydra_objs
   call Read_Inifile ()
+  ! the temporary files of the coupled walls a stopped run left
+  if (mpi_is_root) call Clean_Wall_Files()
 
   ! Setup Time-Accurate
   hydra_time = 0.d0
@@ -341,6 +343,7 @@ program hydra_program
     hydrafile='hydra-wall'
     call Write_Wall_Solution( FUSS_simulation%domain(1), MOSE_simulation%domain(1), hydrafile, 1 )
   endif
+  if (mpi_is_root) call Clean_Wall_Files()
 
   ! Free persistent MPI requests before finalizing
   call cleanup_coupling_schedule()

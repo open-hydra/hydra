@@ -1209,10 +1209,11 @@ contains
 
   !> The under-relaxation store to unit u (unformatted stream): blocks, variables, each block's cells; which variables
   !  hold a value other than zero; those variables, block by block.
-  subroutine Write_Relaxation_Store ( u )
+  subroutine Write_Relaxation_Store ( u, ios )
     use MOSE_Global_m, only: np
     implicit none
-    integer, intent(in) :: u
+    integer, intent(in)  :: u
+    integer, intent(out) :: ios   !> the status of the first write that failed (0: all written; none after it)
     logical :: has(np)
     integer :: b, v
 
@@ -1222,13 +1223,13 @@ contains
         if ( any( oldResidual(b)%res(v,:,:,:) /= 0._R8 ) ) has(v) = .true.
       enddo
     enddo
-    write(u) size(oldResidual), np
-    write(u) ( shape(oldResidual(b)%res(1,:,:,:)), b = 1, size(oldResidual) )
-    write(u) has
+    write(u, iostat=ios) size(oldResidual), np
+    if ( ios == 0 ) write(u, iostat=ios) ( shape(oldResidual(b)%res(1,:,:,:)), b = 1, size(oldResidual) )
+    if ( ios == 0 ) write(u, iostat=ios) has
     do v = 1, np
       if (.not. has(v)) cycle
       do b = 1, size(oldResidual)
-        write(u) oldResidual(b)%res(v,:,:,:)
+        if ( ios == 0 ) write(u, iostat=ios) oldResidual(b)%res(v,:,:,:)
       enddo
     enddo
 

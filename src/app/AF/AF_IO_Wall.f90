@@ -159,6 +159,7 @@ contains
     character(len=llen_) :: localpath_vtk
     integer              :: E_IO
     character(len=clen_) :: format(2)
+    character(len=llen_) :: written                ! the file the write makes
 
 
     ! bc%Tg / bc%Pg still hold the stencil of the last BC_Coupled_Fluxes call, which ran
@@ -182,25 +183,43 @@ contains
       
       ! Write the IOwall accordingly to the solution format
       E_IO = 0
+      written = trim(path)//trim(file)
       select case(trim(format(1)))
         case('vtk')
         IOwall(level)%vtk%format = trim(format(2))
         localpath_vtk = trim(path)//'vtk/'
         call execute_command_line('mkdir -p '//trim(localpath_vtk))
         !TODO: manca time per time-accurate simulation
+        written = trim(path)//trim(file)//'.vtm'
         E_IO = vtk_write_structured_multiblock(orion=IOwall(level),vtspath=trim(localpath_vtk)//trim(file), &
-                                                                  vtmpath=trim(path)//trim(file),varnames=hydra_obj_io%Owallnames)
+                                                                  vtmpath=trim(path)//trim(file),varnames=hydra_obj_io%Owallnames, &
+                                                                  mode=hydra_obj_io%atomic_output)
       case('tecplot')
         IOwall(level)%tec%format = trim(format(2))
-        E_IO = tec_write_structured_multiblock(orion=IOwall(level),varnames=hydra_obj_io%Owallnames,filename=trim(path)//trim(file)//trim(IOwall(level)%tec%extension))
+        written = trim(path)//trim(file)//trim(IOwall(level)%tec%extension)
+        E_IO = tec_write_structured_multiblock(orion=IOwall(level),varnames=hydra_obj_io%Owallnames,filename=trim(path)//trim(file)//trim(IOwall(level)%tec%extension), &
+                                               mode=hydra_obj_io%atomic_output)
       end select
-      ! A failed write (disk full, quota, permission) leaves a cut file: say so, and go on (the next output may
-      ! succeed), as the writers of ARES
-      if ( E_IO /= 0 ) write(*,'(A,I0,A)') ' [WARNING] '//trim(path)//trim(file)//' was not written (status ', E_IO, &
-                                           '): disk full, quota or permission?'
+      ! A failed write (disk full, quota, permission) leaves the previous file ([HYDRA-IO] atomic-output = false: a cut
+      ! one): say so, and go on (the next output may succeed)
+      if ( E_IO /= 0 ) write(*,'(A,I0,A)') ' [WARNING] '//trim(written)//' was not written (status ', E_IO, ')'
     endif
 
   end subroutine Write_Wall_Solution
+
+
+  !> The temporary files of the coupled walls' outputs (OUTPUT/hydra-wall*) that a stopped run left: removed by the
+  !  root rank at the start of a run and at its normal end, when no file is being written.
+  subroutine Clean_Wall_Files ()
+    use Lib_AtomicFile, only: atomic_clean
+    implicit none
+    integer :: n
+
+    call atomic_clean( 'OUTPUT/hydra-wall', n )
+    if ( n > 0 ) write(*,'(A,I0,A)') ' [AF] ', n, ' temporary file(s) of the coupled walls a stopped run left '// &
+                                     'in OUTPUT/ removed'
+
+  end subroutine Clean_Wall_Files
 
 
 

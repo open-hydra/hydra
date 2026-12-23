@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `[HYDRA-IO] atomic-output` (`true`, `nosync`, `false`; default `true`): the coupler's whole files, the coupled walls
+  of `hydra-MF` and `hydra-AF` (`hydra-wall`) and `hydra-MI2`'s `coupling.tec`, `igloo-relaxation.bin` and
+  `population.bin`, are written under a temporary name `<name>.part.<ext>`, synced and renamed over the final name
+  (`nosync`: without the sync; `false`: in place), through ORION's `Lib_AtomicFile`; in `hydra-MI2` the value is also
+  the default of ICE and IGLOO when their own `[ICE-IO]`, `[IGLOO-IO] atomic-output` is absent, handed over before
+  their set-up. Another value stops the run. The temporary files of the coupler's files a stopped run left are removed at the start of every run, the
+  restarts included, and at its normal end. See [How the files are written](docs/user/mi2.md#how-the-files-are-written).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
   in which the others took mass: none, as the first are served first.
@@ -52,6 +59,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `hydra-MI2`: a coupler's file that cannot be written (`coupling.tec`, `igloo-relaxation.bin`, `population.bin`) is a
+  warning, `[WARNING] <file> was not written (status N)`, and the run goes on with the previous file: before, the run
+  stopped (`error stop 1`). Their temporary names are `<prefix>coupling.part.tec`, `<prefix>igloo-relaxation.part.bin`
+  and `<prefix>population.part.bin` (before: `<file>.part`); every write and close of the relaxation store is checked.
 - `hydra-MF` and `hydra-MI2` require MOSE 1.2 or a later 1.x release (`cmake/Releases.cmake`): the gas flux a
   pyrolysing wall `504` blows and its blowing velocity, which `hydra-MI2` hands IGLOO (with MOSE 1.1 `hydra-MI2` does
   not compile). A `deps.lock` that holds an older MOSE selects again.

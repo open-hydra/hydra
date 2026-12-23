@@ -8,7 +8,7 @@
 #    medium   5 s to 100 s  every PR (ctest -L "light|medium")
 #    heavy    100 s and up  local, on request (ctest -L heavy)
 #
-#  Labels of a test: its tier; its kind (exact identity contract robustness reference); its application (MI2).
+#  Labels of a test: its tier; its kind (exact identity contract robustness reference); its application (MI2, MF, AF).
 #  The runs go to <build>/test/<application>/; each test's PASS/FAIL lines to <that folder>/<case>.check.
 # ---------------------------------------------------------------------------
 
@@ -134,6 +134,7 @@ if(EXE_NAME STREQUAL "MI2")
     mi2_case(output-cadence      contract "[HYDRA-IO] sol-dcoupling, sol-diter, sol-dtime: which solver writes which file when")
     mi2_case(igloo-outputs       contract "a time-accurate IGLOO's files: MOSE's tags, every common output, the wall window across a restart")
     mi2_case(igloo-injection     exact    "a time-accurate IGLOO releases parcels at its inlet faces: release times and masses, the books, a restart")
+    mi2_case(atomic-output       contract "[HYDRA-IO] atomic-output: the coupler's files, ICE's and IGLOO's default, their own keys, the leftovers")
     # fpe builds its binary in a tree that links bin/hydra_MI2 too (restored after): nothing runs beside it
     mi2_case(fpe                 robustness "igloo-evap at gas-order 2 under -fpe0 (builds its own binary)" SERIAL)
 
@@ -149,6 +150,16 @@ if(EXE_NAME STREQUAL "MI2")
         hydra_test(MI2.validation.${_n} KIND reference DESC "${_d}" LABELS MI2 validation
             COMMAND bash "${_val}/${_v}.sh" "${_runs}/validation/${_n}" "${_exe}")
     endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+#  hydra-MF and hydra-AF: [HYDRA-IO] atomic-output on the coupled wall file of the flat plate (one script for both)
+# ---------------------------------------------------------------------------
+if(EXE_NAME STREQUAL "MF" OR EXE_NAME STREQUAL "AF")
+    hydra_test(${EXE_NAME}.atomic-output KIND contract LABELS ${EXE_NAME}
+        DESC "[HYDRA-IO] atomic-output: the coupled wall file under a temporary name or in place, the leftovers, a value refused"
+        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/MF/atomic-output/check.sh" "${CMAKE_CURRENT_BINARY_DIR}/${EXE_NAME}/atomic-output"
+                "${CMAKE_SOURCE_DIR}/bin/hydra_${EXE_NAME}" "${CMAKE_CURRENT_SOURCE_DIR}/${EXE_NAME}/flatplate-Tw/ks_kf_40")
 endif()
 
 # ---------------------------------------------------------------------------
