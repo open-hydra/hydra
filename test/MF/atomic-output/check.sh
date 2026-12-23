@@ -19,6 +19,9 @@
 #             line counts them), the third kept
 #  late     : a regular file planted at hydra-wall-late.part.tec while the run is held after its set-up (stopped at
 #             the log line 'Coupling'): removed at the normal end, the log line after the Coupling section counts it
+#  vtk      : coupling-format = vtk ascii, 20 steps: the wall written twice (step 20 and the end) as hydra-wall.vtm and
+#             its block files under OUTPUT/vtk/; every block file the .vtm names is there and whole (it ends the
+#             VTKFile element), OUTPUT/vtk/ holds those only, no temporary file left
 #  invalid  : atomic-output = sometimes: refused at the start, before any step
 run=${1:?usage: check.sh <run-dir> <exe> <case-dir>}; exe=${2:?}; src=${3:?}
 case $(basename "$exe") in *AF*) GAS=ARES;; *) GAS=MOSE;; esac
@@ -118,6 +121,20 @@ line=$(grep -nxE " \[(MF|AF)\] 1 temporary file\(s\) of the coupled walls a stop
 after() { [ -n "$line" ] && [ -n "$first" ] && [ "$line" -gt "$first" ]; }
 expect "late: removed at the end (log line ${line:-none}, Coupling at ${first:-none})" after
 expect "late: hydra-wall-late.part.tec gone" [ ! -e "$d/OUTPUT/hydra-wall-late.part.tec" ]
+
+d=$(mk vtk '/^\[HYDRA-IO\]/a coupling-format = vtk ascii
+s/^N-coupling *=.*/N-coupling = 20/'); go "$d" true; rc=$?
+expect "vtk: the run ends (exit $rc)" ended "$d/run.log"
+expect "vtk: two writes (the outputs of step 20 and of the end)" \
+  eval "grep -q -- '^ *--- Output at coupling step 20 ' $d/run.log && grep -q -- '^ *--- End of run: final output' $d/run.log"
+named=$(sed -n 's/.*file="\([^"]*\)".*/\1/p' "$d/OUTPUT/hydra-wall.vtm" 2>/dev/null | sort)
+whole=1; for f in $named; do tail -c 200 "$d/OUTPUT/$f" 2>/dev/null | grep -q '</VTKFile>' || whole=0; done
+expect "vtk: hydra-wall.vtm names $(echo $named | wc -w) block file(s), each there and whole" \
+  eval "[ -n \"$named\" ] && [ $whole = 1 ]"
+held_files=$(cd "$d/OUTPUT" && find vtk -type f | sort)
+expect "vtk: OUTPUT/vtk/ holds the named files only ($(echo $held_files))" [ "$held_files" = "$named" ]
+expect "vtk: no temporary file left" [ -z "$(find "$d/OUTPUT" -name '*.part*')" ]
+expect "vtk: no warning (warned [$(warned "$d/run.log")])" [ -z "$(warned "$d/run.log")" ]
 
 d=$(mk invalid '/^\[HYDRA-IO\]/a atomic-output = sometimes'); go "$d" true; rc=$?
 if [ $rc -ne 0 ] && grep -qF '[ERROR] [HYDRA-IO] atomic-output = sometimes is not one of true, nosync, false' "$d/run.log" \

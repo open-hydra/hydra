@@ -11,7 +11,7 @@
 # igloo-injection on pcprop4 (ifx 2024.1, Release), 2026-12-22, two runs of 5.3 s and 5.4 s with the tests and the
 # scratch on a local disk, the host at a load of about 4 on its 24 cores.
 # MI2.atomic-output, MF.atomic-output and AF.atomic-output on pcprop4 (ifx 2024.1, Release), 2026-12-23, the shorter
-# of two runs each (1.2 s and 1.3 s; 11.9 s and 12.6 s; 24.8 s and 26.0 s) at a load of 4.8 to 6.0 on 24 cores,
+# of two runs each (1.5 s and 1.6 s; 19.0 s and 19.3 s; 40.8 s and 41.8 s) at a load of 4.0 to 5.5 on 24 cores,
 # scratch on a local disk.
 # relax-restart on pcprop4 (ifx 2024.1, Release), 2026-12-23, two runs of 9.4 s and 9.5 s at a load of 4.8 to 5.5 on
 # 24 cores, scratch on a local disk.
@@ -59,10 +59,10 @@ MI2.relax-restart              medium 9.4
 MI2.output-cadence             medium 45.3
 MI2.igloo-outputs              medium 8.4
 MI2.igloo-injection            medium 5.3
-MI2.atomic-output              light  1.2
+MI2.atomic-output              light  1.5
 MI2.fpe                        heavy  160
 MI2.validation.jpl             heavy  583
 MI2.validation.evap-box        heavy  633
 MI2.validation.JPL-3solver-hot-2micron heavy  2274
-MF.atomic-output               medium 11.9
-AF.atomic-output               medium 24.8
+MF.atomic-output               medium 19.0
+AF.atomic-output               medium 40.8
