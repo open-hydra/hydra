@@ -17,6 +17,10 @@
 #             `restart` is not vacuous.
 # The distance is the largest difference of gas-field.tec's values, as a fraction of each variable's range (fields.py).
 #   anew    : a new run (newrun = true) in part1's folder removes the store an earlier run left.
+# A store that cannot be written (a directory at its temporary name, gas-igloo-relaxation.part.bin) is a warning,
+# '[WARNING] OUTPUT/gas-igloo-relaxation.bin was not written (status N)', N > 0, and the run ends:
+#   unwritten: part1 so planted: no store left, neither a file nor the directory renamed over its name;
+#   kept     : the restart so planted: part1's store left as it was, byte for byte (its header iteration M, not 2M).
 # Not seen: sol-overwrite = false; a restart killed during the write of the store (the rename is the one of ICE's
 # hand-off, which `restart` kills); threads other than the gate's.
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
@@ -72,4 +76,16 @@ rm -rf "$run/anew"; cp -rp "$p1" "$run/anew"
 (cd "$run/anew" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" "$exe" > run.log 2>&1)
 expect "anew: a new run removes the store an earlier run left" \
   eval "ended $run/anew/run.log && says anew \"MOSE starts anew: $F of an earlier run removed\""
+
+UNW="^ \[WARNING\] $F was not written (status [1-9][0-9]*)$"
+u=$(deck unwritten "1 1" "0 $M" "sources sources")
+(cd "$u" && rm -rf OUTPUT && mkdir -p OUTPUT/gas-igloo-relaxation.part.bin && ls INPUT/*phase.txt > filelist.txt \
+   && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" "$exe" > run.log 2>&1)
+n=$(grep -c "$UNW" "$u/run.log")
+expect "unwritten: the run ends, the store's write warned ($n warning(s)), no store left" \
+  eval "ended $u/run.log && [ $n -ge 1 ] && [ ! -e $u/$F ]"
+again kept "mkdir OUTPUT/gas-igloo-relaxation.part.bin"
+n=$(grep -c "$UNW" "$run/kept/run.log")
+expect "kept: the restart reads the store, its write warned ($n warning(s)), part1's store left byte for byte" \
+  eval "ended $run/kept/run.log && says kept \"$READ\" && [ $n -ge 1 ] && cmp -s $p1/$F $run/kept/$F"
 finish
