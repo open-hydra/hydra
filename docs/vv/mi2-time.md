@@ -1,7 +1,7 @@
 # Time Accuracy, Steady Runs and Restarts
 
-**Cases:** `test/MI2/cases/shared-step`, `igloo-exchange`, `three-exchange`, `ice-burnout-steady`, `restart`,
-`relax-restart`
+**Cases:** `test/MI2/cases/shared-step`, `igloo-exchange`, `igloo-injection`, `three-exchange`, `ice-burnout-steady`,
+`restart`, `relax-restart`
 
 A time-accurate `hydra-MI2` run advances MOSE and ICE together: one time step for both, ICE first, then MOSE over the
 same step with ICE's exchange of that step. With the same RK2 or RK3 in both, the step is taken stage by stage. A
@@ -154,6 +154,47 @@ IGLOO's first shared cycle after 30 steps of MOSE alone, or of MOSE and ICE: the
 IGLOO shared. A schedule in which IGLOO shares steps again after a cycle it sat out (MOSE alone, or MOSE and ICE)
 stops at that cycle's first step.
 
+### Parcels released at the inlet faces
+
+`igloo-injection` makes the box of `igloo-exchange` a channel along x: N2 with one $c_p$ (1044 J/(kg K)), $\mu$ and
+$k$ (those of 400 K), uniform at 150 m/s, 101325 Pa and 400 K, a 403 inlet of the same mass flux
+($g = \rho u$ = 128.023 kg/(s m²), $T_0 = T + u^2/(2c_p)$ = 410.776 K) on face 1 and a 400 outlet on face 2. IGLOO's
+phase enters on face 1 through a 401 inlet that rides with the gas ($k_V = k_T = 1$: the drops move at the gas velocity
+and temperature, nothing is exchanged and the gas stays uniform), with $k_\rho$ = 0.2, a fixed flux $G = g/2$, 20 µm
+drops and `parcels-per-cell = 2`, and leaves at face 2: 20 inlet face cells of 25 mm², one site each, its point
+$10^{-8}$ m inside the face centre. MOSE's RK3 step at CFL 0.6 binds: 3.110 µs.
+
+Each site collects $k_\rho (g + G) A = 9.6017\times10^{-4}$ kg/s and releases what it holds as one parcel when its
+last release is at least $\tau/(N+1)$ ago, $\tau = (\Delta x - 10^{-8}\,\mathrm{m})/u$ = 33.33 µs the time a parcel
+takes to the far face of its cell, and at most $N$ of its parcels are in its cell. The cadence is 3.572 steps: a
+release every 4 steps from step 5, each of 4 steps of inflow ($1.19455\times10^{-8}$ kg), with 2 parcels of the site
+in its cell, so the count never holds a release back here (IGLOO's own tests check it); 124 per site in 500 steps,
+the first leaving the channel at step 219. IGLOO's step offer never binds: every step is MOSE's CFL step.
+
+| Claim | Measured | Tolerance |
+|---|---|---|
+| Every step vs MOSE's CFL step $0.6/((u+c)/\Delta x + c/\Delta y)$ | $2.9\times10^{-14}$ | $10^{-9}$ |
+| Each site's release times vs the rule on the run's clock | 124 a site, every site | the step; every test 0.283 steps or more from its tie (at least 0.05) |
+| Each parcel's mass vs its site's inflow since its last release | $3.1\times10^{-14}$ | $10^{-12}$ |
+| The IDs from 1, consecutive, a step's in site order | 1 to 2480 | exact |
+| Each parcel's velocity and temperature vs $k_V u$ and $k_T T$ | $1.9\times10^{-16}$; $1.4\times10^{-16}$ | $10^{-9}$ |
+| Exits through face 2 at the end of the step the path passes the channel's end, with the release mass | 1420, the closest 0.346 steps from its tie | exact |
+| Every step: released + held vs the inflow since the start | $3.4\times10^{-14}$ | $10^{-12}$ |
+| Every step: in flight vs released − exited | $1.6\times10^{-14}$ | $10^{-12}$ |
+| The gas at the end: spread of $\rho$, $u$, $p$, $T$ | 0 | $10^{-10}$ |
+
+250 steps restarted for 250 more (`newrun = false`) end with the gas field, the population, the exit and release
+records of the 500 in one go, byte for byte, and print the coupling report's `igloo-injected` and `igloo-parcels` lines
+of the same steps. No site releases at the restart's first step. The first hand-off of a restart takes MOSE's face
+records of the restored field, the run in one go those of the input of the previous step's last stage, so two kinds
+of run are not byte-identical across a restart: one whose gas inflow at a 401 or 411 inlet face MOSE computes (gas
+boundaries 401, 402, a grain, 504), where the mass collected in that one step differs, and one whose 401
+or 411 faces release at the restart's first step, where that parcel's velocity differs; both by the gas's change over
+the step's last stage, of first order in the step with euler and RK3 and of second with RK2, once. With $k_V$ = 2
+the books hold to $9.9\times10^{-15}$ while the parcels' drag moves the gas (a spread of $1.6\times10^{-2}$ over the
+cells). With `parcels-per-cell = 0` there are no sites: nothing is released or held, and the outputs are those of the
+same deck with walls in place of IGLOO's inlet, byte for byte; without the key the set-up stops.
+
 ## MOSE, ICE and a time-accurate IGLOO
 
 ICE and a time-accurate IGLOO take each of MOSE's steps with it, stage by stage: at each stage both receive the gas of
@@ -272,5 +313,5 @@ The run in one go itself reaches $0.9$ to $1.5\times10^{-5}$ in the 100 iteratio
 ## Running the cases
 
 ```bash
-test/MI2/run.sh shared-step igloo-exchange three-exchange ice-burnout-steady restart relax-restart
+test/MI2/run.sh shared-step igloo-exchange igloo-injection three-exchange ice-burnout-steady restart relax-restart
 ```

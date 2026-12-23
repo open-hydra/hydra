@@ -394,6 +394,21 @@ of MOSE's scheme ([measured](../vv/mi2-time.md#mose-and-a-time-accurate-igloo)) 
 where it crosses their edges, and parcels that do take the order down. The schedule says
 `MOSE and IGLOO share each time step, stage by stage (<n> stages)`.
 
+IGLOO's phase enters at its inlet faces (particle boundaries 401 to 403, 411 and 413) when `[IGLOO-BC]
+parcels-per-cell` is above 0: each inlet face cell collects in every step the mass its inlet brings in (the rate of a
+steady IGLOO's inlet, on the gas mass flow handed at the step's start) and releases it as one parcel at the start of a
+step, at the cadence of IGLOO's rule ([IGLOO User Guide](https://open-hydra.github.io/IGLOO/user/)); the parcel takes
+its stages in that step. A boundary file of IGLOO's phase with an inlet face needs the key (0: no injection); with
+the key above 0 the set-up stops on a boundary file of IGLOO's phase that holds a particle code without an inlet
+payload (404 to 410, 412, 414 to 420, 501, 502), or an inlet record that injects (a loading above 0) with a single
+size (no spread) and a radius, field 6, not positive (its size law gives no positive diameter), and otherwise prints
+` IGLOO: time-accurate injection: <n> sites, <p> points, parcels-per-cell = <N>`. Each group numbers the parcels it
+releases on from its last ID (from 1 in a run without a population file); the run stops before an ID would pass
+2147483647, the largest 32-bit integer. IGLOO writes a row per released parcel to
+`OUTPUT/<IGLOO prefix>injection-<material>.dat` (`.bin`) with `[IGLOO-IO] out-injection` (on by default), one file
+for the run as its exit records, and the coupling report's `igloo-injected` line gives the mass released since the
+run's start and the mass the inlet faces hold (`test/MI2/cases/igloo-injection`).
+
 A cycle in which a time-accurate IGLOO iterates needs MOSE time-accurate (one clock), `IGLOO-coupling = sources`,
 `MOSE-iter = 1`, `relaxation = false`, MOSE without Strang splitting of its chemistry, without multirate stepping and
 with no multigrid cycle (MOSE refuses the last two itself under hydra), no `[MI2-Channels]` channel with an IGLOO end
@@ -606,7 +621,14 @@ it is of the restored field's time (to $10^{-12}$):
 ```
 
 and goes on as the run in one go: `shared-step`'s 30 + 30 steps end with the gas field and the population of the 60
-steps in one go, byte for byte. A new MOSE run removes the population an earlier run left. With `[IGLOO-Erosion]` the
+steps in one go, byte for byte. With inlet faces that release (`parcels-per-cell` above 0) the file also holds what
+each inlet face cell has collected and when it last released, and the release record goes on as the exit records
+do; with `parcels-per-cell = 0` the file is the one of a run without inlet faces. The first step of a restart hands
+IGLOO MOSE's face records evaluated on the restored field, where the run in one go hands those of the previous
+step's last stage: a 401 or 411 face that releases at that step starts its parcel at another gas velocity of the
+face, and a 401 or 411 face on a gas inflow MOSE computes (gas boundaries 401, 402, a grain, 504) collects another
+mass in that step. `igloo-injection`'s 250 + 250 steps (a 403 gas inlet, no release at step 251) end with the bytes
+of the 500 in one go. A new MOSE run removes the population an earlier run left. With `[IGLOO-Erosion]` the
 file also holds the wall impacts since IGLOO's last output (it is written after IGLOO's outputs of its step), so a
 restart writes the wall files of the run in one go (`igloo-outputs`).
 
@@ -987,6 +1009,7 @@ interior cells):
 | `gas-energy` | gas total energy before and after the block |
 | `igloo-to-gas` | IGLOO's force (3), energy rate, mass rate on the gas (source coupling); in a step a time-accurate IGLOO shares, each stage's rates weighed as MOSE's update weighs them, and IGLOO's relaxation time last |
 | `igloo-parcels` | a step a time-accurate IGLOO shares: the mass, momentum (3) and energy (IGLOO's datum) of its parcels in flight at the start and at the end of the step; the parcels that leave in the step and the momentum walls take in reflections are not in it |
+| `igloo-injected` | a step a time-accurate IGLOO shares: per material, the mass its inlet faces have released since the run's start (a restart from the population file of a run with `[IGLOO-BC] parcels-per-cell` above 0 goes on counting, from any other file it starts at 0) and the mass they hold; 0 and 0 for a material without inlet faces or with `[IGLOO-BC] parcels-per-cell = 0` |
 | `ice-to-gas` | ICE's force (3), energy rate, and the range of its relaxation time |
 | `ice-to-gas-mass` | ICE's mass rate on the gas (a converting material) |
 | `ice-removed-stored` | what ICE's burn-out removals still hold for the gas: mass, momentum (3), energy |

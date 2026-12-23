@@ -133,6 +133,7 @@ if(EXE_NAME STREQUAL "MI2")
     mi2_case(relax-restart       identity "IGLOO's under-relaxation across a MOSE restart: the store read back equals the run in one go")
     mi2_case(output-cadence      contract "[HYDRA-IO] sol-dcoupling, sol-diter, sol-dtime: which solver writes which file when")
     mi2_case(igloo-outputs       contract "a time-accurate IGLOO's files: MOSE's tags, every common output, the wall window across a restart")
+    mi2_case(igloo-injection     exact    "a time-accurate IGLOO releases parcels at its inlet faces: release times and masses, the books, a restart")
     # fpe builds its binary in a tree that links bin/hydra_MI2 too (restored after): nothing runs beside it
     mi2_case(fpe                 robustness "igloo-evap at gas-order 2 under -fpe0 (builds its own binary)" SERIAL)
 

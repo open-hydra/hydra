@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   its parcels' time, is written with MOSE's restart field and read back by a restart. Test case `igloo-exchange` and
   the IGLOO blocks of `shared-step`. See
   [MOSE and a time-accurate IGLOO](docs/user/mi2.md#mose-and-a-time-accurate-igloo).
+- `hydra-MI2`: a time-accurate IGLOO's phase enters at its inlet faces (`[IGLOO-BC] parcels-per-cell`, IGLOO 2.2);
+  the coupling report's `igloo-injected` line gives, per material, the mass released since the run's start and the
+  mass the inlet faces hold. Test case `igloo-injection`. See
+  [MOSE and a time-accurate IGLOO](docs/user/mi2.md#mose-and-a-time-accurate-igloo).
 - `hydra-MI2`: MOSE, ICE and a time-accurate IGLOO take each time step of a cycle together, stage by stage at MOSE's
   stages, both condensed solvers on the gas of each stage; the step bounds the two loads together (1/dt = 1/ICE's
   relaxation step + 1/IGLOO's offer). Such a cycle needs ICE's time-scheme equal to MOSE's and `tau-factor` above 0,
@@ -51,9 +55,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `hydra-MF` and `hydra-MI2` require MOSE 1.2 or a later 1.x release (`cmake/Releases.cmake`): the gas flux a
   pyrolysing wall `504` blows and its blowing velocity, which `hydra-MI2` hands IGLOO (with MOSE 1.1 `hydra-MI2` does
   not compile). A `deps.lock` that holds an older MOSE selects again.
-- `hydra-MI2` requires IGLOO 2.1.2 or a later 2.x release (`cmake/Releases.cmake`): IGLOO's writes during the run,
+- `hydra-MI2` requires IGLOO 2.2 or a later 2.x release (`cmake/Releases.cmake`): IGLOO's writes during the run,
   its time-accurate step and the time of its parcels; the offer and the relaxation time inside a step, taken in the
-  cell of each parcel's stage state. A `deps.lock` that holds an older IGLOO selects again.
+  cell of each parcel's stage state; the injection at its inlet faces in a time-accurate run and `injected_totals`,
+  which the coupling report reads. A `deps.lock` that holds an older IGLOO selects again.
 
 ### Fixed
 

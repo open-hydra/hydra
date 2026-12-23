@@ -166,15 +166,17 @@ contains
 
 
   !> A step IGLOO shares, under report: the totals of IGLOO's parcels in flight over its materials (parcel_totals) at
-  !  the start of the step (start), and at its end the line igloo-parcels: mass, momentum (3), energy at both.
+  !  the start of the step (start), and at its end the line igloo-parcels: mass, momentum (3), energy at both; then
+  !  igloo-injected: per material, the mass its inlet faces released and the mass they hold (injected_totals).
   subroutine Report_Parcels ( IGLOO, start )
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     use IGLOO_module,            only: obj_IGLOO
-    use IGLOO_Mod_Step,          only: parcel_totals
+    use IGLOO_Mod_Step,          only: parcel_totals, injected_totals
     implicit none
     type(obj_IGLOO), intent(in) :: IGLOO
     logical,         intent(in) :: start
-    real(R8) :: tot(5), mass, momentum(3), energy
+    real(R8) :: tot(5), mass, momentum(3), energy, pending
+    real(R8), allocatable :: inj(:)
     integer  :: m
 
     if ( .not. hydra_MI2_obj%report ) return
@@ -187,6 +189,12 @@ contains
       parcels0 = tot
     else
       call Report_Values( 'igloo-parcels', [parcels0, tot] )
+      allocate( inj(2*size(IGLOO%material)) )
+      do m = 1, size(IGLOO%material)
+        call injected_totals( IGLOO, m, mass, momentum, energy, pending )
+        inj(2*m-1:2*m) = [mass, pending]
+      enddo
+      call Report_Values( 'igloo-injected', inj )
     endif
 
   end subroutine Report_Parcels
