@@ -7,7 +7,7 @@
 #             with its field;
 #   restart : part1 restarted (newrun = false): sweep on the restored gas, M iterations. The store is read back, the
 #             block blends the new sweep's source with the one the gas had, and the gas field equals the one-go's.
-# A store that cannot be used leaves the restart its first source whole, never a ramp from zero:
+# A store that cannot be used leaves the restart its first source whole, never a ramp from zero, with a warning:
 #   missing : the restart without the file; stale: with the one-go's file (written at another MOSE iteration);
 #   cut, tail: with the file cut to half its bytes, and without its last record. Each says why, completes, and ends
 #             at less than half the distance
@@ -26,6 +26,7 @@ M=100; F=OUTPUT/gas-igloo-relaxation.bin
 TOL=1e-12; FAR=0.1
 READ="IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration $M, read from $F"
 WHOLE="The first relaxed MOSE block takes the source of IGLOO's sweep whole, not ramped from zero"
+WARN=" [WARNING] MI2: IGLOO's under-relaxation store $F"
 
 deck() {  # deck <name> <N-coupling> <MOSE-iter> <IGLOO-coupling>: evap-box with relaxation = true on that schedule
   local d; d=$(variant "$1" "$V/evap-box")
@@ -64,7 +65,7 @@ for leg in missing stale cut tail; do
   esac
   d=$(dist $leg)
   expect "$leg: the store $why; the first block takes the source whole and ends nearer the one-go (difference $d, under half of zero's $dz)" \
-    eval "ended $run/$leg/run.log && says $leg \"$why\" && says $leg \"$WHOLE\" && python3 -c \"import sys; sys.exit(not float('$d') <= 0.5 * float('$dz'))\""
+    eval "ended $run/$leg/run.log && says $leg \"$WARN $why\" && says $leg \"$WHOLE\" && python3 -c \"import sys; sys.exit(not float('$d') <= 0.5 * float('$dz'))\""
 done
 
 rm -rf "$run/anew"; cp -rp "$p1" "$run/anew"

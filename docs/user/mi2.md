@@ -594,7 +594,7 @@ as the run in one go does at each sweep. Without the store (missing: an older bi
 the two writes, a field restored from a copy) that block takes the new source whole:
 
 ```text
- [MI2] IGLOO's under-relaxation store OUTPUT/gas-igloo-relaxation.bin is not used: it is missing. The first relaxed MOSE block takes the source of IGLOO's sweep whole, not ramped from zero: the restored gas had IGLOO's source
+ [WARNING] MI2: IGLOO's under-relaxation store OUTPUT/gas-igloo-relaxation.bin is not used: it is missing. The first relaxed MOSE block takes the source of IGLOO's sweep whole, not ramped from zero: the restored gas had IGLOO's source
 ```
 
 Either way the restored gas keeps IGLOO's source. Ramped from an empty store, as before this file existed, the gas
@@ -1117,7 +1117,7 @@ Warnings and notes do not stop the run:
 | `[WARNING] MI2: ICE's hand-off is not used: ...` | the hand-off cannot be used and no time-accurate run is continued: the first MOSE block runs without ICE's source ([restart](#a-restart-that-cannot-be-continued-exactly)) |
 | `[MI2] ICE starts anew: OUTPUT/<prefix>coupling.tec of an earlier run removed` | [restart](#restart) |
 | `[MI2] IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration <n>` | a MOSE restart read the under-relaxation store of its field ([restart](#restart)) |
-| `[MI2] IGLOO's under-relaxation store ... is not used: ...` | the first relaxed MOSE block of the restart takes IGLOO's source whole ([restart](#restart)) |
+| `[WARNING] MI2: IGLOO's under-relaxation store ... is not used: ...` | the first relaxed MOSE block of the restart takes IGLOO's source whole: the run does not continue the one it restarts ([restart](#restart)) |
 | `[MI2] MOSE starts anew: OUTPUT/<prefix>igloo-relaxation.bin of an earlier run removed` | [restart](#restart) |
 | `[MI2] MOSE (ICE) made no iteration in this run` | a restarted solver writes no end-of-run output |
 | `[WARNING] MI2: [MI2-Channels] <name>: IGLOO took in more <species> than the gas could give` | once per channel: IGLOO absorbs before the gas gives, and the gas ran short |

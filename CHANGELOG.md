@@ -59,6 +59,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `hydra-MI2`: a MOSE restart that cannot use IGLOO's under-relaxation store (missing, not whole, of another mesh, or
+  written at another MOSE iteration than the restored field) says so with a `[WARNING] MI2:` line (before: an `[MI2]`
+  note): its first relaxed block takes IGLOO's source whole, and the run does not continue the one it restarts.
 - `hydra-MI2`: a coupler's file that cannot be written (`coupling.tec`, `igloo-relaxation.bin`, `population.bin`) is a
   warning, `[WARNING] <file> was not written (status N)`, and the run goes on with the previous file: before, the run
   stopped (`error stop 1`). Their temporary names are `<prefix>coupling.part.tec`, `<prefix>igloo-relaxation.part.bin`

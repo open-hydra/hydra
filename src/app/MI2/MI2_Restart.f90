@@ -194,8 +194,10 @@ contains
         Int_Text(MOSE_sim%iter_general)//', read from '//f
     else
       call Relaxation_Take_Whole()
-      write(*,'(A)') ' [MI2] IGLOO''s under-relaxation store '//f//' is not used: '//why//'. The first relaxed MOSE '// &
+      write(*,*)
+      write(*,'(A)') ' [WARNING] MI2: IGLOO''s under-relaxation store '//f//' is not used: '//why//'. The first relaxed MOSE '// &
         'block takes the source of IGLOO''s sweep whole, not ramped from zero: the restored gas had IGLOO''s source'
+      write(*,*)
     endif
 
   contains
