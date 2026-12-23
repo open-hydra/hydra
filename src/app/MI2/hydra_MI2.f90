@@ -202,6 +202,7 @@ contains
     use Lib_ORION_data,     only: orion_data
     use ICE_Global_m,       only: ICE_phase_prefix, ICE_gas_by_coupler
     use ICE_Config_Types_m, only: ICE_atomic_default
+    use MOSE_Config_Types_m, only: MOSE_atomic_default
     use IGLOO_variables,    only: IGLOO_phase_prefix, IGLOO_atomic_default
     use hydra_Config_Types_m, only: hydra_obj_io
     implicit none
@@ -212,6 +213,7 @@ contains
     ! the gas phase and the species a burnt mass becomes are the coupler's
     ICE_gas_by_coupler = hydra_MI2_obj%run_ICE
     ! [HYDRA-IO] atomic-output is the default of each solver whose own key is absent
+    MOSE_atomic_default  = hydra_obj_io%atomic_output
     ICE_atomic_default   = hydra_obj_io%atomic_output
     IGLOO_atomic_default = hydra_obj_io%atomic_output
 

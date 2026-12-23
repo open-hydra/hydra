@@ -16,10 +16,12 @@ program hydra_program
   use hydraAF_Mod_Stages,            only: Stages_Shared, Check_Shared_Stages, Advance_Stages
   use hydraAF_Mod_FAS,               only: FAS_Setup_Flags, Cycle_Due, Coupled_Cycle
   use FUSS_Advanced_Types_m, only: FUSS_simulation_type
-  use FUSS_Config_Types_m,   only: FUSS_obj_sim_param => obj_sim_param, FUSS_obj_multigrid => obj_multigrid
+  use FUSS_Config_Types_m,   only: FUSS_obj_sim_param => obj_sim_param, FUSS_obj_multigrid => obj_multigrid, &
+                                   FUSS_atomic_default
   use FUSS_Procedures_m,     only: FUSS_type
   use ARES_Advanced_Types_m, only: ARES_simulation_type
-  use ARES_Config_Types_m,   only: ARES_obj_sim_param => obj_sim_param, ARES_obj_multigrid => obj_multigrid
+  use ARES_Config_Types_m,   only: ARES_obj_sim_param => obj_sim_param, ARES_obj_multigrid => obj_multigrid, &
+                                   ARES_atomic_default
   use ARES_Procedures_m,     only: ARES_type
   use FUSS_Mod_MPI,          only: FUSS_mpi_init => mpi_init_env, FUSS_mpi_finalize => mpi_finalize_env, &
                                    mpi_is_root, mpi_size_
@@ -80,6 +82,9 @@ program hydra_program
   call Read_Inifile ()
   ! the temporary files of the coupled walls a stopped run left
   if (mpi_is_root) call Clean_Wall_Files()
+  ! [HYDRA-IO] atomic-output is the default of each solver whose own key is absent
+  FUSS_atomic_default = hydra_obj_io%atomic_output
+  ARES_atomic_default = hydra_obj_io%atomic_output
 
   ! Setup Time-Accurate
   hydra_time = 0.d0

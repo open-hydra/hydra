@@ -38,8 +38,8 @@ contains
     ! How each whole output file replaces the previous one: the coupler's own files, and the default of the solvers
     call reg%add( section, 'atomic-output', hydra_obj_io%atomic_output, 'true', &
                   'Whole output files written under a temporary name, synced and renamed over the previous one (true), '// &
-                  'without the sync (nosync) or in place (false): the coupler''s own files, and in hydra-MI2 the '// &
-                  'default of ICE and IGLOO when their own atomic-output is absent', 'true, nosync, false', .false. )
+                  'without the sync (nosync) or in place (false): the coupler''s own files, and the default of '// &
+                  'each solver whose own atomic-output is absent', 'true, nosync, false', .false. )
 
   end subroutine Register_IO_Fields
 

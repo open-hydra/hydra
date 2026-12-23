@@ -11,9 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `[HYDRA-IO] atomic-output` (`true`, `nosync`, `false`; default `true`): the coupler's whole files, the coupled walls
   of `hydra-MF` and `hydra-AF` (`hydra-wall`) and `hydra-MI2`'s `coupling.tec`, `igloo-relaxation.bin` and
   `population.bin`, are written under a temporary name `<name>.part.<ext>`, synced and renamed over the final name
-  (`nosync`: without the sync; `false`: in place), through ORION's `Lib_AtomicFile`; in `hydra-MI2` the value is also
-  the default of ICE and IGLOO when their own `[ICE-IO]`, `[IGLOO-IO] atomic-output` is absent, handed over before
-  their set-up. Another value stops the run. The temporary files of the coupler's files a stopped run left are removed at the start of every run, the
+  (`nosync`: without the sync; `false`: in place), through ORION's `Lib_AtomicFile`; the value is also the default of
+  each solver whose own `[<solver>-IO] atomic-output` is absent (MOSE and FUSS in `hydra-MF`, ARES and FUSS in `hydra-AF`, MOSE, ICE and IGLOO in `hydra-MI2`), handed over
+  before its set-up. Another value stops the run. The temporary files of the coupler's files a stopped run left are removed at the start of every run, the
   restarts included, and at its normal end. See [How the files are written](docs/user/mi2.md#how-the-files-are-written).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them

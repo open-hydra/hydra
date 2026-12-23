@@ -973,8 +973,8 @@ previous one: written under a temporary name (`part-source.part.tec`, `part-coup
 over the final name (`true`), the same without the sync (`nosync`), or written in place (`false`, no room for a second
 copy; a write that stops leaves the file cut). With `true` and `nosync` a copy taken during a write, a run killed in it
 or a full disk find the previous complete file. The value is the coupler's for its own files (`coupling.tec`,
-`igloo-relaxation.bin`, `population.bin`) and the default of ICE and IGLOO: a solver whose own
-`[<solver>-IO] atomic-output` is set keeps its own (MOSE writes its files as its own `[MOSE-IO]` says). A file that cannot be written is a warning,
+`igloo-relaxation.bin`, `population.bin`) and the default of MOSE, ICE and IGLOO: a solver whose own
+`[<solver>-IO] atomic-output` is set keeps its own. A file that cannot be written is a warning,
 `[WARNING] <file> was not written (status N)`, and the run goes on with the previous file; the restart that follows
 reads the previous one (a field and the coupler's files of different outputs then follow the restart rules above).
 Every run removes at its start, a restart included, and at its normal end the temporary files of the coupler's files a

@@ -1,17 +1,25 @@
 #!/bin/bash
 # check.sh <run-dir> <exe> <case-dir>
-# [HYDRA-IO] atomic-output on the coupled walls of hydra-MF and hydra-AF: the flat plate <case-dir>
-# (test/MF/flatplate-Tw/ks_kf_40, or AF's) for 40 coupling steps of one iteration each, the wall file OUTPUT/hydra-wall.tec
-# written every 20 steps and at the end, one thread. One PASS / FAIL line per claim; exit 1 when one fails.
-#  ref      : nothing planted: the run ends, OUTPUT/hydra-wall.tec written, no temporary file left
-#  dir      : a directory at the wall file's temporary name (hydra-wall.part.tec): the run ends, every write of the wall
-#             file warned ('[WARNING] OUTPUT/hydra-wall.tec was not written (status N)', N > 0), no hydra-wall.tec
-#  false    : the same directory with atomic-output = false: no warning, hydra-wall.tec ref's byte for byte
+# [HYDRA-IO] atomic-output on hydra-MF and hydra-AF: the flat plate <case-dir> (test/MF/flatplate-Tw/ks_kf_40, or AF's)
+# for 40 coupling steps of one iteration each, the wall file OUTPUT/hydra-wall.tec written every 20 steps and at the end,
+# the solvers' fields (<phase>-field.tec of the gas solver, MOSE or ARES, and of FUSS) at the end, one thread. In the
+# legs marked *, a directory stands at the temporary names of the wall file (hydra-wall.part.tec) and of each field
+# (<phase>-field.part.tec): a write under that name fails and is warned, '[WARNING] OUTPUT/<file> was not written
+# (status N)', N > 0 (the solvers name their field without the extension, after a second '/'). One PASS / FAIL line
+# per claim.
+#  ref      : nothing planted: the run ends, the wall file and the fields written, no temporary file left
+#  dir     *: the key absent: every write of the wall file warned, each field warned (true everywhere), none of them on
+#             disk
+#  false   *: atomic-output = false: no warning, the wall file and the fields ref's byte for byte (the coupler's value
+#             reached both solvers)
+#  own     *: false, with atomic-output = true in the gas solver's and FUSS's [<solver>-IO]: the fields warned, not the
+#             wall file, which is ref's (a solver's own key takes precedence over the coupler's)
 #  leftover : regular files at hydra-wall-x.part.tec and hydra-wall.part.vtm (temporary names a killed run left) and
 #             notes.part (no writer's): the two removed at the start, before the Coupling section of the log (the log
 #             line counts them), the third kept
 #  invalid  : atomic-output = sometimes: refused at the start, before any step
 run=${1:?usage: check.sh <run-dir> <exe> <case-dir>}; exe=${2:?}; src=${3:?}
+case $(basename "$exe") in *AF*) GAS=ARES;; *) GAS=MOSE;; esac
 npass=0; nfail=0
 ok() { npass=$((npass + 1)); echo "PASS  $*"; }
 ko() { nfail=$((nfail + 1)); echo "FAIL  $*"; }
@@ -34,24 +42,45 @@ go() {
   (cd "$d" && rm -rf OUTPUT && mkdir OUTPUT && "$@" && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
      && KMP_STACKSIZE=100M OMP_NUM_THREADS=1 timeout 600 "$exe" > run.log 2>&1)
 }
-warned() { grep -c '^ \[WARNING\] OUTPUT/hydra-wall.tec was not written (status [1-9][0-9]*)$' "$1"; }
+# warned <log> [name]: the number of warnings on OUTPUT/<name>; without a name the names warned, sorted, unique
+warned() {
+  local names
+  names=$(sed -n 's/^ \[WARNING\] OUTPUT\/\/*\([^ ]*\) was not written (status [1-9][0-9]*)\(: .*\)\{0,1\}$/\1/p' "$1")
+  if [ -n "${2:-}" ]; then echo "$names" | grep -cx -- "$2"; else echo "$names" | grep . | sort -u | tr '\n' ' '; fi
+}
+plant() { mkdir OUTPUT/hydra-wall.part.tec; for f in $FIELDS; do mkdir "OUTPUT/${f%.tec}.part.tec"; done; }
+same() { local d=$1 f bad=""; shift; for f in "$@"; do cmp -s "$run/ref/OUTPUT/$f" "$d/OUTPUT/$f" || bad="$bad $f"; done
+         [ -z "$bad" ] || { echo "    not ref's:$bad"; return 1; }; }
 
 d=$(mk ref); go "$d" true; rc=$?
 expect "ref: the run ends (exit $rc)" ended "$d/run.log"
 expect "ref: OUTPUT/hydra-wall.tec written" [ -f "$d/OUTPUT/hydra-wall.tec" ]
 expect "ref: no temporary file left" [ -z "$(find "$d/OUTPUT" -name '*.part*')" ]
-REF=$d/OUTPUT/hydra-wall.tec
+FIELDS=$(cd "$d/OUTPUT" && ls | grep -- '-field\.tec$' | tr '\n' ' ')
+STEMS=$(for f in $FIELDS; do echo "${f%.tec}"; done | sort | tr '\n' ' ')
+expect "ref: the two solvers' fields written ($FIELDS)" [ "$(echo $FIELDS | wc -w)" = 2 ]
 
-d=$(mk dir); go "$d" mkdir OUTPUT/hydra-wall.part.tec; rc=$?
+d=$(mk dir); go "$d" plant; rc=$?
 expect "dir: the run ends (exit $rc)" ended "$d/run.log"
-n=$(warned "$d/run.log")
+n=$(warned "$d/run.log" hydra-wall.tec)
 expect "dir: the wall file's writes warned ($n warnings, at least 2)" [ "$n" -ge 2 ]
-expect "dir: no OUTPUT/hydra-wall.tec" [ ! -e "$d/OUTPUT/hydra-wall.tec" ]
+w=$(warned "$d/run.log")
+expect "dir: warned [$w], expected the fields ${STEMS}and hydra-wall.tec" [ "$w" = "$(echo $STEMS hydra-wall.tec | tr ' ' '\n' | sort | tr '\n' ' ')" ]
+gone=1; for f in hydra-wall.tec $FIELDS; do [ -e "$d/OUTPUT/$f" ] && gone=0; done
+expect "dir: neither the wall file nor a field on disk" [ $gone = 1 ]
 
-d=$(mk false '/^\[HYDRA-IO\]/a atomic-output = false'); go "$d" mkdir OUTPUT/hydra-wall.part.tec; rc=$?
+d=$(mk false '/^\[HYDRA-IO\]/a atomic-output = false'); go "$d" plant; rc=$?
 expect "false: the run ends (exit $rc)" ended "$d/run.log"
-expect "false: no warning" [ "$(warned "$d/run.log")" = 0 ]
-expect "false: OUTPUT/hydra-wall.tec ref's byte for byte" cmp -s "$REF" "$d/OUTPUT/hydra-wall.tec"
+expect "false: no warning (warned [$(warned "$d/run.log")])" [ -z "$(warned "$d/run.log")" ]
+expect "false: the wall file and the fields ref's byte for byte" same "$d" hydra-wall.tec $FIELDS
+
+d=$(mk own "/^\[HYDRA-IO\]/a atomic-output = false
+/^\[$GAS-IO\]/a atomic-output = true
+/^\[FUSS-IO\]/a atomic-output = true"); go "$d" plant; rc=$?
+expect "own: the run ends (exit $rc)" ended "$d/run.log"
+w=$(warned "$d/run.log")
+expect "own: warned [$w], expected the fields $STEMS" [ "$w" = "$STEMS" ]
+expect "own: the wall file ref's" same "$d" hydra-wall.tec
 
 d=$(mk leftover)
 go "$d" bash -c 'for f in hydra-wall-x.part.tec hydra-wall.part.vtm notes.part; do echo "left by a killed run" > OUTPUT/$f; done'
