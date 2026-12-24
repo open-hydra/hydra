@@ -115,11 +115,22 @@ def half_unit(tok):
     return 0.5 * 10.0 ** (exp - dec)
 
 
+#: IGLOO's population layouts: per version the bytes of a slot and what follows the slots (1: nothing; 2: the wall
+#  window; 3: a slot carries its birth record too, iInj(1:4) and fInj, and the injection sites follow)
+POP_LAYOUT = {1: (124, b''), 2: (124, b'IGLOOWIN'), 3: (144, b'IGLOOINJ')}
+
+
 def population(path):
-    """The binary population file: (time, [(group, ID, x, y, z, slot time)] of the slots in flight, in slot order)."""
+    """The binary population file: (time, [(group, ID, x, y, z, slot time)] of the slots in flight, in slot order).
+    Layout versions 1, 2 and 3; the sections after the slots are not read."""
     b = open(path, 'rb').read()
     if b[:8] != b'IGLOOPOP':
         m.die('%s: no IGLOOPOP magic' % path)
+    ver, = struct.unpack_from('<i', b, 8)
+    if ver not in POP_LAYOUT:
+        m.die('%s: population file layout version %d, this check reads versions %s'
+              % (path, ver, ', '.join(str(v) for v in sorted(POP_LAYOUT))))
+    size, after = POP_LAYOUT[ver]
     o = 12
     t, = struct.unpack_from('<d', b, o)
     o += 8
@@ -136,9 +147,13 @@ def population(path):
             o += 8
             for _ in range(ns):
                 v = struct.unpack_from('<5iq12d', b, o)
-                o += 124
+                o += size
                 if v[6] >= 0.0:
                     live.append((g, v[0], v[11], v[12], v[13], v[6]))
+    if after and b[o:o + len(after)] != after:
+        m.die('%s: version %d, no %s after the slots' % (path, ver, after.decode()))
+    if not after and o != len(b):
+        m.die('%s: version %d, %d bytes after the slots' % (path, ver, len(b) - o))
     return t, live
 
 
