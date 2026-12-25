@@ -16,7 +16,7 @@
 !          it, it takes the source of IGLOO's first sweep whole (Restore_Relaxation): blended from an empty store,
 !          the restored gas would lose IGLOO's source over the first iterations of its first block.
 module hydraMI2_Restart
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, mpi_is_root, is_local_block, Global_Any, Root_Gather
   use iso_fortran_env, only: I4 => int32, R8 => real64
 
   implicit none
@@ -143,6 +143,8 @@ contains
 
     if ( .not. hydra_MI2_obj%run_ICE ) return
     if ( .not. ICE_sim%newrun ) return
+    ! rank 0 removes it: another rank would find it gone between its inquire and its open
+    if ( .not. mpi_is_root ) return
     inquire( file=ICE_Exchange_File(), exist=there )
     if ( .not. there ) return
     open( newunit=u, file=ICE_Exchange_File(), status='old' )
@@ -232,6 +234,8 @@ contains
     integer :: u
 
     if ( .not. hydra_MI2_obj%run_IGLOO .or. .not. MOSE_sim%newrun ) return
+    ! rank 0 removes it: another rank would find it gone between its inquire and its open
+    if ( .not. mpi_is_root ) return
     inquire( file=Relaxation_File(), exist=there )
     if ( .not. there ) return
     open( newunit=u, file=Relaxation_File(), status='old' )
@@ -253,6 +257,8 @@ contains
     integer :: u
 
     if ( .not. MOSE_sim%newrun .or. .not. time_accurate(IGLOO) ) return
+    ! rank 0 removes them: another rank would find them gone between its inquire and its open
+    if ( .not. mpi_is_root ) return
     ! and the temporary file of a write that did not finish
     inquire( file=Population_File()//'.part', exist=there )
     if ( there ) open( newunit=u, file=Population_File()//'.part', status='old' )
@@ -828,6 +834,8 @@ contains
 
     do g = 1, ngroups
       srate(g) = any([(allocated(ICE_sim%domain(1)%blk(b)%cond_phase(g)%births_gen), b = 1, ICE_sim%domain(1)%nb)])
+      ! the layout of the file is rank 0's: the blocks of every rank decide it
+      call Global_Any( srate(g) )
     enddo
     call Exchange_Vars( srate, Removals_Timed(), xv )
     call copyORION( ICE_sim%ODP(1), io )
@@ -838,15 +846,20 @@ contains
     enddo
     do b = 1, size(io%block)
       if (allocated(io%block(b)%vars)) deallocate(io%block(b)%vars)
-      allocate(io%block(b)%vars(size(xv), io%block(b)%Ni, io%block(b)%Nj, io%block(b)%Nk))
-      do k = 1, io%block(b)%Nk
-      do j = 1, io%block(b)%Nj
-      do i = 1, io%block(b)%Ni
-        do v = 1, size(xv)
-          call Exchange_Slot( ICE_sim%domain(1), b, xv(v), i, j, k, io%block(b)%vars(v,i,j,k), put=.false. )
-        enddo
-      enddo; enddo; enddo
+      allocate(io%block(b)%vars(size(xv), io%block(b)%Ni, io%block(b)%Nj, io%block(b)%Nk), source=0._R8)
+      ! the values of a block are its owner's; rank 0 gathers them (Root_Gather: nothing on one rank)
+      if (is_local_block(b)) then
+        do k = 1, io%block(b)%Nk
+        do j = 1, io%block(b)%Nj
+        do i = 1, io%block(b)%Ni
+          do v = 1, size(xv)
+            call Exchange_Slot( ICE_sim%domain(1), b, xv(v), i, j, k, io%block(b)%vars(v,i,j,k), put=.false. )
+          enddo
+        enddo; enddo; enddo
+      endif
+      call Root_Gather( b, io%block(b)%vars, size(io%block(b)%vars) )
     enddo
+    if ( .not. mpi_is_root ) return
     f = ICE_Exchange_File()
     err = tec_write_structured_multiblock( orion=io, varnames=names, filename=f//'.part', &
                                            cycle=int(ice_sim_param%iter_general, I4), fldnames=XAUX, &
