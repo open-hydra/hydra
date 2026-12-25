@@ -1,6 +1,6 @@
 !>
 !> hydra-MI2 -- MOSE (Eulerian gas) + ICE (Eulerian condensed) + IGLOO (Lagrangian) coupler.
-!> OpenMP only: the root CMakeLists refuses USE_MPI for MI2.
+!> MPI + OpenMP: MOSE's partition of the blocks is ICE's (and IGLOO's); on one rank it runs as an OpenMP program.
 !>
 !> A run is a list of cycles, one per entry of the MOSE-iter / N-coupling / ICE-iter / IGLOO-coupling
 !> lists of [HYDRA-Parameters]. A cycle is N-coupling coupling steps, and a coupling step is
@@ -25,7 +25,7 @@ program hydra_MI2_program
   use hydra_Config_Types_m,    only: hydra_obj_sim_param
   use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
   use hydra_Build_Stamp,       only: hydra_built
-  use hydraMI2_MPI,            only: MI2_MPI_Init, MI2_MPI_Finalize, MI2_Stop_All, mpi_size_
+  use hydraMI2_MPI,            only: MI2_MPI_Init, MI2_MPI_Finalize, MI2_Stop_All, mpi_size_, block_owner, Check_Owners
   use hydra_Mod_Print,         only: Print_Header, Execution_Text, Print_Section, Print_Close, Print_Marker, &
                                      Print_Game_Over
   use hydraMI2_Read_Ini,       only: Read_Inifile_MI2, Read_Inifile_MI2_Runtime, Check_MOSE_Grid_Levels,    &
@@ -213,15 +213,30 @@ contains
     ! the gas phase and the species a burnt mass becomes are the coupler's
     ICE_gas_by_coupler = hydra_MI2_obj%run_ICE
 
+    ! >>> interim: IGLOO on more than one rank, until IGLOO takes MOSE's partition of the blocks
+    if ( hydra_MI2_obj%run_IGLOO .and. mpi_size_ > 1 ) then
+      write(*,'(A)') ' [ERROR] MI2: IGLOO on more than one MPI rank is not available yet. Run this case on one rank '// &
+        '(mpirun -n 1, or without mpirun)'
+      call MI2_Stop_All()
+    endif
+    ! <<< interim
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
+    ! MOSE's coarse levels with a condensed solver on more than one rank: refused
+    if ( mpi_size_ > 1 .and. MOSE_obj_multigrid%MGL > 1 .and. (hydra_MI2_obj%run_ICE .or. hydra_MI2_obj%run_IGLOO) ) then
+      write(*,'(A)') ' [ERROR] MI2: [MOSE-Multigrid] levels > 1 with ICE or IGLOO on more than one MPI rank is '// &
+        'refused: run on one rank, or with levels = 1'
+      call MI2_Stop_All()
+    endif
 
     if ( hydra_MI2_obj%run_ICE ) then
       ! ICE's gas carrier, the same at every rank count: MOSE's blocks and mesh (rank 0's), ICE's 10 variables zero
       call ICE_Gas_Carrier( MOSE_simulation%IOfield(1), ice_carrier )
-      call ICE%setup( ICE_simulation, ice_carrier )
+      ! ICE takes MOSE's partition of the blocks, at both of its partition_blocks calls (one rank: all on rank 0)
+      call ICE%setup( ICE_simulation, ice_carrier, owner=block_owner )
       call Take_Phase( 'ICE', ICE_phase_prefix )
       call Check_ICE_Grid_Levels()
+      call Check_Owners( 'ICE' )
     endif
 
     call Setup_Restart( ICE_simulation, ICE_src%ready )
