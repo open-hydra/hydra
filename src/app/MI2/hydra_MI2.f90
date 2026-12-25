@@ -33,7 +33,7 @@ program hydra_MI2_program
                                      Report_Schedule, Reread_At
   use hydraMI2_Mod_Import,     only: Find_Phases, Take_Phase, Report_Phases
   use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, mdotHanded, nHanded, &
-                                     Check_Shortage, handed_t, IGLOO_Handed, Add_Handed, &
+                                     Check_Shortage, handed_t, IGLOO_Handed, Add_Handed, ICE_Gas_Carrier, &
                                      Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches, Gas_Field_For_IGLOO, &
                                      MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE, Check_IGLOO_Sources, Check_ICE_Sources, &
                                      Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean,                   &
@@ -206,7 +206,7 @@ contains
     use ICE_Global_m,    only: ICE_phase_prefix, ICE_gas_by_coupler
     use IGLOO_variables, only: IGLOO_phase_prefix
     implicit none
-    type(orion_data) :: gas_for_igloo
+    type(orion_data) :: gas_for_igloo, ice_carrier
 
     ! ICE must know it is two-way coupled before setup (it then fills cond_phase%source)
     ICE_obj_sim_param%twcoupled = hydra_MI2_obj%run_ICE
@@ -217,7 +217,9 @@ contains
     call Check_MOSE_Grid_Levels()
 
     if ( hydra_MI2_obj%run_ICE ) then
-      call ICE%setup( ICE_simulation, MOSE_simulation%IOfield(1) )
+      ! ICE's gas carrier, the same at every rank count: MOSE's blocks and mesh (rank 0's), ICE's 10 variables zero
+      call ICE_Gas_Carrier( MOSE_simulation%IOfield(1), ice_carrier )
+      call ICE%setup( ICE_simulation, ice_carrier )
       call Take_Phase( 'ICE', ICE_phase_prefix )
       call Check_ICE_Grid_Levels()
     endif

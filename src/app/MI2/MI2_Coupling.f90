@@ -31,7 +31,7 @@ module hydraMI2_Mod_Coupling
 
   public :: source_state_t, handed_t, removals_t, gen_t, restricted_t
   public :: Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches
-  public :: Gas_State_From_Prim, Gas_Field_For_IGLOO, MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE
+  public :: Gas_State_From_Prim, Gas_Field_For_IGLOO, MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE, ICE_Gas_Carrier
   public :: Check_IGLOO_Sources, Check_ICE_Sources, Check_Shortage
   public :: IGLOO_Handed, ICE_Handed, Removals_Handed, Add_Handed
   public :: Removed_Store_Setup, Removals_Timed
@@ -646,6 +646,25 @@ contains
       ' species, ', nv, ' variables (rho(i), u, v, w, T, mil, kl, gam, R)'
 
   end subroutine Gas_Field_For_IGLOO
+
+
+  !> The field ICE's set-up takes as its gas carrier, at every rank count (MOSE keeps its mesh on rank 0 only): MOSE's
+  !  blocks with their mesh (Mesh_Carrier) and the 10 variables ICE's setup_gas reads, zero: MOSExICE hands ICE the
+  !  gas before ICE's first iteration or stage, and nothing reads the carrier's values before.
+  subroutine ICE_Gas_Carrier ( MOSE_IOfield, carrier )
+    use Lib_ORION_data, only: orion_data
+    use hydraMI2_MPI,   only: Mesh_Carrier
+    implicit none
+    type(orion_data), intent(in)  :: MOSE_IOfield
+    type(orion_data), intent(out) :: carrier
+    integer :: b
+
+    call Mesh_Carrier( MOSE_IOfield, carrier )
+    do b = 1, size(carrier%block)
+      allocate( carrier%block(b)%vars(10, carrier%block(b)%Ni, carrier%block(b)%Nj, carrier%block(b)%Nk), source=0._R8 )
+    enddo
+
+  end subroutine ICE_Gas_Carrier
 
 
   !> Push the MOSE gas state (interior only: IGLOO rebuilds its own ghost ring in solve) into IGLOO's gasblock and
