@@ -115,6 +115,13 @@ if(EXE_NAME STREQUAL "MI2")
             ${CMAKE_SOURCE_DIR}/src/app/MI2
         LIBS MOSEL ICEL IGLOOL ORION FiNeR
         EXCLUDE Mod_Timers.f90 hydra_cycles.c)
+    # MI2_MPI.f90 calls MPI routines with buffers of several types and ranks: gfortran >= 10 stops on those calls
+    # with an mpi module that declares no interfaces for them (MPI 4.1, Section 19.1.3) unless -fallow-argument-mismatch
+    # (MOSE and ICE set it on their own Mod_MPI.f90)
+    if(USE_MPI AND CMAKE_Fortran_COMPILER_ID STREQUAL "GNU" AND CMAKE_Fortran_COMPILER_VERSION VERSION_GREATER_EQUAL 10)
+        set_source_files_properties(${CMAKE_SOURCE_DIR}/src/app/MI2/MI2_MPI.f90
+                                    PROPERTIES COMPILE_OPTIONS -fallow-argument-mismatch)
+    endif()
 
     hydra_build_stamp(hydra_MI2 "hydra,MOSE,ICE,IGLOO,ORION,OSLO,FLINT,FiNeR")
 ENDIF()

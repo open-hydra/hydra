@@ -25,6 +25,7 @@ program hydra_MI2_program
   use hydra_Config_Types_m,    only: hydra_obj_sim_param
   use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
   use hydra_Build_Stamp,       only: hydra_built
+  use hydraMI2_MPI,            only: MI2_MPI_Init, MI2_MPI_Finalize, MI2_Stop_All, mpi_size_
   use hydra_Mod_Print,         only: Print_Header, Execution_Text, Print_Section, Print_Close, Print_Marker, &
                                      Print_Game_Over
   use hydraMI2_Read_Ini,       only: Read_Inifile_MI2, Read_Inifile_MI2_Runtime, Check_MOSE_Grid_Levels,    &
@@ -99,6 +100,7 @@ program hydra_MI2_program
   ! ---------------------------------------------------------------------------
   ! Setup
   ! ---------------------------------------------------------------------------
+  call MI2_MPI_Init()          ! MPI: MOSE starts it, ICE and IGLOO take its ranks (one rank: nothing)
   call Set_Threads()
 
   call Read_Inifile_MI2()      ! input.ini -> hydra_obj_*, hydra_MI2_obj; echoes the schedule
@@ -151,6 +153,7 @@ program hydra_MI2_program
   call Final_Postprocess()
 
   call Print_Game_Over()
+  call MI2_MPI_Finalize()
 
 
 contains
@@ -189,7 +192,7 @@ contains
     nthreads = 1
 #endif
     call Print_Header( 'MI2', 'MOSE (gas) + ICE (Eulerian drops) + IGLOO (Lagrangian parcels)', hydra_built, &
-                       Execution_Text(nthreads, 1) )
+                       Execution_Text(nthreads, mpi_size_) )
     MOSE_obj_sim_param%nthreads = nthreads
     ICE_obj_sim_param%nthreads  = nthreads
 
