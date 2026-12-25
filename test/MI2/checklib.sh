@@ -3,7 +3,8 @@
 #   ok <label> / ko <label>          one PASS / FAIL line
 #   expect <label> <command...>      PASS when the command succeeds
 #   variant <name> <base-dir>        $run/<name>, a fresh copy of the base case's input.ini, INPUT/ and MESH/
-#   runin <dir>                      runs the executable in <dir> (log <dir>/run.log); returns its exit code
+#   runin <dir>                      runs the executable in <dir> (log <dir>/run.log); returns its exit code;
+#                                    behind $MI2_LAUNCH (e.g. "mpiexec -n 2") when it is set
 #   ended <log>                      the run ended: GAME OVER, no [ERROR]
 #   finish                           the summary line; exit 1 when a claim failed or none passed
 run=${1:?usage: check.sh <run-dir> <exe>}; exe=${2:?usage: check.sh <run-dir> <exe>}
@@ -25,7 +26,7 @@ variant() {
 
 runin() {
   (cd "$1" && rm -rf OUTPUT && mkdir OUTPUT && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
-     && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" "$exe" > run.log 2>&1)
+     && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" ${MI2_LAUNCH:-} "$exe" > run.log 2>&1)
 }
 
 ended() { grep -q 'GAME OVER' "$1" && ! grep -q '\[ERROR' "$1"; }
