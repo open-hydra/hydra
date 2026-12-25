@@ -32,7 +32,7 @@
 !
 !  This module holds the rules of such a cycle and the step; the sequence is in hydra_MI2 (Advance_Together).
 module hydraMI2_Shared_Step
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, Global_Min
   use iso_fortran_env, only: R8 => real64
 
   implicit none
@@ -237,6 +237,8 @@ contains
     ! ICE's constant in the step of the three: its tau-factor (each solver's own); r1 would hold IGLOO's for both
     cE = ICE_time_scheme%tau_factor
     relax = gas_relaxation_step( ICE_domain, cE )
+    ! ICE's function looks at the blocks of this rank only: the least over the ranks
+    call Global_Min( relax )
     if ( relax >= huge(1._R8) ) then
       Both_Step = iglooOffer
     elseif ( iglooOffer >= huge(1._R8) ) then

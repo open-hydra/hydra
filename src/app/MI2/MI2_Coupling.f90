@@ -21,7 +21,7 @@
 !  (Fill_Finest_Grid), and that level takes what they hand the gas restricted to it: the cell kernels' rates summed over
 !  each coarse cell's sub-cells (Before_MOSE_Iteration).
 module hydraMI2_Mod_Coupling
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block, mpi_size_, Global_Max, Chain_Take, Chain_Pass, Chain_End
   use iso_fortran_env,   only: R8 => real64
   use hydraMI2_Channels, only: channel_t
   use IGLOO_data_block,  only: obj_eulerblock
@@ -1365,6 +1365,8 @@ contains
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     implicit none
 
+    ! the worst shortage of every rank (a running maximum: taking it again changes nothing)
+    call Global_Max( worstShortage )
     if (.not. worstShortage > hydra_MI2_obj%shortage_limit) return
     write(*,'(A,ES10.3,A,ES10.3,A)') E_//'a cell lacked ', worstShortage, ' of a gas species a reaction consumes '// &
       '(more than [MI2-Coupling] shortage-limit = ', hydra_MI2_obj%shortage_limit, '): the step burns more than '// &
@@ -1460,6 +1462,7 @@ contains
         endif
         end associate
       enddo
+      call Global_Max( peak )
       if (peak > 0._R8) then
         write(*,'(A,I0,A,I0,3A,ES12.4,A)') E_//'ICE family ', g, ' (material ', mat_of(g), &
           ') loses mass and INPUT/', trim(ICE_phase_prefix), 'coupling.txt has no reaction for its material (peak of '// &
@@ -1561,6 +1564,78 @@ contains
   end function IGLOO_Handed
 
 
+  !> The carry of a sum of handed_t over the blocks (hydraMI2_MPI Chain_Take, Chain_Pass, Chain_End), as one array: the
+  !  mass (when h has one), momentum, energy, datum part. On one rank they do nothing.
+  subroutine Take_Handed ( b, h )
+    implicit none
+    integer,        intent(in)    :: b
+    type(handed_t), intent(inout) :: h
+    real(R8), allocatable :: c(:)
+
+    if ( mpi_size_ <= 1 ) return
+    c = Handed_Array( h )
+    call Chain_Take( b, c )
+    call Array_Handed( c, h )
+
+  end subroutine Take_Handed
+
+
+  subroutine Pass_Handed ( b, h )
+    implicit none
+    integer,        intent(in) :: b
+    type(handed_t), intent(in) :: h
+
+    if ( mpi_size_ <= 1 ) return
+    call Chain_Pass( b, Handed_Array( h ) )
+
+  end subroutine Pass_Handed
+
+
+  subroutine End_Handed ( h )
+    implicit none
+    type(handed_t), intent(inout) :: h
+    real(R8), allocatable :: c(:)
+
+    if ( mpi_size_ <= 1 ) return
+    c = Handed_Array( h )
+    call Chain_End( c )
+    call Array_Handed( c, h )
+
+  end subroutine End_Handed
+
+
+  pure function Handed_Array ( h ) result( c )
+    implicit none
+    type(handed_t), intent(in) :: h
+    real(R8), allocatable :: c(:)
+
+    if ( allocated(h%mass) ) then
+      c = [h%mass, h%mom, h%energy, h%datum]
+    else
+      c = [h%mom, h%energy, h%datum]
+    endif
+
+  end function Handed_Array
+
+
+  pure subroutine Array_Handed ( c, h )
+    implicit none
+    real(R8),       intent(in)    :: c(:)
+    type(handed_t), intent(inout) :: h
+    integer :: n
+
+    n = 0
+    if ( allocated(h%mass) ) then
+      n = size(h%mass)
+      h%mass = c(1:n)
+    endif
+    h%mom    = c(n+1:n+3)
+    h%energy = c(n+4)
+    h%datum  = c(n+5)
+
+  end subroutine Array_Handed
+
+
   !> acc + w h, field by field (a mass coupling of h opens acc's species).
   subroutine Add_Handed ( acc, h, w )
     implicit none
@@ -1597,6 +1672,8 @@ contains
 
     if (chemICE%active) allocate(h%mass(nsc), source=0._R8)
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
+      call Take_Handed( b, h )
       call Cells( MOSE_domain%blk(b)%dim, w )
       do g = 1, ngroups
         do k = 1, MOSE_domain%blk(b)%dim(3)
@@ -1609,7 +1686,9 @@ contains
         enddo; enddo; enddo
       enddo
       call Add_Cells( h, w )
+      call Pass_Handed( b, h )
     enddo
+    call End_Handed( h )
 
   end function ICE_Handed
 
@@ -1636,6 +1715,8 @@ contains
     if (present(rate)) asRate = rate
     allocate(h%mass(nsc), source=0._R8)
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
+      call Take_Handed( b, h )
       call Cells( MOSE_domain%blk(b)%dim, w )
       do g = 1, ngroups
         if (.not. Converts(mat_of(g))) cycle
@@ -1654,7 +1735,9 @@ contains
         enddo; enddo; enddo
       enddo
       call Add_Cells( h, w )
+      call Pass_Handed( b, h )
     enddo
+    call End_Handed( h )
 
   end function Removals_Handed
 

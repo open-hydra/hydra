@@ -7,7 +7,7 @@
 !  What a solver hands the gas is summed by hydraMI2_Mod_Coupling (IGLOO_Handed, ICE_Handed, Removals_Handed),
 !  from the same cell kernels the injection applies.
 module hydraMI2_Report
-  use hydraMI2_MPI, only: is_local_block
+  use hydraMI2_MPI, only: is_local_block, Global_Min, Global_Max, Global_Sum_I, Chain_Take, Chain_Pass, Chain_End
   use iso_fortran_env,       only: R8 => real64
   use hydraMI2_Mod_Coupling, only: handed_t
 
@@ -346,6 +346,8 @@ contains
           end associate
         enddo
       enddo
+      call Global_Min( tau(1) )
+      call Global_Max( tau(2) )
       call Report_Values( 'ice-to-gas', [hICE%mom, hICE%energy, tau] )
       if ( chemICE%active ) then
         call Report_Values( 'ice-to-gas-mass', [Mass_Of(hICE)] )
@@ -534,15 +536,21 @@ contains
     use hydra_Mod_Print,       only: Print_Section, Print_Close
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
+    ! the counters summed over the ranks, the shortage the largest (each rank counts its own blocks)
+    integer  :: nLaw, nKept, nServed, nMass
+    real(R8) :: worst
 
-    if ( nLawLimited > 0 ) write(*,'(A,I0,A)') ' [WARNING] MI2: [MI2-Channels]: ', nLawLimited, &
+    nLaw = nLawLimited; nKept = nKeptShort; nServed = nKeptShortServed; nMass = nMassLimited; worst = worstShortage
+    call Global_Sum_I( nLaw ); call Global_Sum_I( nKept ); call Global_Sum_I( nServed ); call Global_Sum_I( nMass )
+    call Global_Max( worst )
+    if ( nLaw > 0 ) write(*,'(A,I0,A)') ' [WARNING] MI2: [MI2-Channels]: ', nLaw, &
       ' (species, cell, iteration) limits: the gas could not give all that the laws asked for, and the channels '// &
       'moved less'
-    if ( nKeptShort > 0 ) write(*,'(A,I0,A,I0,A)') ' [MI2] [MI2-Channels]: the channels whose mass IGLOO already holds '// &
-      'were short in ', nKeptShort, ' (species, cell, iteration) in which other channels asked too; those took mass in ', &
-      nKeptShortServed, ' of them'
-    if ( nMassLimited > 0 ) write(*,'(A,I0,A,ES10.3,A)') ' [WARNING] MI2: the reaction guard scaled ', nMassLimited, &
-      ' (cell, stage) reactions down: a gas species a reaction consumes ran short, by at most ', worstShortage, &
+    if ( nKept > 0 ) write(*,'(A,I0,A,I0,A)') ' [MI2] [MI2-Channels]: the channels whose mass IGLOO already holds '// &
+      'were short in ', nKept, ' (species, cell, iteration) in which other channels asked too; those took mass in ', &
+      nServed, ' of them'
+    if ( nMass > 0 ) write(*,'(A,I0,A,ES10.3,A)') ' [WARNING] MI2: the reaction guard scaled ', nMass, &
+      ' (cell, stage) reactions down: a gas species a reaction consumes ran short, by at most ', worst, &
       ' of what it needed. The gas received no product of what it did not hold, and the condensed solver '// &
       'lost that mass all the same'
 
@@ -655,6 +663,8 @@ contains
 
     mass = 0._R8
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
+      call Chain_Take( b, mass )
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
       do i = 1, MOSE_domain%blk(b)%dim(1)
@@ -662,7 +672,9 @@ contains
           mass(s) = mass(s) + MOSE_domain%blk(b)%P(s,i,j,k) * MOSE_domain%blk(b)%vol(i,j,k)
         enddo
       enddo; enddo; enddo
+      call Chain_Pass( b, mass )
     enddo
+    call Chain_End( mass )
 
   end subroutine Gas_Species_Mass
 
@@ -678,13 +690,17 @@ contains
 
     mom = 0._R8
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
+      call Chain_Take( b, mom )
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
       do i = 1, MOSE_domain%blk(b)%dim(1)
         mom = mom + sum(MOSE_domain%blk(b)%P(1:nsc,i,j,k)) * MOSE_domain%blk(b)%P(nu:nw,i,j,k) &
                   * MOSE_domain%blk(b)%vol(i,j,k)
       enddo; enddo; enddo
+      call Chain_Pass( b, mom )
     enddo
+    call Chain_End( mom )
 
   end subroutine Gas_Momentum
 
@@ -702,13 +718,17 @@ contains
 
     energy = 0._R8
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
+      call Chain_Take( b, energy )
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
       do i = 1, MOSE_domain%blk(b)%dim(1)
         cons   = prim2cons( MOSE_domain%blk(b)%P(1:np,i,j,k) )
         energy = energy + cons(np) * MOSE_domain%blk(b)%vol(i,j,k)
       enddo; enddo; enddo
+      call Chain_Pass( b, energy )
     enddo
+    call Chain_End( energy )
 
   end subroutine Gas_Total_Energy
 
@@ -722,10 +742,14 @@ contains
     type(MOSE_domain_type), intent(in)  :: MOSE_domain
     real(R8),               intent(out) :: Tbar, mgas, cvbar
     integer  :: b, i, j, k, s
-    real(R8) :: rho, R, T, dm, cvcell
+    real(R8) :: rho, R, T, dm, cvcell, c3(3)
 
     Tbar = 0._R8; mgas = 0._R8; cvbar = 0._R8
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
+      c3 = [mgas, Tbar, cvbar]
+      call Chain_Take( b, c3 )
+      mgas = c3(1); Tbar = c3(2); cvbar = c3(3)
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
       do i = 1, MOSE_domain%blk(b)%dim(1)
@@ -740,7 +764,11 @@ contains
         Tbar  = Tbar  + dm*T
         cvbar = cvbar + cvcell * MOSE_domain%blk(b)%vol(i,j,k)
       enddo; enddo; enddo
+      call Chain_Pass( b, [mgas, Tbar, cvbar] )
     enddo
+    c3 = [mgas, Tbar, cvbar]
+    call Chain_End( c3 )
+    mgas = c3(1); Tbar = c3(2); cvbar = c3(3)
     if (mgas > 0._R8) then
       Tbar  = Tbar  / mgas
       cvbar = cvbar / mgas

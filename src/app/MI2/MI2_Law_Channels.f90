@@ -35,7 +35,7 @@
 !  Rates are per second. A channel with an ICE end needs a steady MOSE or ICE (the coupler's rates: a converged field
 !  holds per unit time); gas -> IGLOO runs time-accurate too, as IGLOO's own sources do.
 module hydraMI2_Law_Channels
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block, Global_Min, Global_Max, Chain_Take, Chain_Pass, Chain_End
   use iso_fortran_env, only: R8 => real64
   use hydraMI2_Laws,   only: law_t, law_cell_t
 
@@ -424,6 +424,7 @@ contains
       c%short = 0._R8
       do b = 1, size(MOSE_domain%blk)
         if (.not. is_local_block(b)) cycle
+        call Chain_Take( b, c%short )
         c%ask(b)%g = 0._R8
         if (.not. Lagged(c)) then
           c%blk(b)%g = 0._R8
@@ -488,7 +489,9 @@ contains
             endif
           endif
         enddo; enddo; enddo
+        call Chain_Pass( b, c%short )
       enddo
+      call Chain_End( c%short )
       call Warn_Short( c )
       end associate
     enddo
@@ -582,6 +585,8 @@ contains
       if (c%gas == 0) cycle
       c%short = 0._R8
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
+        call Chain_Take( b, c%short )
         do k = 1, MOSE_domain%blk(b)%dim(3)
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
@@ -605,7 +610,9 @@ contains
           endif
           call Stop_If( why )
         enddo; enddo; enddo
+        call Chain_Pass( b, c%short )
       enddo
+      call Chain_End( c%short )
       call Warn_Short( c )
       end associate
     enddo
@@ -1019,11 +1026,15 @@ contains
     type(MOSE_domain_type), intent(in)  :: MOSE_domain
     real(R8),               intent(out) :: mass(nsc), mom(3), energy, datum
     integer :: n, b, s, i, j, k
-    real(R8) :: vol
+    real(R8) :: vol, c(nsc+5)
 
     mass = 0._R8; mom = 0._R8; energy = 0._R8; datum = 0._R8
     do n = 1, size(ch)
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
+        c = [mass, mom, energy, datum]
+        call Chain_Take( b, c )
+        mass = c(1:nsc); mom = c(nsc+1:nsc+3); energy = c(nsc+4); datum = c(nsc+5)
         do k = 1, MOSE_domain%blk(b)%dim(3)
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
@@ -1035,7 +1046,12 @@ contains
           energy = energy + ch(n)%blk(b)%g(np,i,j,k)*vol
           datum  = datum  + ch(n)%blk(b)%g(0,i,j,k)*vol
         enddo; enddo; enddo
+        call Chain_Pass( b, [mass, mom, energy, datum] )
       enddo
+      ! the sum goes on over the next channel from the owner of block 1: every rank holds it
+      c = [mass, mom, energy, datum]
+      call Chain_End( c )
+      mass = c(1:nsc); mom = c(nsc+1:nsc+3); energy = c(nsc+4); datum = c(nsc+5)
     enddo
 
   end subroutine Laws_Handed
@@ -1056,6 +1072,8 @@ contains
       moved = 0._R8
       part  = [huge(1._R8), -huge(1._R8)]
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
+        call Chain_Take( b, moved )
         d = MOSE_domain%blk(b)%dim(1:3)
         if (ch(n)%gas > 0) then
           moved = moved + sum(ch(n)%blk(b)%g(np+1,:,:,:) &
@@ -1067,7 +1085,11 @@ contains
         else
           moved = moved + sum(ch(n)%blk(b)%g(np+1,:,:,:)*MOSE_domain%blk(b)%vol(1:d(1), 1:d(2), 1:d(3)))
         endif
+        call Chain_Pass( b, moved )
       enddo
+      call Chain_End( moved )
+      call Global_Min( part(1) )
+      call Global_Max( part(2) )
       write(*,'(A,ES24.16)') ' [MI2-report] channel '//trim(ch(n)%name)//' moved [kg/s] ', moved
       if (ch(n)%short > 0._R8) &
         write(*,'(A,ES24.16)') ' [MI2-report] channel-short '//trim(ch(n)%name)//' [kg/s] ', ch(n)%short
