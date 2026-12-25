@@ -681,7 +681,7 @@ contains
         write(*,'(A)') ' [ERROR] MI2: MOSE and a time-accurate IGLOO advance together stage by stage, and '// &
           '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together'
       endif
-      error stop 1
+      call MI2_Stop_All ()
     endif
     n = Step_Stages( n_cycle )
     w = Last_Stage_Weight( n )

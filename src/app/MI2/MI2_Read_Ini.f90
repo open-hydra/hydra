@@ -2,6 +2,7 @@
 !  (Read_Inifile_MI2_Runtime), and what MI2 refuses or warns about in the solvers' own sections once their setup has
 !  read them (Check_MOSE_Grid_Levels, Check_ICE_Grid_Levels, Check_Coupled_Inputs).
 module hydraMI2_Read_Ini
+  use hydraMI2_MPI, only: MI2_Stop_All, File_Digest, Same_File_All
   use iso_fortran_env, only: R8 => real64
 
   implicit none
@@ -23,11 +24,16 @@ contains
     use hydra_Backend_INI,    only: Load_Ini, Scan_Ini
     use hydra_Config_Types_m, only: hydra_obj_multigrid
     use hydraMI2_Read_Params, only: Register_MI2_Params
+    use iso_fortran_env,      only: int64
     implicit none
     type(file_ini) :: fini
     integer :: nmgl
+    integer(int64) :: h(3)
 
+    h = File_Digest( 'input.ini' )
     call fini%load(filename='input.ini')
+    ! every rank read the same file (else every rank stops here), before anything that can stop reads it
+    call Same_File_All( 'input.ini', h )
 
     ! Size the common arrays and read the multigrid depth
     call Scan_Ini(fini, nmgl)
@@ -48,11 +54,11 @@ contains
     if (hydra_obj_multigrid%MGL > 1) then
       write(*,'(A,I0,A)') '[ERROR] hydra-MI2 does not support multigrid (HYDRA-Multigrid levels = ', &
                           hydra_obj_multigrid%MGL, '). IGLOO has no multigrid levels. Use levels = 1.'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     if (trim(hydra_obj_multigrid%cycle) /= 'none') then
       write(*,'(A)') '[ERROR] [HYDRA-Multigrid] cycle is available in hydra-AF and hydra-MF only: use cycle = none.'
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
   end subroutine Read_Inifile_MI2
@@ -68,20 +74,25 @@ contains
     use hydra_Input_Registry,    only: Validate_Registry
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     use hydraMI2_Shared_Step,    only: Check_Shared_Cycles
+    use iso_fortran_env,         only: int64
     implicit none
     integer, intent(in) :: n_couple      !> coupling step of the cycle
     integer, intent(in) :: n_cycle       !> the running cycle
     type(file_ini) :: fini
     character(len=1024) :: out
+    integer(int64) :: h(3)
 
     if (.not. Reread_At(n_couple)) return
 
+    h = File_Digest( 'input.ini' )
     call fini%load(filename='input.ini')
+    ! every rank read the same file again: the checks below then stop every rank together
+    call Same_File_All( 'input.ini', h )
     call Load_Ini(fini)
     out = Validate_Registry()
     if (trim(out) /= '') then
       write(*,'(A)') trim(out)
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
     call Normalize_MI2_Params()
@@ -207,7 +218,7 @@ contains
       else
         write(*,'(A)') '[ERROR] HYDRA-Parameters: relaxation-coeff must have either 1 value or '// &
                        'one per IGLOO-coupling cycle.'
-        error stop 1
+        call MI2_Stop_All ()
       endif
     else
       ! relaxation off: coefficient 1
@@ -219,7 +230,7 @@ contains
     o%diter_given     = Key_Given('HYDRA-IO', 'sol-diter') .or. Key_Given('HYDRA-IO', 'sol-dtime')
     if ( o%sol_dcoupling <= 0 .or. o%sol_diter <= 0 .or. .not. o%sol_dtime > 0._R8 ) then
       write(*,'(A)') '[ERROR] HYDRA-IO: sol-dcoupling, sol-diter and sol-dtime must be > 0.'
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
     ! --- cycle-length agreement: every list has one entry per cycle, as MOSE-iter ---
@@ -250,14 +261,14 @@ contains
         case default
           write(*,'(A)') '[ERROR] HYDRA-Parameters: IGLOO-coupling takes none, sources or euler, one per cycle: "'// &
                          word//'" is none of them.'
-          error stop 1
+          call MI2_Stop_All ()
         end select
         if (n <= size(mode)) mode(n) = m
       enddo
       if (n /= size(mode)) then
         write(*,'(A,I0,A,I0,A)') '[ERROR] HYDRA-Parameters: IGLOO-coupling has ', n, ' values; it had ', size(mode), &
                                  ' when the run started.'
-        error stop 1
+        call MI2_Stop_All ()
       endif
 
     end subroutine Read_IGLOO_Coupling
@@ -271,7 +282,7 @@ contains
       if (.not. active .or. n == size(hydra_obj_sim_param%MOSE_iter)) return
       write(*,'(A,I0,A,I0)') '[ERROR] HYDRA-Parameters: '//key//' has ', n, &
                              ' values but MOSE-iter has ', size(hydra_obj_sim_param%MOSE_iter)
-      error stop 1
+      call MI2_Stop_All ()
 
     end subroutine Same_Length_As_MOSE_Iter
 
@@ -486,7 +497,7 @@ contains
     if ( MOSE_multigrid%iter_threshold(1) <= 0 ) then
       write(*,'(A)') ' [ERROR] MI2: [MOSE-Multigrid] level1-iter is not set: with levels > 1 it is the iteration '// &
         'limit of MOSE''s finest grid, and with its default (0) the gas makes one iteration per coupling step'
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
   end subroutine Check_MOSE_Level1_Iter
@@ -505,13 +516,13 @@ contains
     if ( MOSE_time_scheme%time_accurate .or. MOSE_sim%HYDRA_time_accurate ) then
       write(*,'(A)') E//'and the run is time-accurate ([MOSE-Numerics] time-accurate = true): MOSE does not carry the '// &
         'physical time from one level to the next. Set level<m>-iter = 0 for every m > 1 (levels = 1), or run steady'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     if ( hydra_MI2_obj%run_IGLOO .and. hydra_MI2_obj%relaxation ) then
       write(*,'(A)') E//'and relaxation = true blends each coupling step''s IGLOO sources with the last step''s, cell by '// &
         'cell of the level MOSE steps, which changes at each switch of level. Set relaxation = false, or '// &
         'level<m>-iter = 0 for every m > 1'
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
   end subroutine Check_Coarse_Start
@@ -526,7 +537,7 @@ contains
     if ( ICE_multigrid%MGL <= 1 ) return
     write(*,'(A,I0,A)') ' [ERROR] MI2: [ICE-Multigrid] levels = ', ICE_multigrid%MGL, ': the coupler exchanges with '// &
       'ICE''s finest grid only, which a coarse level does not step. Use levels = 1'
-    error stop 1
+    call MI2_Stop_All ()
 
   end subroutine Check_ICE_Grid_Levels
 
@@ -547,7 +558,7 @@ contains
     if ( chemIGLOO%active .and. any(hydra_MI2_obj%IGLOO_coupling == IGLOO_EULER) ) then
       write(*,'(A)') ' [ERROR] MI2: an IGLOO material evaporates or burns and a cycle has IGLOO-coupling = euler: '// &
         'the Eulerian coupling hands the gas momentum and energy only. Use sources in every cycle that runs IGLOO'
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
     if ( hydra_MI2_obj%run_ICE .and. hydra_MI2_obj%run_IGLOO ) call Check_Burning_Models( IGLOO )

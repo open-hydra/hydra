@@ -2,6 +2,7 @@
 !  gas to MOSE. ICE and IGLOO choose their phase themselves, with the key `phase` of their own sections, which hydra
 !  does not read: after its setup, each says which one it runs (Take_Phase).
 module hydraMI2_Mod_Import
+  use hydraMI2_MPI, only: MI2_Stop_All
   use hydra_Parameters_m, only: llen_
 
   implicit none
@@ -26,11 +27,22 @@ contains
   subroutine Find_Phases()
     use hydra_Get_File_List_m,   only: Get_File_List
     use MOSE_Global_m,           only: MOSE_phase_prefix
+    use hydraMI2_MPI,            only: Global_Any
     implicit none
     character(len=llen_), allocatable :: file_list(:)
     integer :: i, j, num_files, n
     integer :: iGas
+    logical :: listed, missing
 
+    ! filelist.txt, which figaro solve writes: without it on any rank every rank stops here (the shared reader would
+    ! end the ranks with a bare stop)
+    inquire( file='filelist.txt', exist=listed )
+    missing = .not. listed
+    call Global_Any( missing )
+    if ( missing ) then
+      write(*,'(A)') ' [ERROR] MI2: no filelist.txt in the case folder (figaro solve writes it: the INPUT/*phase.txt files)'
+      call MI2_Stop_All ()
+    endif
     call Get_File_List(file_list, num_files)
 
     ! --- discover -------------------------------------------------------------------------
@@ -45,7 +57,7 @@ contains
     enddo
     if (n == 0) then
       write(*,'(A)') '[ERROR] [MI2] no INPUT/'//'*phase.txt listed in filelist.txt'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     ph = ph(1:n)
 
@@ -56,7 +68,7 @@ contains
           write(*,'(A)') '[ERROR] [MI2] '//trim(ph(i)%file)//' is an UNNAMED phase but the case has '// &
                          'other phase files. ATLAS matches phases by substring and the empty name '// &
                          'matches every phase: give every [GPB-Phase*] a distinct name.'
-          error stop 1
+          call MI2_Stop_All ()
         endif
       enddo
       do i = 1, n
@@ -65,13 +77,13 @@ contains
           if (trim(ph(i)%name) == trim(ph(j)%name)) then
             write(*,'(A)') '[ERROR] [MI2] two phase files share the name "'//trim(ph(i)%name)//'": '// &
                            trim(ph(i)%file)//' and '//trim(ph(j)%file)
-            error stop 1
+            call MI2_Stop_All ()
           endif
           if (index(trim(ph(i)%name), trim(ph(j)%name)) > 0) then
             write(*,'(A)') '[ERROR] [MI2] phase name "'//trim(ph(j)%name)//'" is a substring of "'// &
                            trim(ph(i)%name)//'". ATLAS (BCB/ICB) associates phases by substring '// &
                            'match, so these two would cross-associate silently. Rename one.'
-            error stop 1
+            call MI2_Stop_All ()
           endif
         enddo
       enddo
@@ -84,20 +96,20 @@ contains
       if (iGas /= 0) then
         write(*,'(A)') '[ERROR] [MI2] two ideal-gas phases: '//trim(ph(iGas)%file)//' and '// &
                        trim(ph(i)%file)//'. MOSE takes exactly one.'
-        error stop 1
+        call MI2_Stop_All ()
       endif
       iGas = i
       ph(i)%solver = 'MOSE'
     enddo
     if (iGas == 0) then
       write(*,'(A)') '[ERROR] [MI2] no ideal-gas phase file found (MOSE needs one)'
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
     if (len_trim(ph(iGas)%prefix) > len(MOSE_phase_prefix)) then
       write(*,'(A,I0,A)') '[ERROR] [MI2] phase name "'//trim(ph(iGas)%name)//'" does not fit MOSE''s prefix buffer '// &
                           '(max ', len(MOSE_phase_prefix)-1, ' characters)'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     MOSE_phase_prefix = trim(ph(iGas)%prefix)
 
@@ -118,13 +130,13 @@ contains
     if (k == 0) then
       write(*,'(A)') '[ERROR] [MI2] '//solver//' runs the phase of INPUT/'//trim(prefix)//'phase.txt, which is not '// &
                      'among the condensed phases that filelist.txt lists'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     if (len_trim(ph(k)%solver) > 0) then
       write(*,'(A)') '[ERROR] [MI2] '//trim(ph(k)%solver)//' and '//solver//' both run '//trim(ph(k)%file)//'. One '// &
                      'condensed phase cannot feed both solvers (the gas would receive it twice): give each its own '// &
                      'with the key phase of its [ICE-Parameters] or [IGLOO-Parameters] section'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     ph(k)%solver = solver
 
@@ -168,13 +180,13 @@ contains
     if (ilen <= 10 .or. base(ilen-9:ilen) /= '-phase.txt') then
       write(*,'(A)') '[ERROR] [MI2] cannot parse phase file name "'//trim(file)// &
                      '": expected INPUT/<name>-phase.txt or INPUT/phase.txt'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     name = base(1:ilen-10)
     if (index(trim(name), '-') > 0) then
       write(*,'(A)') '[ERROR] [MI2] phase name "'//trim(name)//'" contains "-": ATLAS and hydra split '// &
                      'the file name on the first dash, so the prefix would be wrong. Rename the phase.'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     prefix = trim(name)//'-'
 
@@ -195,13 +207,13 @@ contains
     open(newunit=u, file=trim(file), status='old', action='read', iostat=ios)
     if (ios /= 0) then
       write(*,'(A)') '[ERROR] [MI2] cannot open phase file '//trim(file)
-      error stop 1
+      call MI2_Stop_All ()
     endif
     read(u, '(A)', iostat=ios) line
     close(u)
     if (ios /= 0) then
       write(*,'(A)') '[ERROR] [MI2] phase file '//trim(file)//' is empty'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     low = lowercase(line)
 
@@ -218,10 +230,10 @@ contains
     elseif (index(low, 'solid') > 0) then
       write(*,'(A)') '[ERROR] [MI2] '//trim(file)//' is a SOLID BULK phase ("'//trim(word)//'"): hydra-MI2 '// &
                      'has no solid solver (use hydra-MF)'
-      error stop 1
+      call MI2_Stop_All ()
     else
       write(*,'(A)') '[ERROR] [MI2] unknown phase type on line 1 of '//trim(file)//': "'//trim(line)//'"'
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
   end subroutine Read_Phase_Header

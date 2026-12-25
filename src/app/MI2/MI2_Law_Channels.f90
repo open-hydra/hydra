@@ -35,6 +35,7 @@
 !  Rates are per second. A channel with an ICE end needs a steady MOSE or ICE (the coupler's rates: a converged field
 !  holds per unit time); gas -> IGLOO runs time-accurate too, as IGLOO's own sources do.
 module hydraMI2_Law_Channels
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort
   use iso_fortran_env, only: R8 => real64
   use hydraMI2_Laws,   only: law_t, law_cell_t
 
@@ -126,6 +127,8 @@ contains
     use MOSE_Global_m,           only: np
     use IGLOO_module,            only: obj_IGLOO
     use hydraMI2_Laws,           only: Law_Setup
+    use hydraMI2_MPI,            only: File_Digest, Same_File_All
+    use iso_fortran_env,         only: int64
     implicit none
     type(MOSE_domain_type), intent(in) :: MOSE_domain
     type(obj_IGLOO),        intent(in) :: IGLOO
@@ -135,6 +138,7 @@ contains
     character(len=64)  :: keys(32), values(32)
     type(law_channel_t) :: c
     integer :: n, k, nk, e, b
+    integer(int64) :: h(3)
 
     allocate(ch(0), donor(0))
     ! the books' cells, the finest grid's, and their volume
@@ -145,7 +149,10 @@ contains
       volFine(b)%g(1,:,:,:) = MOSE_domain%blk(b)%vol(1:d(1), 1:d(2), 1:d(3))
       end associate
     enddo
+    h = File_Digest( 'input.ini' )
     call fini%load(filename='input.ini')
+    ! every rank read the same file (else every rank stops here), before Refuse can stop on what it read
+    call Same_File_All( 'input.ini', h )
     if (.not. fini%has_section(section_name='MI2-Channels')) return
     do while (fini%loop(section_name='MI2-Channels', option_pairs=pair))
       c = law_channel_t()
@@ -193,7 +200,7 @@ contains
     subroutine Refuse ( what )
       character(len=*), intent(in) :: what
       write(*,'(A)') E_//trim(c%name)//': '//what
-      error stop 1
+      call MI2_Stop_All ()
     end subroutine Refuse
 
     !> The index in donor of gas species id, which one more channel takes (its parts opened at 1).
@@ -924,7 +931,7 @@ contains
     character(len=*), intent(in) :: why
     if (len(why) == 0) return
     write(*,'(A)') E_//why
-    error stop 1
+    call MI2_Abort ()
   end subroutine Stop_If
 
 

@@ -21,6 +21,7 @@
 !  (Fill_Finest_Grid), and that level takes what they hand the gas restricted to it: the cell kernels' rates summed over
 !  each coarse cell's sub-cells (Before_MOSE_Iteration).
 module hydraMI2_Mod_Coupling
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort
   use iso_fortran_env,   only: R8 => real64
   use hydraMI2_Channels, only: channel_t
   use IGLOO_data_block,  only: obj_eulerblock
@@ -211,7 +212,7 @@ contains
       if ( len(why) > 0 ) then
         write(*,'(A)') E_//'ICE material '//trim(names(m))//' cannot generate '// &
           trim(chemICE%mat(m)%process%product)//': '//why
-        error stop 1
+        call MI2_Stop_All ()
       endif
       call Set_Product_Datum( IS_ICE, m, .false., dh )
       write(*,'(A,I0,A,ES15.7,A,ES12.4,A)') ' [MI2] ICE material '//trim(names(m))//' generates '// &
@@ -377,7 +378,7 @@ contains
         write(*,'(A,ES15.7,A,ES15.7,A)') E_//'the carry reaction of IGLOO material '//trim(names(m))//' forms ', &
           chemIGLOO%mat(m)%carry%nuProduct, ' kg per kg, and IGLOO has yield = ', yield, &
           ': run ATLAS GPB again'
-        error stop 1
+        call MI2_Stop_All ()
       endif
     enddo
 
@@ -477,22 +478,22 @@ contains
         if ( .not. rec%generates ) cycle
         if ( .not. hydra_MI2_obj%run_ICE ) then
           write(*,'(A)') E_//who//' generates '//trim(rec%product)//', born in ICE, and ICE is not run'
-          error stop 1
+          call MI2_Stop_All ()
         endif
         if ( hydra_MI2_obj%relaxation ) then
           write(*,'(A)') E_//who//' generates '//trim(rec%product)//': relaxation = true blends two coupling '// &
             'steps of the gas''s share, and the generated mass is not blended; set relaxation = false'
-          error stop 1
+          call MI2_Stop_All ()
         endif
         if ( .not. gen_diameter(IGLOO, m) > 0._R8 ) then
           write(*,'(A)') E_//who//' generates '//trim(rec%product)//' and its combustion row gives no d-gen, the '// &
             'diameter each generated drop is born with'
-          error stop 1
+          call MI2_Stop_All ()
         endif
         call track_processed( IGLOO, m, why )
         if ( len(why) > 0 ) then
           write(*,'(A)') E_//who//' generates '//trim(rec%product)//': '//why
-          error stop 1
+          call MI2_Stop_All ()
         endif
         call Gen_Family( who, rec%product, rec%phase, rec%hProduct, gs, dh )
         nc = nc + 1
@@ -546,12 +547,12 @@ contains
     if ( trim(phase) /= trim(ICE_phase_prefix) ) then
       write(*,'(A)') E_//'the mass '//owner//' generates is born in the phase of INPUT/'//trim(phase)// &
         'phase.txt, and ICE runs that of INPUT/'//trim(ICE_phase_prefix)//'phase.txt: run ATLAS GPB again'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     gs = birth_family( product, why )
     if ( gs == 0 ) then
       write(*,'(A)') E_//'the mass '//owner//' generates cannot be born in ICE: '//why
-      error stop 1
+      call MI2_Stop_All ()
     endif
     dh = hProduct - ICE_Energy( mat_of(gs), T_datum_ref )
 
@@ -671,7 +672,7 @@ contains
       ! the gasblock, ghost ring included under gas-order = 2, lies within MOSE's ghosted extent
       if ( any(lbound(gb%temperature) < 1-gc) .or. any(ubound(gb%temperature) > MOSE_domain%blk(b)%dim(1:3)+gc) ) then
         write(*,'(A,I0,A)') E_//'IGLOO gasblock ', b, ' extends beyond MOSE''s ghosted range: the two meshes disagree'
-        error stop 1
+        call MI2_Abort ()
       endif
 
       !$OMP PARALLEL DO COLLAPSE(3) DEFAULT(SHARED) PRIVATE(rhoi,vel,rho,kappa,mu,R,gam,T,i,j,k)
@@ -703,7 +704,7 @@ contains
           write(*,'(A,I0,3A,I0,A,I0,A,I0,A,I0,A)') E_//'record ', i, ' of INPUT/', trim(MOSE_phase_prefix), &
             'bc.txt is of block ', MOSE_domain%bc(i)%b, ' face ', MOSE_domain%bc(i)%f, ' where the coupler expects block ', &
             b, ' face ', f, ': the gas boundary records must be grouped by block, then by face (1 to 6), in that order'
-          error stop 1
+          call MI2_Abort ()
         enddo
         mSum = 0._R8; nSum = 0; noFlow = 0; noFace = 0
         !$OMP PARALLEL DO DEFAULT(SHARED) PRIVATE(i,m,n,mdot) REDUCTION(+:mSum,nSum) REDUCTION(max:noFlow,noFace)
@@ -751,13 +752,13 @@ contains
           write(*,'(A,I0,A,I0,A,I0,A)') E_//'block ', b, ' face ', f, ': particles injected in proportion to '// &
             'the gas mass flow (particle BC 401 or 411) on a gas boundary of kind ', MOSE_domain%bc(noFlow)%type, &
             ', whose record holds no mass flow'
-          error stop 1
+          call MI2_Abort ()
         endif
         if (noFace > 0) then
           write(*,'(A,I0,A,I0,A,I0,A)') E_//'block ', b, ' face ', f, ': particles injected at the gas velocity of '// &
             'the face (particle BC 401 or 411) on a gas boundary of kind ', MOSE_domain%bc(noFace)%type, &
             ', which has no face state of its own (only the inlets 401-404 and the pyrolysing wall 504 have one)'
-          error stop 1
+          call MI2_Abort ()
         endif
         mdotHanded = mdotHanded + mSum
         nHanded    = nHanded + nSum
@@ -1347,7 +1348,7 @@ contains
     write(*,'(A,ES10.3,A,ES10.3,A)') E_//'a cell lacked ', worstShortage, ' of a gas species a reaction consumes '// &
       '(more than [MI2-Coupling] shortage-limit = ', hydra_MI2_obj%shortage_limit, '): the step burns more than '// &
       'the gas holds. Shorten the step, or raise shortage-limit to accept it'
-    error stop 1
+    call MI2_Stop_All ()
 
   end subroutine Check_Shortage
 
@@ -1441,7 +1442,7 @@ contains
         write(*,'(A,I0,A,I0,3A,ES12.4,A)') E_//'ICE family ', g, ' (material ', mat_of(g), &
           ') loses mass and INPUT/', trim(ICE_phase_prefix), 'coupling.txt has no reaction for its material (peak of '// &
           'cond_phase%source(1) ', peak, ' kg/(m3 s)): the gas would not receive it'
-        error stop 1
+        call MI2_Abort ()
       endif
     enddo
 
@@ -1497,7 +1498,7 @@ contains
     write(cell,'(A,3(1X,I0))') ', cell', ijk
     write(*,'(A,I0,A)') E_//who//' handed a non-finite '//kind//' (block ', b, trim(gw)//trim(cell)//', '//label// &
       ') = '//trim(adjustl(val))
-    error stop 1
+    call MI2_Abort ()
 
   end subroutine Refuse_At
 
@@ -2195,7 +2196,7 @@ contains
       if (any(mod(fine%blk(b)%dim, n) /= 0)) then
         write(*,'(A,I0,A,I0,A,3(1X,I0),A,3(1X,I0),A)') E_//'block ', b, ' of MOSE''s grid level ', crs%mg_level, &
           ' has', n, ' cells against', fine%blk(b)%dim, ' on the finest grid: not a whole number of sub-cells per cell'
-        error stop 1
+        call MI2_Stop_All ()
       endif
       r = fine%blk(b)%dim / n
       coarse%ratio(:,b) = r

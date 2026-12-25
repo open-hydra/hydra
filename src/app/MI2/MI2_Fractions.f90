@@ -9,6 +9,7 @@
 !  several species needs oxidiser lines, and combustion = direct turns the material into one gas species and consumes
 !  none.
 module hydraMI2_Fractions
+  use hydraMI2_MPI, only: MI2_Stop_All
   use iso_fortran_env, only: R8 => real64
 
   implicit none
@@ -109,7 +110,7 @@ contains
       call set_gas_fraction( IGLOO, m, a, b, why )
       if (len(why) > 0) then
         write(*,'(A)') E_//'IGLOO material '//trim(mat%matName)//': the gas around its parcels: '//why
-        error stop 1
+        call MI2_Stop_All ()
       endif
       end associate
     enddo
@@ -187,7 +188,7 @@ contains
         write(*,'(A)') E_//who//' burns on Beckstead in a gas of several species and its reaction names no '// &
           'oxidiser: the burning rate needs the oxidiser of the gas. Give the reaction oxidisers: {<species>: '// &
           '<weight>} and run ATLAS GPB again'
-        error stop 1
+        call MI2_Stop_All ()
       endif
       write(*,'(A)') ' [MI2] '//who//' burns on Beckstead in a gas of one species ('// &
         trim(adjustl(species_names(1)))//'): the gas holds no composition, X = 1'
@@ -197,7 +198,7 @@ contains
         write(*,'(A)') E_//who//' burns with combustion = direct, whose drops become one gas species: its reaction '// &
           'must make one gas species and consume none, and make no condensed product. Use Beckstead for a '// &
           'reaction with an oxidiser'
-        error stop 1
+        call MI2_Stop_All ()
       endif
     endif
 

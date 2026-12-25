@@ -16,6 +16,7 @@
 !          it, it takes the source of IGLOO's first sweep whole (Restore_Relaxation): blended from an empty store,
 !          the restored gas would lose IGLOO's source over the first iterations of its first block.
 module hydraMI2_Restart
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort
   use iso_fortran_env, only: I4 => int32, R8 => real64
 
   implicit none
@@ -278,7 +279,7 @@ contains
       'newrun = false: a run that ends on a coarse level writes its final field as <prefix>field-level<m>.tec, while '// &
       'MOSE restarts from <prefix>field.tec. Set newrun = true, or level<m>-iter = 0 for every m > 1 to restart on the '// &
       'finest grid'
-    error stop 1
+    call MI2_Stop_All ()
 
   end subroutine Refuse_Coarse_Restart
 
@@ -325,7 +326,7 @@ contains
           'empty on the restored fields, and a cold IGLOO start does not continue a time-accurate run. To go on from '// &
           'these fields, start a new run from them: '//Way_Out()
       endif
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
     write(*,*)
@@ -401,14 +402,14 @@ contains
       write(*,'(A)') E//why//'. ICE iterates in no cycle of this run, so the hand-off would be the only source of ICE '// &
         'the gas gets, and the run would end on another state. Let ICE iterate in a cycle, or start a new run from '// &
         'these fields: '//Way_Out()
-      error stop 1
+      call MI2_Stop_All ()
     endif
     call Timed_Cycle( hydra_MI2_obj%ICE_iter, 'ICE', c, clock )
     if ( c > 0 ) then
       write(*,'(A,I0,A)') E//why//'. ICE iterates in cycle ', c, ', a time-accurate cycle: '//clock//'. Without the '// &
         'hand-off the first MOSE block would run without ICE''s source, and the run would not continue the one it '// &
         'restarts. To go on from these fields, start a new run from them: '//Way_Out()
-      error stop 1
+      call MI2_Stop_All ()
     endif
     write(*,*)
     write(*,'(A)') ' [WARNING] MI2: ICE''s hand-off is not used: '//why//'. The first MOSE block runs without ICE''s '// &
@@ -569,7 +570,7 @@ contains
     open( newunit=u, file=f//'.part', status='replace', form='unformatted', access='stream', action='write', iostat=err )
     if ( err /= 0 ) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: cannot write '//f//'.part (error ', err, ')'
-      error stop 1
+      call MI2_Abort ()
     endif
     write(u) RELAX_HEAD, MOSE_sim%iter_general
     call Write_Relaxation_Store( u )
@@ -578,7 +579,7 @@ contains
     err = c_rename( f//'.part'//c_null_char, f//c_null_char )
     if ( err /= 0 ) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'
-      error stop 1
+      call MI2_Abort ()
     endif
 
   end subroutine Write_Relaxation
@@ -617,7 +618,7 @@ contains
     err = c_rename( f//'.part'//c_null_char, f//c_null_char )
     if ( err /= 0 ) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'
-      error stop 1
+      call MI2_Abort ()
     endif
 
   end subroutine Write_Population
@@ -852,12 +853,12 @@ contains
                                            fldvalues=[merge(1._R8, 0._R8, hasSources), real(iterMOSE, R8)] )
     if (err /= 0) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: cannot write '//f//'.part (error ', err, ' of the writer)'
-      error stop 1
+      call MI2_Abort ()
     endif
     err = c_rename( f//'.part'//c_null_char, f//c_null_char )
     if (err /= 0) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'
-      error stop 1
+      call MI2_Abort ()
     endif
     if (present(quiet)) then
       if (quiet) return

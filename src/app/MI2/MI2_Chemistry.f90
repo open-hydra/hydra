@@ -8,6 +8,7 @@
 !  This module reads the reactions a solver's materials use, its records, into one table per solver (chemIGLOO,
 !  chemICE) and holds each material's enthalpy-datum offset. Built at setup, read-only after.
 module hydraMI2_Chemistry
+  use hydraMI2_MPI, only: MI2_Stop_All
   use iso_fortran_env, only: R8 => real64
 
   implicit none
@@ -117,7 +118,7 @@ contains
           inquire(file='INPUT/'//trim(prefix)//'products.txt', exist=exists)
           if (exists) write(*,'(A)') '        INPUT/'//trim(prefix)//'products.txt is of an earlier ATLAS: '// &
             'the coupling file replaces it'
-          error stop 1
+          call MI2_Stop_All ()
         endif
       enddo
       return
@@ -417,7 +418,7 @@ contains
       write(*,'(A)') E_//trim(fname)//' has no '//what//' reaction for the '//trim(SOLVER(which))//' material '// &
         trim(t%mat(mm)%name)//', which needs one: give its reaction (particle-mechanism) or its vapour (psat-vapour) '// &
         'in its [GPB-Phase*] section and run ATLAS GPB again'
-      error stop 1
+      call MI2_Stop_All ()
     end subroutine Missing
 
     !> Stops on the line being read.
@@ -431,7 +432,7 @@ contains
     subroutine Bad_File ( what )
       character(len=*), intent(in) :: what
       write(*,'(A)') E_//trim(fname)//' '//what//': run ATLAS GPB again'
-      error stop 1
+      call MI2_Stop_All ()
     end subroutine Bad_File
 
   end subroutine Load_Chemistry
