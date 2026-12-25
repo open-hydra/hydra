@@ -35,7 +35,7 @@
 !  Rates are per second. A channel with an ICE end needs a steady MOSE or ICE (the coupler's rates: a converged field
 !  holds per unit time); gas -> IGLOO runs time-accurate too, as IGLOO's own sources do.
 module hydraMI2_Law_Channels
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block
   use iso_fortran_env, only: R8 => real64
   use hydraMI2_Laws,   only: law_t, law_cell_t
 
@@ -145,8 +145,9 @@ contains
     allocate(volFine(size(MOSE_domain%blk)))
     do b = 1, size(MOSE_domain%blk)
       associate (d => MOSE_domain%blk(b)%dim)
-      allocate(volFine(b)%g(1, d(1), d(2), d(3)))
-      volFine(b)%g(1,:,:,:) = MOSE_domain%blk(b)%vol(1:d(1), 1:d(2), 1:d(3))
+      allocate(volFine(b)%g(1, d(1), d(2), d(3)), source=0._R8)
+      ! the volume of the blocks this rank owns (MOSE frees that of the others on every rank but 0)
+      if (is_local_block(b)) volFine(b)%g(1,:,:,:) = MOSE_domain%blk(b)%vol(1:d(1), 1:d(2), 1:d(3))
       end associate
     enddo
     h = File_Digest( 'input.ini' )
@@ -422,6 +423,7 @@ contains
       associate (c => ch(n))
       c%short = 0._R8
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
         c%ask(b)%g = 0._R8
         if (.not. Lagged(c)) then
           c%blk(b)%g = 0._R8
@@ -506,6 +508,7 @@ contains
 
     do n = 1, size(donor)
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
         associate (f => donor(n)%blk(b)%g)
         r = [size(f, 2), size(f, 3), size(f, 4)] / MOSE_domain%blk(b)%dim(1:3)
         do k = 1, size(f, 4)
@@ -785,6 +788,7 @@ contains
 
     do n = 1, size(donor)
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
         r = [size(volFine(b)%g, 2), size(volFine(b)%g, 3), size(volFine(b)%g, 4)] / MOSE_domain%blk(b)%dim(1:3)
         !$OMP DO COLLAPSE(3) PRIVATE(i,j,k,q,kind,lo,hi,take,held,f)
         do k = 1, MOSE_domain%blk(b)%dim(3)
@@ -967,6 +971,7 @@ contains
 
     do n = 1, size(ch)
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
         if (MOSE_domain%mg_level == 1) then
           !$OMP DO COLLAPSE(3) PRIVATE(i,j,k,f)
           do k = 1, MOSE_domain%blk(b)%dim(3)

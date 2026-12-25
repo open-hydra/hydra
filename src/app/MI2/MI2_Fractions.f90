@@ -9,7 +9,7 @@
 !  several species needs oxidiser lines, and combustion = direct turns the material into one gas species and consumes
 !  none.
 module hydraMI2_Fractions
-  use hydraMI2_MPI, only: MI2_Stop_All
+  use hydraMI2_MPI, only: MI2_Stop_All, is_local_block
   use iso_fortran_env, only: R8 => real64
 
   implicit none
@@ -132,6 +132,7 @@ contains
     if (.not. allocated(fracICE)) return
     if (all(fracICE(:)%kind == F_NONE)) return
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
       !$OMP PARALLEL DO COLLAPSE(3) DEFAULT(SHARED) PRIVATE(i,j,k,m)
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)

@@ -21,7 +21,7 @@
 !  (Fill_Finest_Grid), and that level takes what they hand the gas restricted to it: the cell kernels' rates summed over
 !  each coarse cell's sub-cells (Before_MOSE_Iteration).
 module hydraMI2_Mod_Coupling
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block
   use iso_fortran_env,   only: R8 => real64
   use hydraMI2_Channels, only: channel_t
   use IGLOO_data_block,  only: obj_eulerblock
@@ -803,6 +803,7 @@ contains
     real(R8) :: rhoi(nsc), vel(3), rho, R, gam, T, mu, kappa
 
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
       !$OMP PARALLEL DO COLLAPSE(3) DEFAULT(SHARED) PRIVATE(rhoi,vel,rho,kappa,mu,R,gam,T,i,j,k)
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
@@ -965,6 +966,7 @@ contains
     nshare = count([(Consumes_Gas(mat_of(g)), g = 1, ngroups)])
 
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
       do g = 1, ngroups
 
         imat     = mat_of(g)
@@ -1445,6 +1447,7 @@ contains
       write(ie,'(A,I0,A)') 'source(', nbase(g)-1, ')'
       peak = 0._R8
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
         if (.not. allocated(ICE_domain%blk(b)%cond_phase(g)%source)) cycle
         i = MOSE_domain%blk(b)%dim(1); j = MOSE_domain%blk(b)%dim(2); k = MOSE_domain%blk(b)%dim(3)
         associate ( s => ICE_domain%blk(b)%cond_phase(g)%source )
@@ -1793,6 +1796,7 @@ contains
     integer :: b, g, i, j, k
 
     do b = 1, ICE_domain%nb
+      if (.not. is_local_block(b)) cycle
       do g = 1, ngroups
         do k = 1, ICE_domain%blk(b)%dim(3)
         do j = 1, ICE_domain%blk(b)%dim(2)
@@ -1833,6 +1837,7 @@ contains
       enddo
     endif
     do b = 1, ICE_domain%nb
+      if (.not. is_local_block(b)) cycle
       do g = 1, ngroups
         ns = size(ICE_domain%blk(b)%cond_phase(g)%source, 1)
         do k = 1, ICE_domain%blk(b)%dim(3)
@@ -1868,6 +1873,7 @@ contains
     do g = 1, ngroups
       if (meanSteps > 1) then
         do b = 1, ICE_domain%nb
+          if (.not. is_local_block(b)) cycle
           ns = size(ICE_domain%blk(b)%cond_phase(g)%source, 1)
           do k = 1, ICE_domain%blk(b)%dim(3)
           do j = 1, ICE_domain%blk(b)%dim(2)

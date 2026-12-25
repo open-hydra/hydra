@@ -7,6 +7,7 @@
 !  What a solver hands the gas is summed by hydraMI2_Mod_Coupling (IGLOO_Handed, ICE_Handed, Removals_Handed),
 !  from the same cell kernels the injection applies.
 module hydraMI2_Report
+  use hydraMI2_MPI, only: is_local_block
   use iso_fortran_env,       only: R8 => real64
   use hydraMI2_Mod_Coupling, only: handed_t
 
@@ -337,6 +338,7 @@ contains
       ! the range of ICE's relaxation time over the interior cells and the families
       tau = [huge(1._R8), -huge(1._R8)]
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
         n = MOSE_domain%blk(b)%dim(1:3)
         do g = 1, ngroups
           associate ( t => ICE_simulation%domain(1)%blk(b)%cond_phase(g)%tau(1:n(1),1:n(2),1:n(3)) )
