@@ -116,13 +116,14 @@ def half_unit(tok):
 
 
 #: IGLOO's population layouts: per version the bytes of a slot and what follows the slots (1: nothing; 2: the wall
-#  window; 3: a slot carries its birth record too, iInj(1:4) and fInj, and the injection sites follow)
-POP_LAYOUT = {1: (124, b''), 2: (124, b'IGLOOWIN'), 3: (144, b'IGLOOINJ')}
+#  window; 3: a slot carries its birth record too, iInj(1:4) and fInj, and the injection sites follow; 4: 64-bit IDs
+#  and last IDs, and after the material count a parts word that says what follows, bit 1 the sites, bit 2 the window)
+POP_LAYOUT = {1: (124, b''), 2: (124, b'IGLOOWIN'), 3: (144, b'IGLOOINJ'), 4: (148, None)}
 
 
 def population(path):
     """The binary population file: (time, [(group, ID, x, y, z, slot time)] of the slots in flight, in slot order).
-    Layout versions 1, 2 and 3; the sections after the slots are not read."""
+    Layout versions 1 to 4; the sections after the slots are not read."""
     b = open(path, 'rb').read()
     if b[:8] != b'IGLOOPOP':
         m.die('%s: no IGLOOPOP magic' % path)
@@ -136,20 +137,27 @@ def population(path):
     o += 8
     nmat, = struct.unpack_from('<i', b, o)
     o += 4
-    live = []
-    for _ in range(nmat):
-        n, = struct.unpack_from('<i', b, o)
-        o += 4 + n
-        ng, = struct.unpack_from('<i', b, o)
+    if ver == 4:
+        parts, = struct.unpack_from('<i', b, o)
         o += 4
-        for g in range(1, ng + 1):
-            _, ns = struct.unpack_from('<ii', b, o)
-            o += 8
-            for _ in range(ns):
-                v = struct.unpack_from('<5iq12d', b, o)
-                o += size
-                if v[6] >= 0.0:
-                    live.append((g, v[0], v[11], v[12], v[13], v[6]))
+        after = b'IGLOOINJ' if parts & 1 else b'IGLOOWIN' if parts & 2 else b''
+    live = []
+    try:
+        for _ in range(nmat):
+            n, = struct.unpack_from('<i', b, o)
+            o += 4 + n
+            ng, = struct.unpack_from('<i', b, o)
+            o += 4
+            for g in range(1, ng + 1):
+                _, ns = struct.unpack_from('<qi' if ver == 4 else '<ii', b, o)
+                o += 12 if ver == 4 else 8
+                for _ in range(ns):
+                    v = struct.unpack_from('<q4iq12d' if ver == 4 else '<5iq12d', b, o)
+                    o += size
+                    if v[6] >= 0.0:
+                        live.append((g, v[0], v[11], v[12], v[13], v[6]))
+    except struct.error:
+        m.die('%s: version %d, the file ends inside its slots (not that layout)' % (path, ver))
     if after and b[o:o + len(after)] != after:
         m.die('%s: version %d, no %s after the slots' % (path, ver, after.decode()))
     if not after and o != len(b):
