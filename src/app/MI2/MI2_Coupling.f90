@@ -839,7 +839,8 @@ contains
   !> IGLOO's partner gas behind face f of owned block b, layers 1 and 2 (IGLOO set_partner_face): the gas of MOSE's
   !  ghosts of b at the records of the face whose partner block is another rank's (Exchange_MOSE_P_Ghosts filled
   !  them; MOSE's ghost g is the partner's cell g, its last cell for a thinner partner). The face's other cells stay
-  !  zero: IGLOO ignores them. lower:upper = the records of (b, f).
+  !  zero: IGLOO ignores them. A cell IGLOO connects (101, 201) to another rank's block with no such gas record stops
+  !  the run: the two boundary files disagree. lower:upper = the records of (b, f).
   subroutine Hand_Partner_Face ( MOSE_domain, IGLOO, b, f, lower, upper )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: nsc
@@ -850,11 +851,40 @@ contains
     type(obj_IGLOO),        intent(inout) :: IGLOO
     integer,                intent(in)    :: b, f, lower, upper
     real(R8), allocatable :: den(:,:,:), vel(:,:,:), Tf(:,:), muf(:,:), kf(:,:), gf(:,:), Rf(:,:)
+    logical,  allocatable :: got(:,:)
     real(R8) :: rhoi(nsc), u(3), rho
-    integer  :: g, i, m, n, c(3), nm, nn
+    integer  :: g, i, m, n, c(3), nm, nn, nMiss, mn(2)
 
     nm = size(IGLOO%geoblock(b)%face(f)%cell, 1)
     nn = size(IGLOO%geoblock(b)%face(f)%cell, 2)
+    ! the face cells the gas records of another rank's partner reach
+    allocate(got(nm,nn), source=.false.)
+    do i = lower, upper
+      if ( .not. any(MOSE_domain%bc(i)%type == [101, 201]) ) cycle
+      if ( is_local_block(MOSE_domain%bc(i)%bs) ) cycle
+      call IGLOO%geoblock(b)%ijk2fmn ( MOSE_domain%bc(i)%i, MOSE_domain%bc(i)%j, MOSE_domain%bc(i)%k, f, m, n )
+      if (m<=0 .or. n<=0) cycle
+      got(m,n) = .true.
+    enddo
+    nMiss = 0
+    mn = 0
+    do n = 1, nn
+      do m = 1, nm
+        associate ( cell => IGLOO%geoblock(b)%face(f)%cell(m,n) )
+        if ( got(m,n) .or. .not. any(cell%bcdef == [101, 201]) ) cycle
+        if ( cell%connection(1) <= 0 ) cycle
+        if ( is_local_block(cell%connection(1)) ) cycle
+        nMiss = nMiss + 1
+        if ( nMiss == 1 ) mn = [m, n]
+        end associate
+      enddo
+    enddo
+    if ( nMiss > 0 ) then
+      write(*,'(A,I0,A,I0,A,I0,A,I0,1X,I0,A)') E_//'block ', b, ' face ', f, ': ', nMiss, ' cells (the first, face '// &
+        'cell ', mn(1), mn(2), ') that IGLOO''s boundary file connects to another rank''s block have no gas record '// &
+        'connecting them (101, 201): the gas and the particle boundary files disagree'
+      call MI2_Abort ()
+    endif
     allocate(den(nsc,nm,nn), vel(3,nm,nn), source=0._R8)
     allocate(Tf(nm,nn), muf(nm,nn), kf(nm,nn), gf(nm,nn), Rf(nm,nn), source=0._R8)
     do g = 1, 2
