@@ -1,16 +1,5 @@
 # the columns that may hold round-off in the leg of check.sh (rank_compare.py --roundoff, --leg): <legs> | <part> |
 # <column> | spread or - | <reason>. A column the floor runs move by more than 1e-3 of its scale and this list does not
 # name fails; so does a largest over smallest floor difference above 10 where this list says -.
-# Every parcel and drop moves along x and the gas does: the y momentum is zero but for round-off.
-three | gas-field.tec | v | - | the gas's y velocity
-three | gas-residual-history.dat | #4 | - | the residual of the gas's y momentum
-three | part-source.tec | Fy | - | IGLOO's y momentum source
-three | drop-field.tec | v_p1 | - | the drops' y velocity
-three | drop-coupling.tec | S3_p1 | - | ICE's y momentum source
-three | drop-residual-history.dat | #4 | - | the residual of the drops' y momentum
-three | [MI2-report] | [MI2-report] gas-momentum #3 | - | the gas's y momentum, at the step's start
-three | [MI2-report] | [MI2-report] gas-momentum #6 | - | the gas's y momentum, at the step's end
-three | [MI2-report] | [MI2-report] igloo-parcels #4 | - | the parcels' y momentum, at the step's start
-three | [MI2-report] | [MI2-report] igloo-parcels #9 | - | the parcels' y momentum, at the step's end
-three | [MI2-report] | [MI2-report] igloo-to-gas #3 | - | the y momentum IGLOO hands the gas
-three | [MI2-report] | [MI2-report] ice-to-gas #3 | - | the y momentum ICE hands the gas
+# None: the rows move at +40 and -40 m/s along x, their numbers varied by row and block, so the gas and the drops move
+# along y too and no momentum is zero but for round-off.

@@ -4,10 +4,19 @@
 # of this folder is three-exchange cut into four blocks along x (test/MI2/make_blocks.py), the blocks at 400 K and
 # 450 K in turn, with [ICE-Numerics] tau-factor = 1e-3, so that the step of the three (1/dt = 1/(ICE's relaxation step)
 # + 1/(IGLOO's offer), MI2's Both_Step) binds: ICE's relaxation step then comes from the drops' relaxation time in the
-# blocks of each rank, which differs between the 400 K and the 450 K blocks, and every rank must take the least.
+# blocks of each rank, which differs between the 400 K and the 450 K blocks, and every rank must take the least. The
+# parcels (make_blocks.py population, README): one per cell, at 40 m/s along x, the rows alternately along +x and -x,
+# each parcel moved by 0.137 of the cell toward the nearer face y = const and along its motion, N varied by row and
+# block; closed form (README): 80 of the 400 parcels cross a face between blocks, the one cell of each row of a block
+# nearest the face it moves toward, while ICE shares the step.
 # Claims:
 #  run    : each run ends (GAME OVER, no [ERROR]);
 #  rank   : the runs on 2 and 4 ranks say so (MOSE's partition line);
+#  cross  : on one rank, 80 parcels end in another block than they started in, every travel in (1.815, 6.815) mm, for
+#           which one cell of each row of a block crosses (test/MI2/pop_cross.py: the start block from the parcel's x,
+#           the end block from its live slot, the travel from the snapshot);
+#  handed : IGLOO handed at least those 80 parcels from rank to rank (every face between blocks is one between ranks on
+#           2 and 4 ranks): a + b of its last ' [IGLOO] block mode: parcels handed over' line (none: FAIL);
 #  binds  : every step of the one-rank run is below half the median step of the same run at tau-factor 1 (MOSE's
 #           step binds there: three-exchange's README), so the step of the three sets them;
 #  floor  : F > 0, F the floor of the one-rank run and its three twins at tau-factor raised by k, 2k and 3k ulps (the
@@ -29,6 +38,15 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); M2=$(cd "$here/../.." && pwd
 MPIEXEC=${MI2_MPIEXEC:-mpiexec}
 PFILES='(trajectories|outloc|scatter|snapshot|planes|injection)-[^/]*\.dat$'
 clock() { grep '^ \[MI2-report\] cycle ' "$1/run.log"; }
+HANDED=' [IGLOO] block mode: parcels handed over'   # IGLOO: <h> (stages <a>, events <b>, sweeps <c>)
+handed_ab() {  # the last hand-over line of a log: a + b (time-accurate hand-overs); none: -1
+  awk -v h="$HANDED" 'index($0, h) == 1 {n = substr($0, length(h) + 1); gsub(/[(),]/, " ", n); split(n, w, " ");
+    v = w[3] + w[5]} END {print (v == "" ? -1 : v)}' "$1"
+}
+field() { echo "$1" | tr ' ' '\n' | awk -F= -v k="$2" '$1 == k {print $2}'; }    # field <CROSS line> <key>
+within() { echo "$1" | awk -v lo="$2" -v hi="$3" '{for (i = 1; i <= NF; i++) if ($i ~ /^(up|down)=/) {
+  a = substr($i, index($i, "=") + 1); b = $(i + 1); if (a == "-") continue; if (!(a + 0 > lo && b + 0 < hi)) bad = 1}}
+  END {exit bad}'; }
 IGLOO_RC=${IGLOO_TOOLS:-$H/src/lib/IGLOO/tests/tools}/rank_compare.py
 command -v "$MPIEXEC" > /dev/null || { ko "no $MPIEXEC on PATH: load the MPI environment"; finish; }
 [ -f "$IGLOO_RC" ] || { ko "no $IGLOO_RC: IGLOO 2.4 or later (IGLOO_TOOLS)"; finish; }
@@ -49,6 +67,9 @@ steps() {  # the steps t1 - t0 of a run's [MI2-report] step lines
   awk '$2 == "cycle" && $4 == "step" {print $9 - $7}' "$1/run.log"
 }
 leg r1 1
+c=$(python3 -B "$M2/pop_cross.py" "$run/r1" "$(dirname "$IGLOO_RC")"); nc=$(field "$c" n); echo "      r1: $c"
+expect "cross  r1: 80 of the 400 parcels end in another block than they started in, every travel in (0.001815, \
+0.006815) m ($nc)" eval "[ '$nc' = 80 ] && [ '$(field "$c" live)' = 400 ] && within '$c' 0.001815 0.006815"
 leg r1t 1 tau1
 expect "binds  : every step of r1 below half the median step of r1t" awk -v s="$(steps "$run/r1t" | sort -g | \
   awk '{v[NR] = $1} END {print v[int((NR + 1) / 2)]}')" \
@@ -73,6 +94,9 @@ expect "floor  : tau-factor + $k, $((2 * k)), $((3 * k)) ulps reach a resolved o
 for r in 2 4; do
   leg r$r $r
   expect "rank   r$r: MOSE's partition over $r ranks" grep -q "MPI partition: 4 blocks over $r ranks" "$run/r$r/run.log"
+  ab=$(handed_ab "$run/r$r/run.log")
+  expect "handed r$r: at least the $nc crossings of r1 handed over at stages and events (a + b = $ab)" \
+    eval "[ '${nc:-0}' -gt 0 ] && [ '$ab' -ge '$nc' ]"
   expect "near   r$r ~ r1: OUTPUT/, [MI2-report] and the balances under the floor of r1 and its three twins" \
     python3 "$M2/rank_compare.py" "$run/r1" "$run/r$r" 10 --floor "$floors" --skip "$PFILES|\\.bin\$" \
       --expect "$here/rank-files.txt" --roundoff "$here/roundoff.txt" --leg three
