@@ -213,13 +213,6 @@ contains
     ! the gas phase and the species a burnt mass becomes are the coupler's
     ICE_gas_by_coupler = hydra_MI2_obj%run_ICE
 
-    ! >>> interim: IGLOO on more than one rank, until IGLOO takes MOSE's partition of the blocks
-    if ( hydra_MI2_obj%run_IGLOO .and. mpi_size_ > 1 ) then
-      write(*,'(A)') ' [ERROR] MI2: IGLOO on more than one MPI rank is not available yet. Run this case on one rank '// &
-        '(mpirun -n 1, or without mpirun)'
-      call MI2_Stop_All()
-    endif
-    ! <<< interim
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
     ! MOSE's coarse levels with a condensed solver on more than one rank: refused
@@ -245,9 +238,18 @@ contains
 
     ! IGLOO%setup includes the reset_state of the first sweep
     if ( hydra_MI2_obj%run_IGLOO ) then
+      ! IGLOO takes MOSE's partition of the blocks (before its set-up)
+      if ( mpi_size_ > 1 ) call IGLOO%set_block_owner( block_owner )
       call Gas_Field_For_IGLOO( MOSE_simulation%domain(1), MOSE_simulation%IOfield(1), gas_for_igloo )
       call IGLOO%setup( gas_for_igloo )
       call Set_IGLOO_Clock( IGLOO_time_accurate(IGLOO) )
+      ! >>> interim: a steady IGLOO on more than one rank, until its sweep runs on the blocks of each rank
+      if ( mpi_size_ > 1 .and. .not. IGLOO_time_accurate(IGLOO) ) then
+        write(*,'(A)') ' [ERROR] MI2: a steady IGLOO ([IGLOO-Numerics] time-accurate = false) on more than one MPI '// &
+          'rank is not available yet: run this case on one rank'
+        call MI2_Stop_All()
+      endif
+      ! <<< interim
       call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )
       ! a restart: a time-accurate IGLOO's population read back, or IGLOO's restart rule
