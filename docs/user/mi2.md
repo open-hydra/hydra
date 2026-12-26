@@ -549,7 +549,8 @@ have): without it the run stops after MOSE's set-up. IGLOO and ICE always see th
 
 Every `[HYDRA-IO] ini-diter` coupling steps (default 1000) the values of the `[HYDRA-*]` keys are read again, so a
 long run can be steered without a restart; the number of values of a list is not. A key the file leaves out keeps
-its value, and a file that cannot be read changes nothing: both without a message. The re-read checks the allowed
+its value, so does a key whose value does not parse, and a file that cannot be read changes nothing: all three
+without a message. The re-read checks the allowed
 values of each scalar key again (a range, or a list of words). `[MI2-Coupling]` is read once, at start. The re-read checks the running cycle and
 the later ones as at set-up; a finished cycle is not checked again.
 

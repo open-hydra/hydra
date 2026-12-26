@@ -91,8 +91,8 @@ contains
     text = ''
     if (mpi_is_root) then
       call source%read_file(file='input.ini', iostat=err)
-      ! a file that cannot be read is parsed as an empty one: no value changes (a key the text leaves out keeps
-      ! its value)
+      ! a file that cannot be read is parsed as an empty one: no value changes (a key the text leaves out, or
+      ! whose value does not parse, keeps its value)
       if (err <= 0) text = source%chars()
     endif
     call Bcast_Text( text, 0 )
