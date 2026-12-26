@@ -43,6 +43,13 @@ contains
       !$omp private (FUSS_new_flux, P_con, A_con, Teff_con)
       do k = 1, n_own
         i   = own(k)
+        ! A coupled ablating wall (307) sets its own wall flux (FUSS's surface energy
+        ! balance, hydraMF_Lib_Ablation): no conduction kernel, and a zero reverse flux,
+        ! since the exchange sends new_flux_arr for every entry.
+        if (FUSS_domain % bc(i) % type == 307) then
+          new_flux_arr(i) = 0d0
+          cycle
+        end if
         Bm  = FUSS_domain % bc(i) % b
         Im  = FUSS_domain % bc(i) % i
         Jm  = FUSS_domain % bc(i) % j
@@ -65,9 +72,10 @@ contains
         ! k_fluid_wall: total fluid conductivity k_l+k_t on this face, mirrored from
         ! the MOSE side so that both solvers build the same interface temperature.
         call FUSS_BC_Coupled_Wall_Temperature( Im, Jm, Km, Fm, FUSS_domain % blk(Bm), &
-                                    P_con, FUSS_domain%bc(i)%Tg(1), A_con, Teff_con, FUSS_new_flux, &
+                                    P_con, FUSS_domain%bcv(FUSS_domain%bc(i)%val)%Tg(1), A_con, Teff_con, FUSS_new_flux, &
                                     k_fluid_wall = get_k_wall_FUSS(level, i) )
-        FUSS_domain % bc(i) % ext_flux = FUSS_domain % bc(i) % ext_flux + 0.5d0 * FUSS_new_flux
+        FUSS_domain % bcv(FUSS_domain % bc(i) % val) % ext_flux = FUSS_domain % bcv(FUSS_domain % bc(i) % val) % ext_flux &
+                                                                + 0.5d0 * FUSS_new_flux
         new_flux_arr(i) = FUSS_new_flux
 
         ! Apply reverse flux into the partner MOSE bc when partner is local.
@@ -137,6 +145,15 @@ contains
       !$omp private (MOSE_new_flux, matID_con, A_con, Teff_con, k_fluid_wall_new)
       do k = 1, n_own
         i   = own(k)
+        ! The partner of a coupled ablating wall (FUSS 307) blows (MOSE's own 103 branch,
+        ! from the values hydraMF_Lib_Ablation hands it): no conduction kernel here.
+        j = partner_of_MOSE_bc(level, i)
+        if (j > 0) then
+          if (FUSS_domain % bc(j) % type == 307) then
+            new_flux_np_arr(i) = 0d0
+            cycle
+          end if
+        end if
         Bm  = MOSE_domain % bc(i) % b
         Im  = MOSE_domain % bc(i) % i
         Jm  = MOSE_domain % bc(i) % j
@@ -175,11 +192,11 @@ contains
           fuss_bm = FUSS_domain%bc(j)%b
           if (.not. allocated(FUSS_block_owner) .or. &
               FUSS_block_owner(fuss_bm) == mpi_rank_) then
-            FUSS_domain%bc(j)%ext_flux = FUSS_domain%bc(j)%ext_flux &
+            FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux = FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux &
                                        - 0.5d0 * MOSE_new_flux(np)
           end if
 #else
-          FUSS_domain%bc(j)%ext_flux = FUSS_domain%bc(j)%ext_flux &
+          FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux = FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux &
                                      - 0.5d0 * MOSE_new_flux(np)
 #endif
         end if

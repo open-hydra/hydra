@@ -16,6 +16,9 @@
 !>       Pg(1, 1..gc_)        [gc_ reals]
 !>       A, Teff              [2 reals, of the FUSS face, computed by the FUSS owner]
 !>       matID(Is,Js,Ks)      [1 real, needed by MOSE wall-T routine]
+!>   - coupled ablating wall (FUSS 307, two directions of its own, hydraMF_Lib_Ablation):
+!>       MOSE -> FUSS: T_w, q_w, p_w of the MOSE partner   [NAB_M2F reals]
+!>       FUSS -> MOSE: T_w, mdot_pg of the 307 face         [NAB_F2M reals]
 !>
 !> The schedule is built once per MG level (both solvers share BC ordering
 !> because both read the same hydra inifile on every rank). Exchanges are
@@ -54,6 +57,8 @@ module hydraMF_Mod_CouplingExchange
   public :: set_partner_half_FUSS, set_partner_half_MOSE
   public :: get_partner_half_FUSS, get_partner_half_MOSE
   public :: set_k_wall_MOSE, get_k_wall_MOSE, get_k_wall_FUSS, sync_k_fluid_wall
+  public :: is_coupled_FUSS
+  public :: exchange_ablation_M2F, exchange_ablation_F2M
 
   ! Reals of the half of the interface balance a partner face sends: A, Teff
   ! (hydraMF_Lib_Metrics). The in-plane gradient is not needed on a conforming face.
@@ -65,6 +70,13 @@ module hydraMF_Mod_CouplingExchange
   integer, parameter :: TAG_RFLUX_F = 7003  ! reverse flux into MOSE%ext_flux(np)
   integer, parameter :: TAG_RFLUX_M = 7004  ! reverse flux into FUSS%ext_flux
   integer, parameter :: TAG_K_FLUID  = 7007  ! k_l+k_t at the coupled wall, MOSE -> FUSS
+  integer, parameter :: TAG_AB_M2F   = 7009  ! coupled ablating wall, partner's wall state MOSE -> FUSS
+  integer, parameter :: TAG_AB_F2M   = 7008  ! coupled ablating wall, what the face emits FUSS -> MOSE
+
+  !> Reals per entry of the coupled ablating wall's two directions (hydraMF_Lib_Ablation):
+  !> T_w, q_w, p_w of the MOSE partner; T_w and mdot_pg of the FUSS 307 face.
+  integer, parameter, public :: NAB_M2F = 3
+  integer, parameter, public :: NAB_F2M = 2
 
   !> Flags "the fluid side has not produced a wall conductivity yet": each wall
   !> routine then falls back to its own local estimate. Negative, so it can never
@@ -190,6 +202,14 @@ module hydraMF_Mod_CouplingExchange
     real(R8), allocatable :: k_fluid_wall_MOSEbc(:)   !< indexed on MOSE%nbound, W/(m K)
     real(R8), allocatable :: k_fluid_wall_FUSSbc(:)   !< indexed on FUSS%nbound, W/(m K)
 
+    ! The coupled ablating wall (FUSS 307, hydraMF_Lib_Ablation): the values the two solvers
+    ! hand each other across a 307 face whose FUSS block and MOSE partner block sit on
+    ! different ranks. Same rank pairing and slot order as F_send/F_recv (a 307 face is a
+    ! FUSS-primary entry like a 103 one), so the groups are copied from them; a 103 entry
+    ! rides along unread. Built only when FUSS's bc.txt has a 307 face.
+    type(dir_t) :: AB_M2F_send, AB_M2F_recv   !< MOSE owner sends the partner's wall state, FUSS owner receives
+    type(dir_t) :: AB_F2M_send, AB_F2M_recv   !< FUSS owner sends what the face emits, MOSE owner receives
+
     logical :: built = .false.
   end type level_sched_t
 
@@ -214,7 +234,7 @@ contains
     ! --- FUSS ---
     n = 0
     do i = 1, FUSS_domain%nbound
-      if (FUSS_domain%bc(i)%type /= 103) cycle
+      if (.not. is_coupled_FUSS(FUSS_domain%bc(i)%type)) cycle
       if (.not. owns_FUSS_primary(FUSS_domain, i)) cycle
       n = n + 1
     end do
@@ -222,7 +242,7 @@ contains
     L%n_own103_F = n
     n = 0
     do i = 1, FUSS_domain%nbound
-      if (FUSS_domain%bc(i)%type /= 103) cycle
+      if (.not. is_coupled_FUSS(FUSS_domain%bc(i)%type)) cycle
       if (.not. owns_FUSS_primary(FUSS_domain, i)) cycle
       n = n + 1
       L%own103_F(n) = i
@@ -314,7 +334,8 @@ contains
 
 
   !---------------------------------------------------------------------------
-  !> Type-103 interface entries whose solid block belongs to this rank.
+  !> Coupled interface entries (is_coupled_FUSS: 103 and the coupled ablating wall 307) whose
+  !> solid block belongs to this rank.
   integer function count_owned_interface(FUSS_domain) result(n)
     implicit none
     type(FUSS_domain_type), intent(in) :: FUSS_domain
@@ -322,7 +343,7 @@ contains
 
     n = 0
     do i = 1, FUSS_domain%nbound
-      if (FUSS_domain%bc(i)%type /= 103) cycle
+      if (.not. is_coupled_FUSS(FUSS_domain%bc(i)%type)) cycle
       if (FUSS_block_owner(FUSS_domain%bc(i)%b) /= mpi_rank_) cycle
       n = n + 1
     end do
@@ -396,7 +417,7 @@ contains
     ! --- PASS 1: count entries per direction ---
     n_F_recv = 0; n_F_send = 0
     do i = 1, FUSS_domain%nbound
-      if (FUSS_domain%bc(i)%type /= 103) cycle
+      if (.not. is_coupled_FUSS(FUSS_domain%bc(i)%type)) cycle
       Bm = FUSS_domain%bc(i)%b
       Bs = FUSS_domain%bc(i)%bs
       fuss_o = FUSS_block_owner(Bm)
@@ -468,6 +489,8 @@ contains
     ! swapped: forward FUSS_recv becomes backward FUSS->MOSE send, etc.
     call build_reverse_flux_schedule(FUSS_domain, MOSE_domain, L)
 
+    if (any(FUSS_domain%bc(1:FUSS_domain%nbound)%type == 307)) call build_ablation_schedule(L)
+
     L%built = .true.
 #endif
   end subroutine build_coupling_schedule
@@ -496,7 +519,7 @@ contains
     type(level_sched_t), intent(inout) :: L
     integer :: i, j
     do i = 1, FUSS_domain%nbound
-      if (FUSS_domain%bc(i)%type /= 103) cycle
+      if (.not. is_coupled_FUSS(FUSS_domain%bc(i)%type)) cycle
       do j = 1, MOSE_domain%nbound
         if (MOSE_domain%bc(j)%type /= 103) cycle
         if (FUSS_domain%bc(i)%bs == MOSE_domain%bc(j)%b  .and. &
@@ -523,7 +546,7 @@ contains
     integer :: nr, ns
     nr = 0; ns = 0
     do i = 1, FUSS_domain%nbound
-      if (FUSS_domain%bc(i)%type /= 103) cycle
+      if (.not. is_coupled_FUSS(FUSS_domain%bc(i)%type)) cycle
       Bm = FUSS_domain%bc(i)%b
       Bs = FUSS_domain%bc(i)%bs
       fuss_o = FUSS_block_owner(Bm)
@@ -654,7 +677,7 @@ contains
     do k = 1, nrm_r
       i = L%M_send_ent(k)%global_bc_idx
       do j = 1, FUSS_domain%nbound
-        if (FUSS_domain%bc(j)%type /= 103) cycle
+        if (.not. is_coupled_FUSS(FUSS_domain%bc(j)%type)) cycle
         if (MOSE_domain%bc(i)%bs == FUSS_domain%bc(j)%b  .and. &
             MOSE_domain%bc(i)%is == FUSS_domain%bc(j)%i  .and. &
             MOSE_domain%bc(i)%js == FUSS_domain%bc(j)%j  .and. &
@@ -667,6 +690,33 @@ contains
     end do
     n = 0  ! silence unused-var warnings in some compilers
   end subroutine build_reverse_flux_schedule
+
+
+  !---------------------------------------------------------------------------
+  !> The coupled ablating wall's two directions (exchange_ablation_M2F/_F2M): the
+  !> forward pairing reused, NAB_M2F reals per entry MOSE -> FUSS, NAB_F2M FUSS -> MOSE.
+  subroutine build_ablation_schedule(L)
+    implicit none
+    type(level_sched_t), intent(inout) :: L
+
+    L%AB_M2F_send%n_entries = L%F_send%n_entries
+    L%AB_M2F_send%payload_per_entry = NAB_M2F
+    L%AB_M2F_recv%n_entries = L%F_recv%n_entries
+    L%AB_M2F_recv%payload_per_entry = NAB_M2F
+    call copy_groups(L%F_send, L%AB_M2F_send)
+    call copy_groups(L%F_recv, L%AB_M2F_recv)
+    call alloc_dir_buf(L%AB_M2F_send)
+    call alloc_dir_buf(L%AB_M2F_recv)
+
+    L%AB_F2M_send%n_entries = L%F_recv%n_entries
+    L%AB_F2M_send%payload_per_entry = NAB_F2M
+    L%AB_F2M_recv%n_entries = L%F_send%n_entries
+    L%AB_F2M_recv%payload_per_entry = NAB_F2M
+    call copy_groups(L%F_recv, L%AB_F2M_send)
+    call copy_groups(L%F_send, L%AB_F2M_recv)
+    call alloc_dir_buf(L%AB_F2M_send)
+    call alloc_dir_buf(L%AB_F2M_recv)
+  end subroutine build_ablation_schedule
 #endif
 
 
@@ -717,7 +767,7 @@ contains
       i = L%F_recv_ent(k)%bc_idx
       off = (k-1)*payload
       do g = 1, gc_
-        FUSS_domain%bc(i)%Tg(g) = L%F_recv%buf(off + g)
+        FUSS_domain%bcv(FUSS_domain%bc(i)%val)%Tg(g) = L%F_recv%buf(off + g)
       end do
       L%half_FUSSbc(:, i)   = L%F_recv%buf(off + gc_ + 1 : off + gc_ + NHALF103)
       L%F_remote_P(1:nsc, i) = L%F_recv%buf(off + gc_ + NHALF103 + 1 : off + gc_ + NHALF103 + nsc)
@@ -1102,7 +1152,7 @@ contains
     do k = 1, L%RF_MOSE_recv%n_entries
       j = L%RF_MOSE_recv_fussbc(k)
       if (j > 0) then
-        FUSS_domain%bc(j)%ext_flux = FUSS_domain%bc(j)%ext_flux &
+        FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux = FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux &
                                    - 0.5d0 * L%RF_MOSE_recv%buf(k)
       end if
     end do
@@ -1118,6 +1168,87 @@ contains
 
 
   !---------------------------------------------------------------------------
+  !> The coupled ablating wall, MOSE -> FUSS: vals(:, i) of a FUSS 307 face i, filled
+  !> by the rank that owns its MOSE partner's block, is copied to the rank that owns
+  !> the face's FUSS block. A face whose two blocks share a rank needs nothing: the
+  !> caller has filled its column already. No-op in serial and on one rank.
+  subroutine exchange_ablation_M2F(vals, level)
+    implicit none
+    real(R8), intent(inout) :: vals(:,:)   !< (NAB_M2F, FUSS%nbound)
+    integer, intent(in) :: level
+#ifdef USE_MPI
+    type(level_sched_t), pointer :: L
+    integer :: k, i
+
+    if (mpi_size_ <= 1) return
+    if (.not. allocated(levels)) return
+    if (level < 1 .or. level > size(levels)) return
+    L => levels(level)
+    if (.not. L%built) return
+    if (L%AB_M2F_send%n_entries == 0 .and. L%AB_M2F_recv%n_entries == 0) return
+
+    call post_recvs(L%AB_M2F_recv, TAG_AB_M2F)
+    ! Slot k of the send side is F_send's entry k: the FUSS bc index it serves
+    do k = 1, L%AB_M2F_send%n_entries
+      i = L%F_send_ent(k)%global_bc_idx
+      L%AB_M2F_send%buf((k-1)*NAB_M2F + 1 : k*NAB_M2F) = vals(1:NAB_M2F, i)
+    end do
+    call post_sends(L%AB_M2F_send, TAG_AB_M2F)
+    call wait_all(L%AB_M2F_recv)
+    do k = 1, L%AB_M2F_recv%n_entries
+      i = L%F_recv_ent(k)%bc_idx
+      vals(1:NAB_M2F, i) = L%AB_M2F_recv%buf((k-1)*NAB_M2F + 1 : k*NAB_M2F)
+    end do
+    call wait_all(L%AB_M2F_send)
+#endif
+    if (.false.) then
+      if (size(vals) < 0) return
+      if (level < 0) return
+    end if
+  end subroutine exchange_ablation_M2F
+
+
+  !---------------------------------------------------------------------------
+  !> The coupled ablating wall, FUSS -> MOSE: vals(:, i) of a FUSS 307 face i, filled
+  !> by the rank that owns the face's FUSS block, is copied to the rank that owns its
+  !> MOSE partner's block (the reverse of exchange_ablation_M2F).
+  subroutine exchange_ablation_F2M(vals, level)
+    implicit none
+    real(R8), intent(inout) :: vals(:,:)   !< (NAB_F2M, FUSS%nbound)
+    integer, intent(in) :: level
+#ifdef USE_MPI
+    type(level_sched_t), pointer :: L
+    integer :: k, i
+
+    if (mpi_size_ <= 1) return
+    if (.not. allocated(levels)) return
+    if (level < 1 .or. level > size(levels)) return
+    L => levels(level)
+    if (.not. L%built) return
+    if (L%AB_F2M_send%n_entries == 0 .and. L%AB_F2M_recv%n_entries == 0) return
+
+    call post_recvs(L%AB_F2M_recv, TAG_AB_F2M)
+    ! Slot k of the send side is F_recv's entry k: the FUSS bc index this rank owns
+    do k = 1, L%AB_F2M_send%n_entries
+      i = L%F_recv_ent(k)%bc_idx
+      L%AB_F2M_send%buf((k-1)*NAB_F2M + 1 : k*NAB_F2M) = vals(1:NAB_F2M, i)
+    end do
+    call post_sends(L%AB_F2M_send, TAG_AB_F2M)
+    call wait_all(L%AB_F2M_recv)
+    do k = 1, L%AB_F2M_recv%n_entries
+      i = L%F_send_ent(k)%global_bc_idx
+      vals(1:NAB_F2M, i) = L%AB_F2M_recv%buf((k-1)*NAB_F2M + 1 : k*NAB_F2M)
+    end do
+    call wait_all(L%AB_F2M_send)
+#endif
+    if (.false.) then
+      if (size(vals) < 0) return
+      if (level < 0) return
+    end if
+  end subroutine exchange_ablation_F2M
+
+
+  !---------------------------------------------------------------------------
   !> Accessors for refactored consumers
   pure function partner_of_FUSS_bc(level, i) result(j)
     integer, intent(in) :: level, i
@@ -1129,6 +1260,16 @@ contains
     if (i < 1 .or. i > size(levels(level)%partner_of_FUSS)) return
     j = levels(level)%partner_of_FUSS(i)
   end function partner_of_FUSS_bc
+
+  !> FUSS faces paired with a MOSE 103 face: the conjugate wall (103) and the coupled
+  !> ablating wall (307). Every FUSS-side pairing and schedule filter uses it, so
+  !> a 307 face gets its partner, its lists and its exchange entries exactly as a 103 face
+  !> does; the MOSE side stays 103. 104 couples through its own segments
+  !> (hydraMF_Lib_Coupling_Segments) and stays out: in the 103 lists it would get a second flux.
+  pure logical function is_coupled_FUSS ( bctype )
+    integer, intent(in) :: bctype
+    is_coupled_FUSS = ( bctype == 103 .or. bctype == 307 )
+  end function is_coupled_FUSS
 
   pure function partner_of_MOSE_bc(level, i) result(j)
     integer, intent(in) :: level, i
@@ -1216,6 +1357,10 @@ contains
     call reset_dir(L%RF_FUSS_recv)
     call reset_dir(L%RF_MOSE_send)
     call reset_dir(L%RF_MOSE_recv)
+    call reset_dir(L%AB_M2F_send)
+    call reset_dir(L%AB_M2F_recv)
+    call reset_dir(L%AB_F2M_send)
+    call reset_dir(L%AB_F2M_recv)
     L%built = .false.
   end subroutine reset_level
 

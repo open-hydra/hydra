@@ -32,6 +32,9 @@ function(add_fortran_executable_from_dirs TARGET_NAME)
 
     # Create the executable
     add_executable(${TARGET_NAME} ${ALL_SRC_FILES})
+    if(HYDRA_EXE_SUFFIX)
+        set_target_properties(${TARGET_NAME} PROPERTIES OUTPUT_NAME ${TARGET_NAME}${HYDRA_EXE_SUFFIX})
+    endif()
 
     # All sources here are Fortran, but TecIO is a C++ archive: without this
     # CMake infers CXX for the link step and the Fortran main is never seen
@@ -77,6 +80,10 @@ endfunction()
 # -------------------------------------------------------------------------------------
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
+# Every build tree writes its executable into <source>/bin: a second tree of the same
+# executable (an MPI build beside the OpenMP one) names it apart, -DHYDRA_EXE_SUFFIX=-mpi
+# giving bin/hydra_MF-mpi, or it overwrites the first tree's bin/hydra_MF
+set(HYDRA_EXE_SUFFIX "" CACHE STRING "Suffix of the executable's name, for a second build tree (e.g. -mpi)")
 
 # hydra-MF
 if(EXE_NAME STREQUAL "MF")

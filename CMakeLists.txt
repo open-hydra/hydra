@@ -114,6 +114,10 @@ set (CMAKE_Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/modules")
 
 set(MASTER "hydra")
 
+# MORPH, FUSS's mesh-motion component: hydra's submodule, which FUSS adds through MORPH_PATH.
+# A cache entry because FUSS declares MORPH_PATH as one, defaulting to its own submodule
+# lib/MORPH, which stays empty in hydra's tree: set first, hydra's path is the one FUSS uses.
+set ( MORPH_PATH "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/MORPH/" CACHE PATH "MORPH source tree (hydra's submodule src/lib/MORPH)")
 # The libraries ORION, OSLO and FLINT and the solvers of this application by release range (cmake/Releases.cmake),
 # each checked out in its folder (lib/<NAME>, src/lib/<NAME>, git-ignored) at the newest release in its range, which
 # deps.lock (local, git-ignored) then records for the next configures. hydra is the top of its build tree: these requirements select the releases, before any

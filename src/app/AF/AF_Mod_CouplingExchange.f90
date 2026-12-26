@@ -717,7 +717,7 @@ contains
       i = L%F_recv_ent(k)%bc_idx
       off = (k-1)*payload
       do g = 1, gc_
-        FUSS_domain%bc(i)%Tg(g) = L%F_recv%buf(off + g)
+        FUSS_domain%bcv(FUSS_domain%bc(i)%val)%Tg(g) = L%F_recv%buf(off + g)
       end do
       L%half_FUSSbc(:, i)   = L%F_recv%buf(off + gc_ + 1 : off + gc_ + NHALF103)
       L%F_remote_P(1:np, i) = L%F_recv%buf(off + gc_ + NHALF103 + 1 : off + gc_ + NHALF103 + np)
@@ -1100,7 +1100,7 @@ contains
     do k = 1, L%RF_ARES_recv%n_entries
       j = L%RF_ARES_recv_fussbc(k)
       if (j > 0) then
-        FUSS_domain%bc(j)%ext_flux = FUSS_domain%bc(j)%ext_flux &
+        FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux = FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux &
                                    - 0.5d0 * L%RF_ARES_recv%buf(k)
       end if
     end do

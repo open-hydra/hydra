@@ -87,7 +87,7 @@ contains
         call timer_coup_end()
       endif
       call timer_fuss_begin()
-      call FUSS_Stage ( FUSS_simulation%domain, k, No_Source )
+      call FUSS_Stage ( FUSS_simulation%domain, k, FUSS_No_Source )
       call timer_fuss_end()
       call timer_fluid_begin()
       call ARES_Stage ( ARES_simulation%domain, k, No_Source )
@@ -102,5 +102,13 @@ contains
 
   subroutine No_Source ()
   end subroutine No_Source
+
+  ! FUSS calls its hook with the domain, through the checked interface
+  ! FUSS_Hook_Interface_m::external_function_if; an argument-less dummy does not match it.
+  subroutine FUSS_No_Source ( domain )
+    use FUSS_Advanced_Types_m, only: FUSS_domain_type
+    implicit none
+    type(FUSS_domain_type), intent(inout) :: domain
+  end subroutine FUSS_No_Source
 
 end module hydraAF_Mod_Stages

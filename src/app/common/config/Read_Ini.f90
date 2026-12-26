@@ -9,6 +9,7 @@ contains
     use hydra_Read_Sim_Param, only: Register_Sim_Param
     use hydra_Read_IO,        only: Register_IO_Fields
     use hydra_Read_Numerics,  only: Register_Numerics
+    use hydra_Read_Ablation,  only: Register_Ablation
     use hydra_Backend_INI,    only: Load_Ini, Scan_Ini
     use hydra_Input_Registry
     implicit none
@@ -35,6 +36,7 @@ contains
     call Register_Sim_Param()
     call Register_IO_Fields()
     call Register_Numerics(nmgl)
+    call Register_Ablation()
 
     ! Registry is built, now load the values from the ini file
     call Load_Ini(fini)

@@ -101,6 +101,13 @@ program hydra_program
   call ARES%setup( ARES_simulation )
   call Check_Shared_Stages()
 
+  ! hydra-AF exchanges the conjugate (103) values only: a coupled ablating wall needs a gas face that blows
+  if ( any ( FUSS_simulation%domain(1)%bc(1:FUSS_simulation%domain(1)%nbound)%type == 307 ) ) then
+    if (mpi_is_root) write(*,'(A)') ' [ERROR] hydra-AF: FUSS BC 307 (coupled ablating wall) is coupled by hydra-MF '// &
+                                    'only (MOSE blows the solid''s gas; ARES has no blowing wall)'
+    error stop 1
+  endif
+
   ! Coupling Initializations
   if (hydra_obj_io%coupling_wall) then
     allocate(IOwall(1:hydra_obj_multigrid%MGL))
@@ -114,6 +121,8 @@ program hydra_program
         extension = '.szplt'
       endif
 
+      ! The columns of the wall file on every rank, the file's patches on root
+      call Set_Wall_Columns()
       if (mpi_is_root) call Initialize_Wall_File( FUSS_simulation%domain(m), ARES_simulation%domain(m), extension, m )
       
       ! Build the cross-solver coupling schedule for this MG level BEFORE any
@@ -227,7 +236,7 @@ program hydra_program
           call timer_coup_end()
         endif
         call timer_fuss_begin()
-        call FUSS%solve( FUSS_simulation, Dummy_Function )
+        call FUSS%solve( FUSS_simulation, FUSS_Dummy_Function )
         if ( FUSS_obj_sim_param%TODO <= 2 ) call FUSS%postprocess( FUSS_simulation )
         call timer_fuss_end()
       endif
@@ -437,5 +446,14 @@ contains
   subroutine Dummy_Function
 
   end subroutine Dummy_Function
+
+  ! FUSS calls its hook once per Runge-Kutta stage with the domain, through the checked
+  ! interface FUSS_Hook_Interface_m::external_function_if; an argument-less dummy does not
+  ! match it.
+  subroutine FUSS_Dummy_Function ( domain )
+    use FUSS_Advanced_Types_m, only: FUSS_domain_type
+    implicit none
+    type(FUSS_domain_type), intent(inout) :: domain
+  end subroutine FUSS_Dummy_Function
 
 end program hydra_program

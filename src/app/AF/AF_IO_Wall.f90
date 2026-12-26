@@ -12,6 +12,19 @@ module hydraAF_IO_Wall
 
 contains
 
+  subroutine Set_Wall_Columns ()
+    !< The columns of the wall file. Every rank sets them, as in hydra-MF; root alone builds the
+    !< file (Initialize_Wall_File). The wall reduction (Extract_Properties_From_BC) does not read
+    !< them: its widths are fixed (Tw qw from FUSS, the seven columns from ARES).
+    implicit none
+
+    hydra_obj_io%Onwall = 7
+    hydra_obj_io%Owallnames = '"y+" "tauX" "tauY" "tauZ" "pw" "Tw" "qw"'
+
+  end subroutine Set_Wall_Columns
+
+
+
   subroutine Initialize_Wall_File ( FUSS_domain, ARES_domain, extension, level )
     use ARES_Advanced_Types_m
     use FUSS_Advanced_Types_m
@@ -25,8 +38,6 @@ contains
     integer :: b, f, bb, i, j, k
 
     IOwall%tec%extension = extension
-    hydra_obj_io%Onwall = 7
-    hydra_obj_io%Owallnames = '"y+" "tauX" "tauY" "tauZ" "pw" "Tw" "qw"'
 
     allocate(IOwall(level)%block(1:count(FUSS_obj_io_bc%coupling_flag)+count(ARES_obj_io_bc%coupling_flag)))
 
@@ -296,7 +307,7 @@ contains
               ! that were actually applied.
               call get_partner_half_FUSS(level, i, A_con, Teff_con)
               call FUSS_BC_Coupled_Wall_Temperature( Im, Jm, Km, Fm, FUSS_domain % blk(Bm), &
-                                          P_con, FUSS_domain%bc(i)%Tg(1), A_con, Teff_con, &
+                                          P_con, FUSS_domain%bcv(FUSS_domain%bc(i)%val)%Tg(1), A_con, Teff_con, &
                                           FUSS_new_flux, Ovar(6:7), &
                                           k_fluid_wall = get_k_wall_FUSS(level, i) )
            
