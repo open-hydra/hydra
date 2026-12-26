@@ -8,7 +8,7 @@
 !  nothing, and the stops end the run as error stop 1 did.
 module hydraMI2_MPI
 #ifdef USE_MPI
-  use mpi
+  use mpi_f08
 #endif
   use iso_fortran_env, only: R8 => real64, int64, output_unit, error_unit
   use MOSE_Mod_MPI,    only: mpi_rank_, mpi_size_, mpi_is_root, block_owner, is_local_block
