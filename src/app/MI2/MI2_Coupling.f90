@@ -943,6 +943,7 @@ contains
     if (chemIGLOO%active) nCons = max(1, count([(IGLOO_Consumes(m), m = 1, size(chemIGLOO%mat))]))
 
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
 
       !$OMP DO COLLAPSE(3) PRIVATE(res,sources,datum,rhoi,rho,u,T,R,gam,kappa,mu,i,j,k,m,vE)
       do k = 1, MOSE_domain%blk(b)%dim(3)
@@ -1489,6 +1490,7 @@ contains
     integer :: b, m, i, j, k, n(3)
 
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
       n = MOSE_domain%blk(b)%dim(1:3)
       if (eulerian) then
         do m = 1, nfam
@@ -1637,7 +1639,12 @@ contains
 
     if (chemIGLOO%active) allocate(h%mass(nsc), source=0._R8)
     do b = 1, size(MOSE_domain%blk)
-      if (.not. allocated(IGLOO%source(b)%sourceMom)) cycle
+      if (.not. is_local_block(b)) cycle
+      call Take_Handed( b, h )
+      if (.not. allocated(IGLOO%source(b)%sourceMom)) then
+        call Pass_Handed( b, h )
+        cycle
+      endif
       call Cells( MOSE_domain%blk(b)%dim, w )
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
@@ -1647,7 +1654,9 @@ contains
         w(1:np,i,j,k) = r(1:np)
       enddo; enddo; enddo
       call Add_Cells( h, w )
+      call Pass_Handed( b, h )
     enddo
+    call End_Handed( h )
 
   end function IGLOO_Handed
 
