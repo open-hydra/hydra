@@ -15,7 +15,7 @@ several ranks are refused.
 
 | claim | what |
 |---|---|
-| run, rank, same | as `mpi-ice` (`rank_legs` of `test/MI2/checklib.sh`) on 1 and 2 ranks, with the coupling report (`rep-`) and with `[MI2-Coupling] report = false` (`norep-`, compared with `--no-report`) |
+| run, rank, same | as `mpi-ice` (`rank_legs` of `test/MI2/checklib.sh`) on 1 and 2 ranks, with the coupling report (`rep-`, the files and parts of `rank-files.txt`) and with `[MI2-Coupling] report = false` (`norep-`, those of `rank-files-norep.txt`: no report lines) |
 | ice | with ICE (`N-coupling = 1 4`, `MOSE-iter = 0 200`, `ICE-iter = 1 0`: one ICE step, then MOSE alone on the coarse level) the run on 2 ranks is refused after MOSE's set-up (`levels > 1 with ICE or IGLOO on more than one MPI rank`), and on 1 rank it ends |
 
 `MI2_MPIEXEC` names the launcher (default `mpiexec`); one thread per rank unless `OMP_NUM_THREADS` is set.

@@ -12,7 +12,9 @@ MOSE and ICE sharing each time step on 1, 2, 4 and 5 MPI ranks (an MPI build of 
 ## Claims (`check.sh <run-dir> <exe>`)
 
 `run`, `rank` and `same` of `mpi-ice` (`rank_legs` of `test/MI2/checklib.sh`) on 1, 2, 4 and 5 ranks: each run ends,
-each run on several ranks prints MOSE's partition of the four blocks over its ranks, and every file of `OUTPUT/` and
-every `[MI2-report]` line equal those of one rank. The comparison's `TAGS` line names the report labels the deck moves.
+each run on several ranks prints MOSE's partition of the four blocks over its ranks, and every file of `OUTPUT/`,
+every `[MI2-report]` line and the balances of the run (the gas's mass, energy and mean temperature at the end, sums
+over the blocks) equal those of one rank; `rank-files.txt` names the files and parts compared. The comparison's
+`TAGS` line names the report labels the deck moves.
 
 `MI2_MPIEXEC` names the launcher (default `mpiexec`); one thread per rank unless `OMP_NUM_THREADS` is set.

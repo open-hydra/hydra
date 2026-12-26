@@ -21,8 +21,9 @@ inventories), so a sum taken in another order, or a block read on a rank that do
 |---|---|
 | run | each run ends (`GAME OVER`, no `[ERROR]`) |
 | rank | the runs on 2, 4 and 5 ranks say so: MOSE's line `MPI partition: 4 blocks over <r> ranks` (a serial binary under `mpiexec` decomposes nothing); on 5 ranks one rank holds no block |
-| same | every file of `OUTPUT/` and every `[MI2-report]` line on 2, 4 and 5 ranks equal those on one rank byte for byte (`test/MI2/rank_compare.py <r1> <r> 0`: the report lines as text) |
+| same | every file of `OUTPUT/` and every `[MI2-report]` line on 2, 4 and 5 ranks equal those on one rank byte for byte (`test/MI2/rank_compare.py <r1> <r> 0 --expect rank-files.txt`: the report lines as text; each file and part of `run.log` that `rank-files.txt` names must be there, and nothing else) |
 | map | on 2 ranks MOSE's partition (each block in turn, the largest first, to the least loaded rank, the lowest on a tie) puts blocks 1 and 3 on one rank and 2 and 4 on the other, so every face between blocks crosses ranks: the halo line counts 80 connection faces (four faces of 20 cells) |
+| mean | run, rank and same on 1, 2 and 4 ranks for the deck with two ICE steps in cycle 1 (`ICE-iter = 2 0`, the schedule line says `ICE 2`): each block's source of the cycle is the mean of its steps over ICE's time, which the gas keeps through cycle 2 |
 
 `check.sh` uses `rank_legs` of `test/MI2/checklib.sh`. `MI2_MPIEXEC` names the launcher (default `mpiexec`); one thread
 per rank unless `OMP_NUM_THREADS` is set.

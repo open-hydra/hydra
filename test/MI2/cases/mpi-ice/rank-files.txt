@@ -1,0 +1,8 @@
+# what test/MI2/rank_compare.py --expect requires of a rank comparison of this deck (mpi-stops' runs of it included): the files of OUTPUT/, then the parts of
+# run.log ([MI2-report]: the report lines; [end]: the end of run)
+gas-field.tec
+gas-residual-history.dat
+part-coupling.tec
+part-field.tec
+part-residual-history.dat
+[MI2-report]

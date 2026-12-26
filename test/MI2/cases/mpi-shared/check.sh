@@ -4,7 +4,8 @@
 # and burns out, its removals handed to the gas, on mpi-ice's four blocks at 400 K and 450 K (mpi-ice's mesh, boundary
 # and initial files; ice-burnout's input.ini and its phase, coupling and property files; the gas files of the two are
 # the same), MOSE and ICE advancing together as in shared-step's burnout leg (one cycle, one iteration of each per
-# coupling step, to 6 ms, ICE's step at most 10 us). Claims (rank_legs of checklib.sh): run, rank, same, as mpi-ice.
+# coupling step, to 6 ms, ICE's step at most 10 us). Claims (rank_legs of checklib.sh): run, rank, same, as mpi-ice,
+# the balances of the run included (rank-files.txt).
 # MI2_MPIEXEC names the launcher (default mpiexec); one thread per rank unless OMP_NUM_THREADS is set.
 export LC_ALL=C
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
@@ -31,5 +32,5 @@ key "$d" HYDRA-Parameters ICE-iter 1
 key "$d" HYDRA-Parameters time-threshold 6.0e-3
 key "$d" ICE-Numerics dt-max 1.0e-5
 for s in MOSE ICE; do key "$d" $s-IO sol-diter 1000000000; key "$d" $s-IO shell-diter 100; done
-rank_legs '' "$d" 4 2 4 5
+rank_legs '' "$d" 4 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rank-files.txt" 2 4 5
 finish

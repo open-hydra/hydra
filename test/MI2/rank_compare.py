@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""rank_compare.py <run-A> <run-B> <tol> [--measure] [--only REGEX] [--skip REGEX] [--no-report]: one deck on two rank
+"""rank_compare.py <run-A> <run-B> <tol> --expect FILE [--measure] [--only REGEX] [--skip REGEX]: one deck on two rank
 (or thread) counts, or a run and its perturbed twin.
 
-Compares every file of <run-A>/OUTPUT with the file of the same name in <run-B>/OUTPUT, and the [MI2-report] lines of
-the two run.log. tol = 0: byte for byte. tol > 0: the same text with the numbers apart; two numbers agree when
-|a - b| <= tol * S, S the largest |number| of their column: in a Tecplot BLOCK zone a column is one variable of the
-zone (the zone header's I, J, K and VARLOCATION give each variable's count); in any other file it is the position of
-the number in its line (a row file) together with the line's leading words (a report line's label). One PASS/FAIL line
-per file; the last line gives the worst |a - b| / S and where. --measure: print the worst ratio only, judge nothing
-(the floor of a tolerance). --only: the files of OUTPUT/ whose path matches REGEX (re.search) and no others; --skip:
-leave out the files that match REGEX (default: `\\.bin$`; IGLOO's particle files are compared by IGLOO's own tool, the
-check scripts pass their names here), each named on a SKIP line; --no-report: the [MI2-report] lines not compared (a
-deck without the coupling report). At tol 0 the report lines must be equal as text. A TAGS line names the report's
-labels whose numbers are not all zero in <run-A> and those whose numbers all are (what the deck exercises). Exit 1 when
-a file is missing on one side or differs beyond tol, when no file of OUTPUT/ was compared, or when neither run.log
-holds a report line and --no-report is not given."""
+Compares every file of <run-A>/OUTPUT with the file of the same name in <run-B>/OUTPUT, the [MI2-report] lines of the
+two run.log, and their end of run (the counts the coupler prints at the end: [MI2-Channels] limits, the reaction
+guard; and the section "Balances of the run"). tol = 0: byte for byte. tol > 0: the same text with the numbers apart;
+two numbers agree when |a - b| <= tol * S, S the largest |number| of their column: in a Tecplot BLOCK zone a column is
+one variable of the zone (the zone header's I, J, K and VARLOCATION give each variable's count); in any other file it
+is the position of the number in its line (a row file) together with the line's leading words (a report line's label).
+At tol 0 the report lines and the end of run must be equal as text. One PASS/FAIL line per file and per part of
+run.log; the last line gives the worst |a - b| / S and where.
+
+--expect FILE: what the deck must give, one entry per line (# starts a comment): the names of the files of OUTPUT/
+that are compared, [MI2-report] when the report lines are, [end] when the end of run is. An entry missing in either
+run, or a file it names that is skipped, fails; so does a file compared, or a part of run.log present, that FILE does
+not name. The EXPECT line counts them. Required unless --measure.
+--measure: print the worst ratio only, judge nothing (the floor of a tolerance). --only: the files of OUTPUT/ whose
+path matches REGEX (re.search) and no others; --skip: leave out the files that match REGEX (default: `\\.bin$`), each
+named on a SKIP line. A TAGS line names the report's labels whose numbers are not all zero in <run-A> and those whose
+numbers all are (what the deck exercises). Exit 1 on any FAIL."""
 import os
 import re
 import sys
@@ -114,6 +118,38 @@ def report_lines(run):
     return [l for l in open(p, errors='replace').read().split('\n') if '[MI2-report]' in l]
 
 
+END_COUNTS = re.compile(r'^ \[(WARNING\] MI2|MI2\]) (\[MI2-Channels\]: |the reaction guard scaled )')
+RULE = re.compile(r'^\s*=+\s*$')
+
+
+def end_lines(run):
+    """The end of run: the coupler's counts lines, then the section "Balances of the run" to its closing rule."""
+    p = os.path.join(run, 'run.log')
+    if not os.path.isfile(p):
+        return []
+    out, inside, rules = [], False, 0
+    for l in open(p, errors='replace').read().split('\n'):
+        if inside:
+            out.append(l)
+            rules += 1 if RULE.match(l) else 0
+            inside = rules < 2
+        elif END_COUNTS.match(l):
+            out.append(l)
+        elif l.strip() == 'Balances of the run':
+            out.append(l)
+            inside, rules = True, 0
+    return out
+
+
+def read_expect(path):
+    names = []
+    for l in open(path):
+        l = l.split('#', 1)[0].strip()
+        if l:
+            names.append(l)
+    return names
+
+
 def tags(lines):
     """The labels of report lines (the words before the first number) whose numbers are not all zero, and the others."""
     seen, live = [], set()
@@ -141,23 +177,24 @@ def main():
         sys.exit(__doc__)
     A, B, tol, opt = a[0], a[1], float(a[2]), a[3:]
     measure = '--measure' in opt
-    report = '--no-report' not in opt
     only = opt[opt.index('--only') + 1] if '--only' in opt else None
     skip = opt[opt.index('--skip') + 1] if '--skip' in opt else r'\.bin$'
-    if set(opt) - {'--measure', '--no-report', '--only', '--skip', only, skip}:
+    expect = opt[opt.index('--expect') + 1] if '--expect' in opt else None
+    if set(opt) - {'--measure', '--only', '--skip', '--expect', only, skip, expect}:
         sys.exit(__doc__)
+    if expect is None and not measure:
+        sys.exit('rank_compare.py: --expect FILE is required (what the deck must give)\n' + __doc__)
+    want = read_expect(expect) if expect else None
     keep = lambda f: (only is None or re.search(only, f)) and not re.search(skip, f)
-    for f in sorted(set(files(A)) | set(files(B))):
-        if (only is None or re.search(only, f)) and re.search(skip, f):
-            print('SKIP  %s: matches --skip %s' % (f, skip))
-    fa, fb = [f for f in files(A) if keep(f)], [f for f in files(B) if keep(f)]
-    if only and not fa and not fb:
-        print('FAIL  --only %s: no file of OUTPUT/ matches' % only)
-        sys.exit(1)
+    fa_all, fb_all = files(A), files(B)
+    skipped = [f for f in sorted(set(fa_all) | set(fb_all)) if not keep(f)]
+    for f in skipped:
+        print('SKIP  %s: %s' % (f, 'matches --skip %s' % skip if re.search(skip, f) else 'outside --only %s' % only))
+    fa, fb = [f for f in fa_all if keep(f)], [f for f in fb_all if keep(f)]
+    bad, worst, where = 0, 0.0, '-'
     if not fa and not fb:
         print('FAIL  no file of OUTPUT/ to compare in either run')
-        sys.exit(1)
-    bad, worst, where = 0, 0.0, '-'
+        bad += 1
     for f in sorted(set(fa) | set(fb)):
         if f not in fa or f not in fb:
             print('FAIL  %s: in one run only' % f)
@@ -181,25 +218,49 @@ def main():
         ok = measure or (tol > 0 and r <= tol)
         print('%s  %s: worst |a-b|/S %.3e (tol %.1e)' % ('PASS' if ok else 'FAIL', f, r, tol))
         bad += 0 if ok else 1
-    ra, rb = (report_lines(A), report_lines(B)) if report else ([], [])
-    if report and not ra and not rb:
-        print('FAIL  run.log: no [MI2-report] line in either run (--no-report for a deck without the report)')
-        bad += 1
-    elif report:
-        r = 0.0 if ra == rb else ratio(ra, rb)
-        if r is None:
-            print('FAIL  run.log: the [MI2-report] lines differ apart from numbers (%d and %d lines)' % (len(ra), len(rb)))
+    parts = []
+    for name, get in (('[MI2-report]', report_lines), ('[end]', end_lines)):
+        la, lb = get(A), get(B)
+        if not la and not lb:
+            continue
+        parts.append(name)
+        if not la or not lb:
+            print('FAIL  run.log %s: in one run only (%d and %d lines)' % (name, len(la), len(lb)))
             bad += 1
-        else:
-            if r > worst:
-                worst, where = r, 'run.log [MI2-report]'
-            # at tol 0 the lines as text: -0.0 against 0.0, or another exponent width, differ
-            ok = measure or ra == rb or (tol > 0 and r <= tol)
-            print('%s  run.log: %d [MI2-report] lines, %s, worst |a-b|/S %.3e'
-                  % ('PASS' if ok else 'FAIL', len(ra), 'equal as text' if ra == rb else 'not equal as text', r))
-            bad += 0 if ok else 1
-        live, dead = tags(ra)
-        print('TAGS  non-zero: %s; all zero: %s' % (' '.join(live) or '-', ' '.join(dead) or '-'))
+            continue
+        r = 0.0 if la == lb else ratio(la, lb)
+        if r is None:
+            print('FAIL  run.log %s: the lines differ apart from numbers (%d and %d lines)' % (name, len(la), len(lb)))
+            bad += 1
+            continue
+        if r > worst:
+            worst, where = r, 'run.log ' + name
+        # at tol 0 the lines as text: -0.0 against 0.0, or another exponent width, differ
+        ok = measure or la == lb or (tol > 0 and r <= tol)
+        print('%s  run.log %s: %d lines, %s, worst |a-b|/S %.3e'
+              % ('PASS' if ok else 'FAIL', name, len(la), 'equal as text' if la == lb else 'not equal as text', r))
+        bad += 0 if ok else 1
+        if name == '[MI2-report]':
+            live, dead = tags(la)
+            print('TAGS  non-zero: %s; all zero: %s' % (' '.join(live) or '-', ' '.join(dead) or '-'))
+    if want is not None:
+        got = (set(fa) & set(fb)) | set(parts)
+        miss = [w for w in want if w not in got]
+        extra = sorted((set(fa) | set(fb) | set(parts)) - set(want))
+        for w in miss:
+            if w in skipped:
+                why = 'skipped'
+            elif w.startswith('['):
+                why = 'in neither run.log'
+            else:
+                why = 'not in OUTPUT/ of ' + ' and '.join(n for n, fs in (('A', fa_all), ('B', fb_all)) if w not in fs)
+            print('FAIL  expected %s: %s' % (w, why))
+        for x in extra:
+            print('FAIL  %s: compared, and not in %s' % (x, expect))
+        bad += len(miss) + len(extra)
+        print('%s  EXPECT %d entries of %s: %d compared, %d missing, %d not expected, %d skipped'
+              % ('PASS' if not miss and not extra else 'FAIL', len(want), os.path.basename(expect),
+                 len(want) - len(miss), len(miss), len(extra), len(skipped)))
     print('worst %.3e in %s' % (worst, where))
     sys.exit(0 if measure or bad == 0 else 1)
 
