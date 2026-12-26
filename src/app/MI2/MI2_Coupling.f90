@@ -21,7 +21,8 @@
 !  (Fill_Finest_Grid), and that level takes what they hand the gas restricted to it: the cell kernels' rates summed over
 !  each coarse cell's sub-cells (Before_MOSE_Iteration).
 module hydraMI2_Mod_Coupling
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block, mpi_size_, Global_Max, Chain_Take, Chain_Pass, Chain_End
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block, mpi_size_, Global_Max, Global_Sum_I, Chain_Take, &
+                          Chain_Pass, Chain_End, Mesh_Carrier
   use iso_fortran_env,   only: R8 => real64
   use hydraMI2_Channels, only: channel_t
   use IGLOO_data_block,  only: obj_eulerblock
@@ -605,7 +606,7 @@ contains
   subroutine Gas_Field_For_IGLOO ( MOSE_domain, MOSE_IOfield, gas_for_igloo )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: nsc
-    use Lib_ORION_data,        only: orion_data, copyORION
+    use Lib_ORION_data,        only: orion_data
     implicit none
     type(MOSE_domain_type), intent(in)  :: MOSE_domain
     type(orion_data),       intent(in)  :: MOSE_IOfield
@@ -613,8 +614,8 @@ contains
     integer  :: b, i, j, k, v, nv
     real(R8) :: rhoi(nsc), vel(3), rho, R, gam, T, mu, kappa
 
-    ! start from MOSE's field: mesh, block names and format options
-    call copyORION ( MOSE_IOfield, gas_for_igloo )
+    ! MOSE's blocks with the mesh of every block (rank 0's: Mesh_Carrier), names and format options
+    call Mesh_Carrier ( MOSE_IOfield, gas_for_igloo )
 
     nv = nsc + 8   ! rho(1..nsc), u, v, w, T, mil, kl, gam, R
 
@@ -629,7 +630,9 @@ contains
     do b = 1, size(MOSE_domain%blk)
       if (allocated(gas_for_igloo%block(b)%vars)) deallocate(gas_for_igloo%block(b)%vars)
       allocate(gas_for_igloo%block(b)%vars(1:nv, 1:MOSE_domain%blk(b)%dim(1), 1:MOSE_domain%blk(b)%dim(2), &
-                                                 1:MOSE_domain%blk(b)%dim(3)))
+                                                 1:MOSE_domain%blk(b)%dim(3)), source=0._R8)
+      ! the gas of the blocks of another rank is zero (never NaN: a zero weight times it must stay zero)
+      if (.not. is_local_block(b)) cycle
 
       !$OMP PARALLEL DO COLLAPSE(3) DEFAULT(SHARED) PRIVATE(rhoi,vel,rho,kappa,mu,R,gam,T,i,j,k)
       do k = 1, MOSE_domain%blk(b)%dim(3)
