@@ -31,16 +31,24 @@ cloned over SSH: the build needs access to it.
 
 ### MPI ranks
 
-`figaro build hydra-MI2 --compilers=intel --use-openmp --use-mpi` builds an executable that runs MOSE and ICE on MPI
-ranks, each rank with its OpenMP threads: in the case directory, after `filelist.txt` (see [Run](#run)),
-`mpirun -n <r> <path>/hydra_MI2`. Both solvers take MOSE's partition of the blocks, a block whole on one rank: ranks
-beyond the number of blocks have no work. The coupler's sums over the blocks run in block order, so the results do
-not depend on the number of ranks. Rank 0 writes the log of the run; the other ranks write their output, their errors
-included, to `MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
+`figaro build hydra-MI2 --compilers=intel --use-openmp --use-mpi` builds an executable that runs MOSE, ICE and a
+time-accurate IGLOO (`[IGLOO-Numerics] time-accurate = true`) on MPI ranks, each rank with its OpenMP threads: in the
+case directory, after `filelist.txt` (see [Run](#run)), `mpirun -n <r> <path>/hydra_MI2`. The three take MOSE's
+partition of the blocks, a block whole on one rank: ranks beyond the number of blocks have no work. Each rank's IGLOO
+integrates the parcels in the cells of its blocks and hands a parcel on to the rank of the block it enters; the gas
+behind a face between two ranks' blocks reaches it from MOSE's ghost cells. IGLOO's files are written under the names of
+a run on one rank. The coupler's sums over the blocks run in block order, so a run of MOSE and ICE does not depend on
+the number of ranks; IGLOO adds the sums of its ranks in rank order, so with one thread per rank a run on a given number
+of ranks repeats bit for bit (IGLOO's threads add a cell's deposits in no fixed order). A coupled run on ranks is not
+bit-identical to one rank when parcels share cells: the deposits of several parcels in one cell are summed in another
+order on ranks, and from some step on the clock moves by an ulp. IGLOO's totals in the coupling report
+(`[MI2-Coupling] report`) are summed on each rank, then over the ranks, and can differ from one rank's at round-off.
+Rank 0 writes the log of the run; the other ranks write their output, their errors included, to `MI2-rank<r>.log` in the
+case directory, as rank 0's log says at start.
 
-Refused at set-up on more than one rank: IGLOO (`IGLOO-coupling` in `[HYDRA-Parameters]`), which tracks each parcel
-through the whole gas field and runs on one rank only; and MOSE's grid levels (`[MOSE-Multigrid] levels` above 1)
-with ICE or IGLOO. Every rank reads `input.ini`, `filelist.txt`, the phase files and the coupling files at set-up,
+Refused at set-up on more than one rank: a steady IGLOO (`[IGLOO-Numerics] time-accurate = false`), which sweeps
+each parcel through the whole gas field; and MOSE's grid levels (`[MOSE-Multigrid] levels` above 1) with ICE or
+IGLOO. Every rank reads `input.ini`, `filelist.txt`, the phase files and the coupling files at set-up,
 and the ranks stop when they did not all read the same file, naming it; when `input.ini` is read again during the
 run, rank 0 reads it and every rank takes its text. At an ICE restart the
 ranks read ICE's hand-off back together, or all go without it.
