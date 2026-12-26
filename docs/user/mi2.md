@@ -40,8 +40,9 @@ included, to `MI2-rank<r>.log` in the case directory, as rank 0's log says at st
 
 Refused at set-up on more than one rank: IGLOO (`IGLOO-coupling` in `[HYDRA-Parameters]`), which tracks each parcel
 through the whole gas field and runs on one rank only; and MOSE's grid levels (`[MOSE-Multigrid] levels` above 1)
-with ICE or IGLOO. Every rank reads `input.ini` at set-up, and the ranks stop when they did not all read the same
-file; when it is read again during the run, rank 0 reads it and every rank takes its text. At an ICE restart the
+with ICE or IGLOO. Every rank reads `input.ini`, `filelist.txt`, the phase files and the coupling files at set-up,
+and the ranks stop when they did not all read the same file, naming it; when `input.ini` is read again during the
+run, rank 0 reads it and every rank takes its text. At an ICE restart the
 ranks read ICE's hand-off back together, or all go without it.
 
 ---
@@ -547,9 +548,9 @@ have): without it the run stops after MOSE's set-up. IGLOO and ICE always see th
 ### Reading `input.ini` again
 
 Every `[HYDRA-IO] ini-diter` coupling steps (default 1000) the values of the `[HYDRA-*]` keys are read again, so a
-long run can be steered without a restart; the number of values of a list is not. The re-read checks the registry
-(required keys and the allowed range of each scalar key): `N-coupling` and `time-accurate` must then be present (`[ERROR] Required parameter not set: <key>`); `FUSS-iter` and
-the multigrid levels are not required. `[MI2-Coupling]` is read once, at start. The re-read checks the running cycle and
+long run can be steered without a restart; the number of values of a list is not. A key the file leaves out keeps
+its value, and a file that cannot be read changes nothing: both without a message. The re-read checks the allowed
+values of each scalar key again (a range, or a list of words). `[MI2-Coupling]` is read once, at start. The re-read checks the running cycle and
 the later ones as at set-up; a finished cycle is not checked again.
 
 ### Restart
