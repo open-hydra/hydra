@@ -679,16 +679,25 @@ contains
     use MOSE_Global_m,         only: nsc, gc, MOSE_phase_prefix
     use IGLOO_module,          only: obj_IGLOO
     implicit none
-    type(MOSE_domain_type), intent(in)    :: MOSE_domain
+    type(MOSE_domain_type), intent(inout) :: MOSE_domain
     type(obj_IGLOO),        intent(inout) :: IGLOO
     integer  :: b, i, j, k, f, m, n, lower, upper, nSum, noFlow, noFace
     real(R8) :: rhoi(nsc), vel(3), rho, R, gam, T, mu, kappa
     real(R8) :: mSum, mdot
+    logical  :: owned
+    integer, allocatable :: rf(:,:)
+
+    ! MOSE's ghosts at the faces with another rank's blocks hold the partners' cells of this state (nothing on one rank)
+    call Exchange_MOSE_P_Ghosts( MOSE_domain )
+    ! the faces of this rank's blocks that IGLOO takes partner gas through (none at gas order 1 or on one rank)
+    rf = IGLOO%rank_faces()
 
     upper = 0
     mdotHanded = 0._R8
     nHanded    = 0
     do b = 1, size(MOSE_domain%blk)
+      owned = is_local_block(b)
+      if ( owned ) call Chain_Take( b, mdotHanded )
 
       associate ( gb => IGLOO%gasblock(b) )
       ! the gasblock, ghost ring included under gas-order = 2, lies within MOSE's ghosted extent
@@ -697,6 +706,7 @@ contains
         call MI2_Abort ()
       endif
 
+      if ( owned ) then
       !$OMP PARALLEL DO COLLAPSE(3) DEFAULT(SHARED) PRIVATE(rhoi,vel,rho,kappa,mu,R,gam,T,i,j,k)
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
@@ -711,6 +721,7 @@ contains
         gb%kl         (      i,j,k) = kappa
       enddo ; enddo ; enddo
       !$OMP END PARALLEL DO
+      endif
       end associate
 
       ! the gas inflow mass flow on the inlet faces (MOSE_domain%bc is flat over blocks and faces, in the order of
@@ -728,6 +739,10 @@ contains
             b, ' face ', f, ': the gas boundary records must be grouped by block, then by face (1 to 6), in that order'
           call MI2_Abort ()
         enddo
+        ! IGLOO's partner gas behind this face, from MOSE's ghosts (gas order 2, a face with another rank's block)
+        if ( owned .and. size(rf, 2) > 0 ) then
+          if ( any(rf(1,:) == b .and. rf(2,:) == f) ) call Hand_Partner_Face( MOSE_domain, IGLOO, b, f, lower, upper )
+        endif
         mSum = 0._R8; nSum = 0; noFlow = 0; noFace = 0
         !$OMP PARALLEL DO DEFAULT(SHARED) PRIVATE(i,m,n,mdot) REDUCTION(+:mSum,nSum) REDUCTION(max:noFlow,noFace)
         do i = lower, upper
@@ -756,16 +771,17 @@ contains
             if (any(IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == [401, 411])) noFlow = max(noFlow, i)
             cycle
           end select
-          IGLOO%geoblock(b)%face(f)%cell(m,n)%mdotGas = mdot
+          if (owned) IGLOO%geoblock(b)%face(f)%cell(m,n)%mdotGas = mdot
           ! the gas velocity of the face, the reference of a 401/411 particle inlet (IGLOO initializePart): that of the
           ! face state MOSE's inflow flux last took (bc%u_face; 0 while MOSE holds the face closed, a slip wall). A
           ! 405-407 or 420 record has no such state (a Riemann or characteristic face): a 401/411 there is refused below
           select case (MOSE_domain%bc(i)%type)
           case (401:404, 504)              ! 504: the blowing velocity g_gsi/rho_wall along the normal, into the gas
-            IGLOO%geoblock(b)%face(f)%cell(m,n)%uGasFace = MOSE_domain%bc(i)%u_face
+            if (owned) IGLOO%geoblock(b)%face(f)%cell(m,n)%uGasFace = MOSE_domain%bc(i)%u_face
           case default
             if (any(IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == [401, 411])) noFace = max(noFace, i)
           end select
+          if (.not. owned) cycle
           mSum = mSum + mdot
           nSum = nSum + 1
         enddo
@@ -785,10 +801,79 @@ contains
         mdotHanded = mdotHanded + mSum
         nHanded    = nHanded + nSum
       enddo
+      if ( owned ) call Chain_Pass( b, mdotHanded )
 
     enddo
+    call Chain_End( mdotHanded )
+    call Global_Sum_I( nHanded )
 
   end subroutine MOSExIGLOO
+
+
+  !> MOSE's P ghosts of the owned blocks at rank faces (101 and 201 records whose partner block is on another rank),
+  !  filled from the partner's current interior cells 1..gc: the P part of MOSE's Fill_Ghost_Cell, no other ghost.
+  !  Called by every rank, outside any parallel region, between MOSE's set-up and cleanup_ghost_schedule; nothing at
+  !  one rank.
+  subroutine Exchange_MOSE_P_Ghosts ( MOSE_domain )
+    use MOSE_Advanced_Types_m,  only: MOSE_domain_type
+    use MOSE_Mod_MPI,           only: MOSE_mpi_size => mpi_size_
+    use MOSE_Mod_GhostExchange, only: ghost_sched, set_active_mg_level, exchange_ghost_P_post_recv,   &
+                                      exchange_ghost_P_pack, exchange_ghost_P_post_send,              &
+                                      exchange_ghost_P_wait_recv_only, exchange_ghost_P_unpack,       &
+                                      exchange_ghost_P_wait_send
+    implicit none
+    type(MOSE_domain_type), intent(inout) :: MOSE_domain
+
+    if ( MOSE_mpi_size <= 1 ) return
+    call set_active_mg_level( MOSE_domain%mg_level )
+    call exchange_ghost_P_post_recv( MOSE_domain )
+    call exchange_ghost_P_pack( MOSE_domain, 1, ghost_sched%n_send_faces )
+    call exchange_ghost_P_post_send( MOSE_domain )
+    call exchange_ghost_P_wait_recv_only( MOSE_domain )
+    call exchange_ghost_P_unpack( MOSE_domain, 1, ghost_sched%n_recv_faces )
+    call exchange_ghost_P_wait_send( MOSE_domain )
+
+  end subroutine Exchange_MOSE_P_Ghosts
+
+
+  !> IGLOO's partner gas behind face f of owned block b, layers 1 and 2 (IGLOO set_partner_face): the gas of MOSE's
+  !  ghosts of b at the records of the face whose partner block is another rank's (Exchange_MOSE_P_Ghosts filled
+  !  them; MOSE's ghost g is the partner's cell g, its last cell for a thinner partner). The face's other cells stay
+  !  zero: IGLOO ignores them. lower:upper = the records of (b, f).
+  subroutine Hand_Partner_Face ( MOSE_domain, IGLOO, b, f, lower, upper )
+    use MOSE_Advanced_Types_m, only: MOSE_domain_type
+    use MOSE_Global_m,         only: nsc
+    use MOSE_Parameters_m,     only: guide
+    use IGLOO_module,          only: obj_IGLOO
+    implicit none
+    type(MOSE_domain_type), intent(in)    :: MOSE_domain
+    type(obj_IGLOO),        intent(inout) :: IGLOO
+    integer,                intent(in)    :: b, f, lower, upper
+    real(R8), allocatable :: den(:,:,:), vel(:,:,:), Tf(:,:), muf(:,:), kf(:,:), gf(:,:), Rf(:,:)
+    real(R8) :: rhoi(nsc), u(3), rho
+    integer  :: g, i, m, n, c(3), nm, nn
+
+    nm = size(IGLOO%geoblock(b)%face(f)%cell, 1)
+    nn = size(IGLOO%geoblock(b)%face(f)%cell, 2)
+    allocate(den(nsc,nm,nn), vel(3,nm,nn), source=0._R8)
+    allocate(Tf(nm,nn), muf(nm,nn), kf(nm,nn), gf(nm,nn), Rf(nm,nn), source=0._R8)
+    do g = 1, 2
+      do i = lower, upper
+        if ( .not. any(MOSE_domain%bc(i)%type == [101, 201]) ) cycle
+        if ( is_local_block(MOSE_domain%bc(i)%bs) ) cycle
+        call IGLOO%geoblock(b)%ijk2fmn ( MOSE_domain%bc(i)%i, MOSE_domain%bc(i)%j, MOSE_domain%bc(i)%k, f, m, n )
+        if (m<=0 .or. n<=0) cycle
+        ! MOSE's ghost g of the record: g cells out of the face (guide = the inward direction of face f)
+        c = [MOSE_domain%bc(i)%i, MOSE_domain%bc(i)%j, MOSE_domain%bc(i)%k] - g*guide(f,:)
+        call Gas_State_From_Prim ( MOSE_domain%blk(b)%P(:,c(1),c(2),c(3)), rhoi, u, rho, Rf(m,n), gf(m,n), Tf(m,n), &
+                                   muf(m,n), kf(m,n) )
+        den(:,m,n) = rhoi
+        vel(:,m,n) = u
+      enddo
+      call IGLOO%set_partner_face( b, f, g, den, vel, Tf, muf, kf, gf, Rf )
+    enddo
+
+  end subroutine Hand_Partner_Face
 
 
   !> Push the MOSE gas state into ICE (set_gas), interior cells, and what each material reads of it (its vapour, the
