@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """injection.py <mode> ...: the deck and the claims of check.sh. A check prints one PASS or FAIL line per claim.
 
-  deck <run>                 igloo-exchange's box made a channel ([igloo-injection] of <run>/input.ini): the gas
+  deck <run> [A,K]           igloo-exchange's box made a channel ([igloo-injection] of <run>/input.ini): the gas
                              uniform at u along x; gas face 1 a 403 inlet of mass flux g = rho u and the stagnation
                              temperature T0 = T + u^2/(2 cp) of the tables (constant cp: shared.py perfect-gas first),
                              face 2 a 400 outlet; IGLOO's face 1 a 401 inlet (krho, kV, kT, rp, Dirac, G = Gg g), face 2
-                             a 400 outlet
+                             a 400 outlet. With A,K the record of block b, row j (from 0) of face 1 carries the mass flux
+                             g (1 + A sin(K j + b)): each site's inflow krho (g_s + G) A_s its own
   train <run>                the releases against the rule replayed on the run's clock (cadence tau/(N+1) with tau the
                              chord ahead of the point over kV u, the own-born count <= N (never binding here: N at
                              every release), MOSE's step from the deck, the first ID 1, the parcel mass the site's
@@ -24,9 +25,6 @@
                              run's start at every step of the restart; no release at the restart's first step
   walls <run>                IGLOO's inlet records of face 1 made walls (301, no payload line)
   same <run> <run> <file>... every byte of the files equal
-  by-id <one> <run>          the release and exit records, the snapshot and the population's live slots of the two runs
-                             matched by (group, ID), none held twice, every field equal and finite (the runs' parcels
-                             never share a cell across ranks)
   same-tree <run> <run>      the same files in both OUTPUT/, every byte equal
   version <file> sites|plain the population file holds the sites' state (layout 3, or 4 with its injection section)
                              or nothing after the slots (layout 1, or 4 without a section)
@@ -36,7 +34,8 @@
                              snapshot, rows matched by (group, ID), the IDs, none held twice, X Y Z d_p m_p of a release
                              and an exit's bc exactly; the report's steps (t0, t1,
                              igloo-injected, igloo-parcels), with --log those of <run>/<name> against the same last steps
-                             of <one>/run.log (a restart); with --pop the live slots of OUTPUT/part-population.bin by
+                             of <one>/<name>, or of <one>/run.log where <one> has no such file (a restart against a run
+                             in one go; the floor runs alike); with --pop the live slots of OUTPUT/part-population.bin by
                              (group, ID), none held twice, their IDs, cells and random states exactly. Every other column against the floor
                              of <one> and its twins (<one> with the step that binds raised by a few ulps, at least three):
                              per column D, the largest |a - b| over the twins, and S its largest |value|; D above 1e-3 of S
@@ -127,7 +126,8 @@ def inlet(run):
             y0, y1 = X[1][at(0, j, 0)], X[1][at(0, j + 1, 0)]
             z0, z1 = X[2][at(0, j, 0)], X[2][at(0, j, 1)]
             xc = 0.25 * sum(X[0][at(0, j + a, b)] for a in (0, 1) for b in (0, 1))
-            sites.append({'p': (xc + EPS, 0.5 * (y0 + y1), 0.5 * (z0 + z1)), 'A': (y1 - y0) * (z1 - z0)})
+            sites.append({'p': (xc + EPS, 0.5 * (y0 + y1), 0.5 * (z0 + z1)), 'A': (y1 - y0) * (z1 - z0), 'b': z + 1,
+                          'j': j + 1})
     XL, (IL, _, _) = nodes(run, -1)
     return sites, dx, XL[0][IL - 1] - x0, dy
 
@@ -149,20 +149,32 @@ def records(path, face, block=None):
     return out
 
 
-def deck_values(run):
-    """g of the gas 403 records (field 2) and krho, kV, kT, rp, G of IGLOO's 401 records (fields 1, 2, 5, 6, 10) of
-    block 1's face 1, every record alike."""
-    gas = records(os.path.join(run, 'INPUT', 'gas-bc.txt'), 1, 1)
-    part = records(os.path.join(run, 'INPUT', 'part-bc.txt'), 1, 1)
-    if not gas or any(c != 403 for c, _ in gas) or not part or any(c != 401 for c, _ in part):
-        m.die('%s: face 1 is not a 403 inlet of the gas and a 401 inlet of IGLOO\'s phase' % run)
-    g = {float(p.replace(',', ' ').split()[1]) for _, p in gas}
+def deck_values(run, sites):
+    """g of the gas 403 record (field 2) of each site's face cell (block b, row j of face 1), and krho, kV, kT, rp, G of
+    IGLOO's 401 records (fields 1, 2, 5, 6, 10) of face 1, every one alike."""
+    gas, part, src, k = {}, [], open(os.path.join(run, 'INPUT', 'gas-bc.txt')).read().split('\n'), 0
+    inl = {s['b'] for s in sites}
+    while k < len(src):
+        f = src[k].split()
+        if len(f) == 6 and all(re.match(r'^-?\d+$', x) for x in f) and f[4] == '1' and int(f[0]) in inl:
+            if f[5] != '403':
+                m.die('%s: face 1 of block %s holds a gas record %s, not a 403 inlet' % (run, f[0], f[5]))
+            gas[(int(f[0]), int(f[2]))] = float(src[k + 1].replace(',', ' ').split()[1])
+            k += 2
+            continue
+        k += 1
+    for b in sorted({s['b'] for s in sites}):
+        part += records(os.path.join(run, 'INPUT', 'part-bc.txt'), 1, b)
+    if not part or any(c != 401 for c, _ in part):
+        m.die('%s: face 1 is not a 401 inlet of IGLOO\'s phase' % run)
+    if any((s['b'], s['j']) not in gas for s in sites):
+        m.die('%s: a site without its gas record' % run)
     f = {tuple(p.split()) for _, p in part}
-    if len(g) != 1 or len(f) != 1:
-        m.die('%s: the inlet records of face 1 differ from one another' % run)
+    if len(f) != 1:
+        m.die('%s: IGLOO\'s inlet records of face 1 differ from one another' % run)
     t = next(iter(f))
-    return next(iter(g)), {'krho': float(t[0]), 'kV': float(t[1]), 'kT': float(t[4]), 'rp': float(t[5]),
-                           'G': float(t[9])}
+    return [gas[(s['b'], s['j'])] for s in sites], {'krho': float(t[0]), 'kV': float(t[1]), 'kT': float(t[4]),
+                                                    'rp': float(t[5]), 'G': float(t[9])}
 
 
 def particles(path, group=False):
@@ -409,7 +421,11 @@ if mode == 'deck':
             L[at[u0 + c]] = ' %.17E' % U0
     open(os.path.join(inp, 'gas-ic.tec'), 'w').write('\n'.join(L))
     # faces 1 and 2: inlet and outlet in place of the periodic pair
-    gas403 = '  %.16E,  %.16E,         normal,         normal,  %.16E,  %.16E,' % (T0, g, 1.0, 1.0)
+    vary = [float(x) for x in args[1].split(',')] if len(args) > 1 else None
+    if vary is not None and len(vary) != 2:
+        m.die('deck: A,K expected, not %s' % args[1])
+    gas403 = lambda b, j: '  %.16E,  %.16E,         normal,         normal,  %.16E,  %.16E,' % (
+        T0, g * (1.0 + vary[0] * math.sin(vary[1] * (j - 1) + b)) if vary else g, 1.0, 1.0)
     part401 = '  %.16E  %.16E         normal         normal  %.16E  %.16E  %.16E Dirac  %.16E  %.16E' % (
         p['krho'], p['kV'], p['kT'], p['rp'], 0.0, 0.0, p['Gg'] * g)
     for name, inl in (('gas-bc.txt', (403, gas403)), ('part-bc.txt', (401, part401))):
@@ -423,7 +439,7 @@ if mode == 'deck':
                 face = int(f[4])
                 out.append(''.join('%8s' % x for x in f[:5] + [str(inl[0] if face == 1 else 400)]))
                 if face == 1:
-                    out.append(inl[1])
+                    out.append(inl[1](int(f[0]), int(f[2])) if callable(inl[1]) else inl[1])
                 k, n[face - 1] = k + 2, n[face - 1] + 1     # a periodic record holds its partner on the next line
                 continue
             out.append(src[k])
@@ -434,31 +450,10 @@ if mode == 'deck':
         print('[deck] %s: %d records of face 1 -> %d, %d of face 2 -> 400' % (name, n[0], inl[0], n[1]))
     print('[deck] gas: u %.17g m/s, T %.17g K, p %.17g Pa, rho %.17g kg/m3, R %.17g J/(kg K), cp %.17g J/(kg K)'
           % (U0, T, P, rho, R, cp))
-    print('[deck] 403: T0 %.17g K, g %.17g kg/(s m2); 401: krho %g, kV %g, kT %g, rp %g m, G %.17g kg/(s m2)'
-          % (T0, g, p['krho'], p['kV'], p['kT'], p['rp'], p['Gg'] * g))
+    print('[deck] 403: T0 %.17g K, g %.17g kg/(s m2)%s; 401: krho %g, kV %g, kT %g, rp %g m, G %.17g kg/(s m2)'
+          % (T0, g, ' times 1 + %g sin(%g j + b) on the record of block b, row j' % tuple(vary) if vary else '',
+             p['krho'], p['kV'], p['kT'], p['rp'], p['Gg'] * g))
     sys.exit(0)
-
-if mode == 'by-id':
-    # two runs whose parcels never share a cell with another rank's: every record, snapshot row and slot equal, by
-    # (group, ID), no key held twice
-    one, two = args
-    for name, names in (('part-injection-A.bin', REC), ('part-outloc-A.bin', EXIT), ('part-snapshot-A.bin', None)):
-        (A, ra, cols), (B, rb, _) = [keyed(os.path.join(d, 'OUTPUT', name), names) for d in (one, two)]
-        bad = [i for i in A if i in B and any(A[i][c] != B[i][c] or not math.isfinite(A[i][c]) for c in cols)]
-        m.claim(sorted(A) == sorted(B) and len(A) > 0 and not bad and ra == rb == 0, '%s: the same %d IDs (%d in %s), '
-                'none held twice (%d, %d rows repeat one), every column of each row equal and finite (%d rows differ%s)'
-                % (name, len(A), len(B), os.path.basename(two), ra, rb, len(bad),
-                   ', the first %s' % (min(bad),) if bad else ''))
-    (ta, A), (tb, B) = [slots(os.path.join(d, 'OUTPUT', 'part-population.bin')) for d in (one, two)]
-    ra, rb = len(A) - len({(s[0], s[1]) for s in A}), len(B) - len({(s[0], s[1]) for s in B})
-    A, B = {(s[0], s[1]): s for s in A}, {(s[0], s[1]): s for s in B}
-    bad = [k for k in A if k in B and (A[k] != B[k] or not all(math.isfinite(v) for v in A[k][7:]))]
-    m.claim(ta == tb and sorted(A) == sorted(B) and len(A) > 0 and not bad and ra == rb == 0, 'part-population.bin: '
-            'the time (%.17g, %.17g), the same %d live slots by (group, ID) (%d in %s), none held twice (%d, %d slots '
-            'repeat one), every field of each equal and finite (%d differ%s)'
-            % (ta, tb, len(A), len(B), os.path.basename(two), ra, rb, len(bad),
-               ', the first %s' % (min(bad),) if bad else ''))
-    m.done('igloo-injection')
 
 if mode in ('same', 'same-as'):
     for f in args[2:]:
@@ -516,8 +511,8 @@ if mode == 'continued':
     st1, _ = steps(two)
     st2, _ = steps(two, 'run2.log')
     sites, _, _, _ = inlet(two)
-    g, rec = deck_values(two)
-    Rtot = math.fsum(rec['krho'] * (g + rec['G']) * s['A'] for s in sites)
+    gs, rec = deck_values(two, sites)
+    Rtot = math.fsum(rec['krho'] * (g + rec['G']) * s['A'] for g, s in zip(gs, sites))
     w = max(abs(s['inj'][0] + s['inj'][1] - Rtot * (s['t1'] - st1[0]['t0'])) / (Rtot * (s['t1'] - st1[0]['t0']))
             for s in st2)
     m.claim(w <= TOL_MASS, 'every step of the restart, released + pending vs the inflow since the first run\'s start: '
@@ -564,7 +559,8 @@ if mode == 'twin':
             for c in names:
                 if c not in exact and c != 'ID':
                     cols[(name, c)] = [(A[i][c], B[i][c]) for i in both]
-        sa, sb = steps(a)[0], steps(b, logb)[0]
+        loga = logb if os.path.exists(os.path.join(a, logb)) else 'run.log'
+        sa, sb = steps(a, loga)[0], steps(b, logb if os.path.exists(os.path.join(b, logb)) else 'run.log')[0]
         sa = sa[len(sa) - len(sb):] if 0 < len(sb) <= len(sa) else sa
         checks.append((len(sa) == len(sb) > 0, 'the report: %d steps of %s, the same steps of one rank\'s run (%d)'
                        % (len(sb), logb, len(sa))))
@@ -628,7 +624,7 @@ if mode == 'twin':
         sys.exit(0)
     draws = []
     for P in flo.split(','):
-        cols = collect(one, P, 'run.log')[1]
+        cols = collect(one, P, log)[1]
         for c, n in sorted(nonfinite(cols).items(), key=str):
             m.claim(False, 'the floor run %s: %s holds %d NaN or infinite values' % (os.path.basename(P), name(c), n))
         draws.append(cols)
@@ -690,19 +686,20 @@ if mode == 'twin':
 run = args[0]
 p = params(run)
 sites, dx, Lx, dy = inlet(run)
-g, rec = deck_values(run)
+gs, rec = deck_values(run, sites)
 P, rho, T, R = gas_state(run)
 st, txt = steps(run)
-Rs = [rec['krho'] * (g + rec['G']) * s['A'] for s in sites]
+Rs = [rec['krho'] * (g + rec['G']) * s['A'] for g, s in zip(gs, sites)]
 Rtot = math.fsum(Rs)
 v = rec['kV'] * p['u']
 cad = (dx - EPS) / (v * (p['N'] + 1)) if p['N'] >= 0 else float('nan')
 ext_path = os.path.join(run, 'OUTPUT', 'part-outloc-A.bin')
 rel_path = os.path.join(run, 'OUTPUT', 'part-injection-A.bin')
 ext = table(ext_path, EXIT) if os.path.exists(ext_path) else []
-print('      deck: %d sites, N %d, u %.6g m/s, g %.12e kg/(s m2), G %.12e, krho %g, kV %g; site rate %.12e kg/s; '
-      'cadence %.12e s; %d steps of %.6e s' % (len(sites), p['N'], p['u'], g, rec['G'], rec['krho'], rec['kV'], Rs[0],
-                                              cad, len(st), st[0]['t1'] - st[0]['t0']))
+print('      deck: %d sites, N %d, u %.6g m/s, g %.12e to %.12e kg/(s m2), G %.12e, krho %g, kV %g; site rate %.12e kg/s '
+      'and more; cadence %.12e s; %d steps of %.6e s' % (len(sites), p['N'], p['u'], min(gs), max(gs), rec['G'],
+                                                         rec['krho'], rec['kV'], Rs[0], cad, len(st),
+                                                         st[0]['t1'] - st[0]['t0']))
 
 if mode == 'crossings':
     nz = sum(1 for l in open(os.path.join(run, 'MESH', 'mesh.tec')) if l.lstrip().startswith('ZONE'))
@@ -830,7 +827,7 @@ m.claim(miss == 0 and late == 0 and len(ext) == want_x and want_x >= 100 and mar
         'its release mass (%d off, %d early; %d expected; the closest %.3f steps from its tie)'
         % (len(ext), miss, late, want_x, margin_x))
 books(st, Rtot, rel, ext, 'train')
-m.claim(rec['G'] / (g + rec['G']) >= 0.25 and st[-1]['inj'][1] > 0.0,
-        'non-vacuity: the fixed flux G carries %.3f of each site\'s inflow; the sites hold %.6e kg at the end'
-        % (rec['G'] / (g + rec['G']), st[-1]['inj'][1]))
+m.claim(rec['G'] / (max(gs) + rec['G']) >= 0.25 and st[-1]['inj'][1] > 0.0,
+        'non-vacuity: the fixed flux G carries %.3f of each site\'s inflow at least; the sites hold %.6e kg at the end'
+        % (rec['G'] / (max(gs) + rec['G']), st[-1]['inj'][1]))
 m.done('igloo-injection')

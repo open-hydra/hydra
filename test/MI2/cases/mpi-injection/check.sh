@@ -46,13 +46,22 @@
 #            MOSE hands changes with the gas: a release on the sites' rank starts at kV times the face state of its
 #            step only if that rank received it (on the uniform train IGLOO's set-up seed equals it).
 #  across  : ycut/ (igloo-exchange cut along y into two blocks, each from inlet to outlet) on 1 and 2 ranks, kV = 2,
-#            250 steps: the inlet face on both ranks (10 records each). injection.py slip on each; no parcel handed
-#            over; at every step the inflow handed IGLOO, its record count and IGLOO's released and pending mass equal
-#            one rank's as text, each on its own line (a sum over the ranks replaced by one rank's own value is red
-#            there); the clock; the records and the population by ID (injection.py by-id); OUTPUT/ byte for byte but
-#            the files in slot order; the report but igloo-parcels as text. Bit for bit by construction: each parcel
-#            stays in its site's row, so no cell's deposits are summed across ranks. Then the train (kV 1, 500 steps)
-#            on 1 and 2 ranks: injection.py train on each (the IDs in site order over the sites of both blocks).
+#            250 steps, the inflow of each record varied by row and block (FLUX): the inlet face on both ranks (10
+#            records each). injection.py slip on each; no parcel handed over; at every step the inflow handed IGLOO and
+#            its record count equal one rank's as text, each on its own line (a sum over the ranks replaced by one
+#            rank's own value is red there); same and near as above under the floor of r1 and three twins: a cell sums
+#            its parcels' sources in slot order and a new parcel takes the first free slot of its rank, so on 2 ranks
+#            the parcels sharing a cell are summed in another order (README);
+#  restart : across, 125 steps then 125 from their files, on 1 then 1, 2 then 1 and 1 then 2 ranks: IGLOO reads its
+#            population back each time; 1 then 1 equals across r1, every file of OUTPUT/ byte for byte; same and near
+#            of the last two against it under the floor of 1 then 1 and three twins;
+#  curve   : across at gas order 2, the faces y = const of both blocks curved along x (make_blocks.py wave ... j:
+#            every node's y moved by 0.3 dy sin(0.6 i)): the face between the ranks meets the inlet and the outlet,
+#            where IGLOO places ghost nodes at its ends from the partner block; on 1 and 2 ranks, injection.py slip on
+#            each, no parcel handed over (the rows next to the face start 2.5 mm from it, the face moves by up to 1.5 mm:
+#            README), same and near under the floor of r1 and three twins.
+#  Then the train (kV 1, 500 steps) on the two blocks, on 1 and 2 ranks: injection.py train on each (the IDs in site
+#  order over the sites of both blocks).
 # MI2_MPIEXEC names the launcher (default mpiexec).
 export LC_ALL=C
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
@@ -95,11 +104,13 @@ deck() {
   echo "$d"
 }
 # build <dir> <kV> <steps> [ulps]: kV and the steps, the gas tables of constant cp, the channel (injection.py deck: after
-# the keys), the maps; MOSE's cfl raised by ulps (called in this shell: its failures are counted)
+# the keys; at kV /= 1 the gas mass flux of each inlet record varied by its row and block, FLUX), the maps; MOSE's cfl
+# raised by ulps (called in this shell: its failures are counted)
+FLUX=0.3,0.7   # g (1 + 0.3 sin(0.7 j + b)) on the record of block b, row j (from 0): the slip decks (README)
 build() {
   key "$1" igloo-injection kV "$2"; key "$1" HYDRA-Parameters N-coupling "$3"
   python3 -B "$cases/shared-step/shared.py" perfect-gas "$1" 1044 400 > /dev/null || ko "$(basename "$1"): the gas could not be set"
-  python3 -B "$INJ" deck "$1" > "$1/deck.log" 2>&1 ||
+  python3 -B "$INJ" deck "$1" $([ "$2" = 1.0 ] || echo "$FLUX") > "$1/deck.log" 2>&1 ||
     ko "$(basename "$1"): the deck could not be set: $(tail -1 "$1/deck.log")"
   maps "$1"
   if [ -n "${4:-}" ]; then
@@ -209,7 +220,6 @@ inlet() { grep "^ \[MI2-report\] $2 " "$1/run.log" | awk -v f="${3:-0}" '{print 
 same_inlet() {  # same_inlet <label> <tag> [field]: that of r2 equal r1's as text, at every step (none: FAIL)
   expect "$1" eval "[ -n \"\$(inlet '$ya' $2 ${3:-})\" ] && cmp -s <(inlet '$ya' $2 ${3:-}) <(inlet '$yb' $2 ${3:-})"
 }
-clock() { grep '^ \[MI2-report\] cycle ' "$1/run.log"; }
 ya=$(ydeck across-r1); build "$ya" 2.0 250; rm -f "$ya"/INPUT/gas-ranks-*.map; go "$ya" 1
 yb=$(ydeck across-r2); build "$yb" 2.0 250; rm -f "$yb"/INPUT/gas-ranks-*.map; go "$yb" 2
 expect "across  : IGLOO's inlet records, 10 on face 1 of each block" eval \
@@ -223,21 +233,88 @@ leaves 0): each stays in the row of its site" eval "grep -qF ' [IGLOO] block mod
   ! grep -qF '$HANDED' '$yb/run.log'"
 same_inlet "mdot    across r2 = r1: the inflow handed IGLOO (igloo-inlet-mdot, the mass flow) at every step" igloo-inlet-mdot 1
 same_inlet "records across r2 = r1: the face records carrying it (igloo-inlet-mdot, the count) at every step" igloo-inlet-mdot 2
-same_inlet "inject  across r2 = r1: the released and the pending mass (igloo-injected) at every step" igloo-injected
-expect "clock   across r2 = r1: the report's step lines equal as text" cmp -s <(clock "$ya") <(clock "$yb")
-judge "by-id   across r2" by-id "$ya" "$yb"
-# the files in slot order (the population, the snapshot) aside, OUTPUT/ byte for byte; the report but IGLOO's parcel
-# totals (summed on each rank, then over the ranks) as text
-yfiles() { (cd "$1/OUTPUT" && ls | grep -vE '^part-(population\.bin|snapshot-.*)$'); }
-ysame() {  # ysame <a> <b>: the same files (yfiles), each byte for byte, at least one
-  local f; [ -n "$(yfiles "$1")" ] && [ "$(yfiles "$1")" = "$(yfiles "$2")" ] || return 1
-  for f in $(yfiles "$1"); do cmp -s "$1/OUTPUT/$f" "$2/OUTPUT/$f" || return 1; done
+# the rest under the floor of r1 and its three twins: with the inflow varied by row, the parcels sharing a cell are
+# summed in another order on ranks (README), so the runs part at round-off
+ytwin() {  # ytwin <name> <steps> <ulps> [restart]: a one-rank twin of the across deck at MOSE's cfl + ulps, in tp
+  tp=$(ydeck "$1"); build "$tp" 2.0 "$2" "$3"; rm -f "$tp"/INPUT/gas-ranks-*.map; go "$tp" 1
+  if [ -n "${4:-}" ]; then key "$tp" MOSE-Parameters newrun false; go "$tp" 1 run2.log; fi
 }
-expect "files   across r2 = r1: OUTPUT/ byte for byte ($(yfiles "$ya" | wc -l) files; the population and the snapshot by ID)" \
-  ysame "$ya" "$yb"
-yreport() { grep '^ \[MI2-report\] ' "$1/run.log" | grep -v '^ \[MI2-report\] igloo-parcels '; }
-expect "report  across r2 = r1: every [MI2-report] line but igloo-parcels equal as text" \
-  eval "[ -n \"\$(yreport '$ya')\" ] && cmp -s <(yreport '$ya') <(yreport '$yb')"
+yfloor() {  # yfloor <one> <name> <steps> [restart]: the first k of 1, 16, 256 whose twin reaches the outputs; flo, kk
+  local k f F tp
+  for k in 1 16 256; do
+    ytwin "${2}p$k" "$3" $k ${4:-}
+    python3 -B "$INJ" twin "$1" "$tp" --measure --pop > "$run/floor-$2-$k-twin.txt" 2>&1
+    python3 "$M2/rank_compare.py" "$1" "$tp" 0 --measure > "$run/floor-$2-$k.txt"
+    F=$(awk '/^\[measure\]/ {a = $3} /^worst/ {b = $2} END {print (a + 0 > b + 0 ? a + 0 : b + 0)}' \
+          "$run/floor-$2-$k-twin.txt" "$run/floor-$2-$k.txt")
+    awk -v f="$F" 'BEGIN {exit !(f > 0)}' && break
+  done
+  flo=$tp; kk=$k
+  for f in 2 3; do ytwin "${2}p$((f * k))" "$3" $((f * k)) ${4:-}; flo=$flo,$tp; done
+  expect "floor   $2: MOSE's cfl + $k, $((2 * k)), $((3 * k)) ulps reach a resolved output (F = $F of the first)" \
+    awk -v f="$F" 'BEGIN {exit !(f > 0)}'
+}
+yfloor "$ya" across-r1 250
+judge "same    across r2" twin "$ya" "$yb" 10 --floor "$flo" --pop --roundoff "$LIST" --leg across
+expect "near    across r2 ~ r1: OUTPUT/, [MI2-report] and the balances under the floor of r1 and its three twins" \
+  python3 "$M2/rank_compare.py" "$ya" "$yb" 10 --floor "$flo" --expect "$WANT" --roundoff "$LIST" --leg across
+# --- across restarts: 125 steps, then 125 from their files, on 1 then 1, 2 then 1, 1 then 2 ranks -----------------
+# (1 then 1 is the run in one go byte for byte; the other two against it under its floor)
+for x in 1:1 2:1 1:2; do
+  IFS=: read -r ra rb <<< "$x"
+  d=$(ydeck across-restart-$ra-$rb); build "$d" 2.0 125; rm -f "$d"/INPUT/gas-ranks-*.map; go "$d" "$ra"
+  key "$d" MOSE-Parameters newrun false
+  go "$d" "$rb" run2.log
+  expect "restart : across, IGLOO reads its population back ($ra then $rb ranks)" \
+    grep -q 'IGLOO restarts with its population from' "$d/run2.log"
+done
+z=$run/across-restart-1-1
+allsame() {  # allsame <a> <b>: the same files in both OUTPUT/, at least one, each byte for byte
+  local f; [ -n "$(ls "$1/OUTPUT")" ] && [ "$(ls "$1/OUTPUT")" = "$(ls "$2/OUTPUT")" ] || return 1
+  for f in $(ls "$1/OUTPUT"); do cmp -s "$1/OUTPUT/$f" "$2/OUTPUT/$f" || return 1; done
+}
+expect "restart : across, 1 then 1 rank = the run in one go: every file of OUTPUT/ byte for byte" allsame "$z" "$ya"
+yfloor "$z" across-restart-1-1 125 restart
+for x in 2-1 1-2; do
+  d=$run/across-restart-$x
+  judge "same    across restart $x" twin "$z" "$d" 10 --floor "$flo" --log run2.log --pop --roundoff "$LIST" \
+    --leg across-restart
+  expect "near    across restart $x ~ 1-1: OUTPUT/, the first run's [MI2-report] and balances under their floor" \
+    python3 "$M2/rank_compare.py" "$z" "$d" 10 --floor "$flo" --expect "$WANT" --roundoff "$LIST" --leg across-restart
+done
+# --- curve: the across deck at gas order 2, the faces y = const of its blocks curved along x ------------------------
+# (make_blocks.py wave ... j: every node's y moved by 0.3 dy sin(0.6 i); the face between the ranks meets the inlet
+# and the outlet, where IGLOO places ghost nodes at its ends from the partner block); one rank, three twins, 2 ranks
+ycurve() {  # ycurve <dir>: the across deck made the curve leg (gas order 2, the faces curved)
+  key "$1" IGLOO-Numerics gas-order 2
+  python3 "$M2/make_blocks.py" wave "$1" 0.3 0.6 j > /dev/null || ko "$(basename "$1"): the faces could not be curved"
+}
+one=$(ydeck curve-r1); build "$one" 2.0 250; rm -f "$one"/INPUT/gas-ranks-*.map; ycurve "$one"; go "$one" 1
+judge "slip    curve r1" slip "$one"
+F=0
+for k in 1 16 256; do
+  tp=$(ydeck curve-r1p$k); build "$tp" 2.0 250 $k; rm -f "$tp"/INPUT/gas-ranks-*.map; ycurve "$tp"; go "$tp" 1
+  python3 -B "$INJ" twin "$one" "$tp" --measure --pop > "$run/floor-curve-$k-twin.txt" 2>&1
+  python3 "$M2/rank_compare.py" "$one" "$tp" 0 --measure > "$run/floor-curve-$k.txt"
+  F=$(awk '/^\[measure\]/ {a = $3} /^worst/ {b = $2} END {print (a + 0 > b + 0 ? a + 0 : b + 0)}' \
+        "$run/floor-curve-$k-twin.txt" "$run/floor-curve-$k.txt")
+  awk -v f="$F" 'BEGIN {exit !(f > 0)}' && break
+done
+flo=$tp
+for f in 2 3; do
+  tp=$(ydeck curve-r1p$((f * k))); build "$tp" 2.0 250 $((f * k)); rm -f "$tp"/INPUT/gas-ranks-*.map; ycurve "$tp"
+  go "$tp" 1; flo=$flo,$tp
+done
+expect "floor   curve: MOSE's cfl + $k, $((2 * k)), $((3 * k)) ulps reach a resolved output (F = $F of the first)" \
+  awk -v f="$F" 'BEGIN {exit !(f > 0)}'
+d=$(ydeck curve-r2); build "$d" 2.0 250; rm -f "$d"/INPUT/gas-ranks-*.map; ycurve "$d"; go "$d" 2
+expect "rank    curve r2: MOSE's partition over 2 ranks" grep -q 'MPI partition: 2 blocks over 2 ranks' "$d/run.log"
+judge "slip    curve r2" slip "$d"
+expect "handed  curve r2: IGLOO in block mode, no parcel handed over (no hand-over line): each stays on its side of the \
+curved face" eval "grep -qF ' [IGLOO] block mode: 2 blocks on 2 ranks' '$d/run.log' && ! grep -qF '$HANDED' '$d/run.log'"
+judge "same    curve r2" twin "$one" "$d" 10 --floor "$flo" --pop --roundoff "$LIST" --leg curve
+expect "near    curve r2 ~ r1: OUTPUT/, [MI2-report] and the balances under the floor of r1 and its three twins" \
+  python3 "$M2/rank_compare.py" "$one" "$d" 10 --floor "$flo" --expect "$WANT" --roundoff "$LIST" --leg curve
 # the train on the two blocks (kV 1, 500 steps): igloo-injection's claims, the IDs in site order over both blocks' sites
 for r in 1 2; do
   d=$(ydeck across-train-r$r); build "$d" 1.0 500; rm -f "$d"/INPUT/gas-ranks-*.map; go "$d" $r
