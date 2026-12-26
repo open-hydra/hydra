@@ -87,7 +87,7 @@ legs() {
     expect "handed $L r$r: at least 160 parcels handed over at stages and events (a + b = $ab)" test "$ab" -ge 160
     expect "near   $L r$r ~ r1: OUTPUT/, [MI2-report] and the balances under the floor of r1 and its three twins" \
       python3 "$M2/rank_compare.py" "$run/$L-r1" "$run/$L-r$r" 10 --floor "$floors" --skip "$PFILES|\\.bin\$" \
-        --expect "$here/rank-files.txt"
+        --expect "$here/rank-files.txt" --roundoff "$here/roundoff.txt" --leg "$L"
     expect "clock  $L r$r ~ r1: the report's step lines equal as text" \
       cmp -s <(clock "$run/$L-r1") <(clock "$run/$L-r$r")
     expect "same   $L r$r ~ r1: IGLOO's particle files ${tol:-bit for bit} (IGLOO's rule)" \

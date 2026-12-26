@@ -20,18 +20,20 @@
                              run's start at every step of the restart; no release at the restart's first step
   walls <run>                IGLOO's inlet records of face 1 made walls (301, no payload line)
   same <run> <run> <file>... every byte of the files equal
-  by-id <one> <run>          the release and exit records and the population's live slots of the two runs matched by
-                             ID, every field equal and finite (the runs' parcels never share a cell across ranks)
+  by-id <one> <run>          the release and exit records, the snapshot and the population's live slots of the two runs
+                             matched by (group, ID), none held twice, every field equal and finite (the runs' parcels
+                             never share a cell across ranks)
   same-tree <run> <run>      the same files in both OUTPUT/, every byte equal
   version <file> sites|plain the population file holds the sites' state (layout 3, or 4 with its injection section)
                              or nothing after the slots (layout 1, or 4 without a section)
-  twin <one> <run> <K> --floor <twin>,... [--rule leg|column] [--log <name>] [--pop]  |  twin <one> <twin> --measure
-                             [--pop]
-                             <run> (several MPI ranks) against <one> (one rank): the release and exit records, rows
-                             matched by ID, the IDs, X Y Z d_p m_p and an exit's bc exactly; the report's steps (t0, t1,
+  twin <one> <run> <K> --floor <twin>,... --roundoff <list> --leg <name> [--rule leg|column] [--log <name>] [--pop]
+                             |  twin <one> <twin> --measure [--pop]
+                             <run> (several MPI ranks) against <one> (one rank): the release and exit records and the
+                             snapshot, rows matched by (group, ID), the IDs, none held twice, X Y Z d_p m_p of a release
+                             and an exit's bc exactly; the report's steps (t0, t1,
                              igloo-injected, igloo-parcels), with --log those of <run>/<name> against the same last steps
                              of <one>/run.log (a restart); with --pop the live slots of OUTPUT/part-population.bin by
-                             (group, ID), their IDs, cells and random states exactly. Every other column against the floor
+                             (group, ID), none held twice, their IDs, cells and random states exactly. Every other column against the floor
                              of <one> and its twins (<one> with the step that binds raised by a few ulps, at least three):
                              per column D, the largest |a - b| over the twins, and S its largest |value|; D above 1e-3 of S
                              in any twin: round-off; at most 1e-8 of S: resolved; in between: neither, a failure. F the
@@ -43,12 +45,16 @@
                              side, in a twin
                              too, fails; so does a report line with a value missing. The lines print the worst ratio
                              under both rules and, over the columns whose floor sets their bound, the largest ratio of
-                             the largest to the smallest difference over the twins (above 10, K is no margin there).
+                             the largest to the smallest difference over the twins. The closed list (--roundoff, the
+                             format of rank_compare.py's read_roundoff; parts: a record file, report, population): a
+                             round-off column it does not name fails, and so does that ratio above 10 (or a twin that
+                             leaves the column unmoved) where it does not allow a spread.
                              --measure prints F and the counts of round-off and in-between columns of <one>, <twin>
 The box may be cut into blocks along x (zones of MESH/mesh.tec in order, block 1 at the inlet, the last at the outlet)
 or along y (every block from inlet to outlet: the sites block by block).
 The files: OUTPUT/part-injection-A.bin (release record: X Y Z U V W T d_p m_p M N ID time), OUTPUT/part-outloc-A.bin
-(exit record: X Y Z T |u_p| alpha M Af ID time bc d_p), binary ([IGLOO-IO] particle-format = binary): the columns
+(exit record: X Y Z T |u_p| alpha M Af ID time bc d_p), OUTPUT/part-snapshot-A.bin (the parcels in flight at the end, the
+columns its header names), binary ([IGLOO-IO] particle-format = binary): the columns
 by the names and types of the IGLOOPRT header, by position where the header names none of them."""
 import bisect
 import math
@@ -59,6 +65,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import mi2check as m
+from rank_compare import read_roundoff
 
 RUNIV = 8314.46261815324   # FLINT's universal gas constant [J/(kmol K)]
 EPS = 1.0e-8               # the pinned point lies EPS inside the inlet face, along its normal (pin_particles_bc_center)
@@ -154,9 +161,9 @@ def deck_values(run):
                            'G': float(t[9])}
 
 
-def particles(path):
+def particles(path, group=False):
     """The column names and rows of an IGLOO binary particle file (IGLOOPRT): each column by the type its header gives
-    (<i8 or <f8); the group column, which leads every row, dropped."""
+    (<i8 or <f8); the group column, which leads every row, dropped unless group."""
     b = open(path, 'rb').read()
     if b[:8] != b'IGLOOPRT':
         m.die('%s: no IGLOOPRT header' % path)
@@ -168,9 +175,28 @@ def particles(path):
         m.die('%s: not whole rows of %d columns' % (path, C))
     rows = [[struct.unpack_from('<q' if kd == '<i8' else '<d', b, o + 8 * i)[0] for i, kd in enumerate(kinds)]
             for o in range(H, len(b), R)]
-    if names and names[0] == 'group':
+    if names and names[0] == 'group' and not group:
         names, rows = names[1:], [r[1:] for r in rows]
     return names, rows
+
+
+def keyed(path, cols=None):
+    """The rows of a particle file by (group, ID) as dicts of cols (every column of the header without cols), the
+    count of rows whose key another row holds too, and the column names: ({key: row}, repeated, names)."""
+    names, rows = particles(path, group=True)
+    if 'group' not in names or 'ID' not in names:
+        m.die('%s: no group or ID column' % path)
+    if cols is not None:
+        t = table(path, cols)
+        rows = [dict(r, group=g[names.index('group')]) for r, g in zip(t, rows)]
+        names = list(cols)
+    else:
+        rows = [dict(zip(names, r)) for r in rows]
+        names = [c for c in names if c != 'group']
+    out = {}
+    for r in rows:
+        out.setdefault((int(r['group']), int(r['ID'])), r)
+    return out, len(rows) - len(out), names
 
 
 def table(path, cols):
@@ -409,21 +435,25 @@ if mode == 'deck':
     sys.exit(0)
 
 if mode == 'by-id':
-    # two runs whose parcels never share a cell with another rank's: every record and slot equal, matched by ID
+    # two runs whose parcels never share a cell with another rank's: every record, snapshot row and slot equal, by
+    # (group, ID), no key held twice
     one, two = args
-    for name, names in (('part-injection-A.bin', REC), ('part-outloc-A.bin', EXIT)):
-        A, B = [{r['ID']: r for r in table(os.path.join(d, 'OUTPUT', name), names)} for d in (one, two)]
-        bad = [i for i in A if i in B and any(A[i][c] != B[i][c] or not math.isfinite(A[i][c]) for c in names)]
-        m.claim(sorted(A) == sorted(B) and len(A) > 0 and not bad, '%s: the same %d IDs (%d in %s), every column of '
-                'each row equal and finite (%d rows differ%s)' % (name, len(A), len(B), os.path.basename(two), len(bad),
-                                                               ', the first ID %d' % min(bad) if bad else ''))
+    for name, names in (('part-injection-A.bin', REC), ('part-outloc-A.bin', EXIT), ('part-snapshot-A.bin', None)):
+        (A, ra, cols), (B, rb, _) = [keyed(os.path.join(d, 'OUTPUT', name), names) for d in (one, two)]
+        bad = [i for i in A if i in B and any(A[i][c] != B[i][c] or not math.isfinite(A[i][c]) for c in cols)]
+        m.claim(sorted(A) == sorted(B) and len(A) > 0 and not bad and ra == rb == 0, '%s: the same %d IDs (%d in %s), '
+                'none held twice (%d, %d rows repeat one), every column of each row equal and finite (%d rows differ%s)'
+                % (name, len(A), len(B), os.path.basename(two), ra, rb, len(bad),
+                   ', the first %s' % (min(bad),) if bad else ''))
     (ta, A), (tb, B) = [slots(os.path.join(d, 'OUTPUT', 'part-population.bin')) for d in (one, two)]
+    ra, rb = len(A) - len({(s[0], s[1]) for s in A}), len(B) - len({(s[0], s[1]) for s in B})
     A, B = {(s[0], s[1]): s for s in A}, {(s[0], s[1]): s for s in B}
     bad = [k for k in A if k in B and (A[k] != B[k] or not all(math.isfinite(v) for v in A[k][7:]))]
-    m.claim(ta == tb and sorted(A) == sorted(B) and len(A) > 0 and not bad, 'part-population.bin: the time (%.17g, '
-            '%.17g), the same %d live slots by (group, ID) (%d in %s), every field of each equal and finite (%d '
-            'differ%s)' % (ta, tb, len(A), len(B), os.path.basename(two), len(bad),
-                           ', the first %s' % (min(bad),) if bad else ''))
+    m.claim(ta == tb and sorted(A) == sorted(B) and len(A) > 0 and not bad and ra == rb == 0, 'part-population.bin: '
+            'the time (%.17g, %.17g), the same %d live slots by (group, ID) (%d in %s), none held twice (%d, %d slots '
+            'repeat one), every field of each equal and finite (%d differ%s)'
+            % (ta, tb, len(A), len(B), os.path.basename(two), ra, rb, len(bad),
+               ', the first %s' % (min(bad),) if bad else ''))
     m.done('igloo-injection')
 
 if mode in ('same', 'same-as'):
@@ -504,25 +534,29 @@ if mode == 'twin':
     log = opt[opt.index('--log') + 1] if '--log' in opt[:-1] else 'run.log'
     flo = opt[opt.index('--floor') + 1] if '--floor' in opt[:-1] else None
     rule = opt[opt.index('--rule') + 1] if '--rule' in opt[:-1] else 'leg'
+    rlist = opt[opt.index('--roundoff') + 1] if '--roundoff' in opt[:-1] else None
+    leg = opt[opt.index('--leg') + 1] if '--leg' in opt[:-1] else None
     pop = '--pop' in opt
-    rest = [x for x in opt if x not in ('--log', log, '--floor', flo, '--rule', rule, '--pop')]
-    measure = rest == ['--measure'] and flo is None and log == 'run.log'
+    rest = [x for x in opt if x not in ('--log', log, '--floor', flo, '--rule', rule, '--pop', '--roundoff', rlist,
+                                        '--leg', leg)]
+    measure = rest == ['--measure'] and flo is None and log == 'run.log' and rlist is None
     K = float(rest[0]) if len(rest) == 1 and flo is not None and re.match(r'[0-9.eE+-]+$', rest[0]) else None
-    if not measure and K is None or rule not in ('leg', 'column'):
-        m.die('twin <one> <run> <K> --floor <twin>,... [--rule leg|column] [--log <name>] [--pop] | '
-              'twin <one> <twin> --measure [--pop]')
+    if not measure and (K is None or rlist is None or leg is None) or rule not in ('leg', 'column'):
+        m.die('twin <one> <run> <K> --floor <twin>,... --roundoff <list> --leg <name> [--rule leg|column] [--log <name>] '
+              '[--pop] | twin <one> <twin> --measure [--pop]')
 
     def collect(a, b, logb):
         """The exact checks (ok, text) and the compared columns {column: [(x, y)]} of runs a and b."""
         checks, cols = [], {}
         for name, names, exact in (('part-injection-A.bin', REC, ('X', 'Y', 'Z', 'd_p', 'm_p')),
-                                   ('part-outloc-A.bin', EXIT, ('bc', 'd_p'))):
-            A, B = [{r['ID']: r for r in table(os.path.join(d, 'OUTPUT', name), names)} for d in (a, b)]
-            checks.append((sorted(A) == sorted(B) and len(A) > 0, '%s: the same %d IDs (%d in the run on ranks)'
-                           % (name, len(A), len(B))))
+                                   ('part-outloc-A.bin', EXIT, ('bc', 'd_p')), ('part-snapshot-A.bin', None, ())):
+            (A, ra, names), (B, rb, _) = [keyed(os.path.join(d, 'OUTPUT', name), names) for d in (a, b)]
+            checks.append((sorted(A) == sorted(B) and len(A) > 0 and ra == rb == 0, '%s: the same %d IDs (%d in the '
+                           'run on ranks), none held twice (%d, %d rows repeat one)' % (name, len(A), len(B), ra, rb)))
             both = [i for i in A if i in B]
-            checks.append((all(A[i][c] == B[i][c] for i in both for c in exact),
-                           '%s: %s equal, row by row' % (name, ' '.join(exact))))
+            if exact:
+                checks.append((all(A[i][c] == B[i][c] for i in both for c in exact),
+                               '%s: %s equal, row by row' % (name, ' '.join(exact))))
             for c in names:
                 if c not in exact and c != 'ID':
                     cols[(name, c)] = [(A[i][c], B[i][c]) for i in both]
@@ -536,9 +570,11 @@ if mode == 'twin':
                 cols[('report', key, q)] = [(get(x), get(y)) for x, y in zip(sa, sb)]
         if pop:
             (ta, A), (tb, B) = [slots(os.path.join(d, 'OUTPUT', 'part-population.bin')) for d in (a, b)]
+            ra, rb = len(A) - len({(s[0], s[1]) for s in A}), len(B) - len({(s[0], s[1]) for s in B})
             A, B = {(s[0], s[1]): s for s in A}, {(s[0], s[1]): s for s in B}
-            checks.append((sorted(A) == sorted(B) and len(A) > 0, 'part-population.bin: the same %d live slots by '
-                           '(group, ID) (%d in the run on ranks)' % (len(A), len(B))))
+            checks.append((sorted(A) == sorted(B) and len(A) > 0 and ra == rb == 0, 'part-population.bin: the same %d '
+                           'live slots by (group, ID) (%d in the run on ranks), none held twice (%d, %d slots repeat '
+                           'one)' % (len(A), len(B), ra, rb)))
             both = [k for k in A if k in B]
             checks.append((all(A[k][2:7] == B[k][2:7] for k in both), 'part-population.bin: each slot\'s cell and '
                            'random state equal'))
@@ -598,20 +634,30 @@ if mode == 'twin':
         m.claim(False, 'the floor: %s moves by %.3e of its scale, between %g (resolved) and %g (round-off): neither'
                 % (name(c), D / S, RESOLVED, ROUNDOFF))
     F, where = worst_resolved(fl, cls)
+    # the closed list: a round-off column, and a spread above 10, only where the leg's list names them
+    listed = read_roundoff(rlist, leg)
+    lname = lambda c: (str(c[0]), ' '.join(str(x) for x in c[1:]))
+    for c in sorted((c for c, v in cls.items() if v == 'roundoff'), key=str):
+        if lname(c) not in listed:
+            m.claim(False, 'the floor: %s | %s holds round-off (a floor run moves it by %.3e of its scale) and the list '
+                    'of leg %s does not name it' % (lname(c) + (fl[c][1] / fl[c][0], leg)))
     if rule == 'leg':
         own = [c for c, v in cls.items() if v == 'roundoff'] + ([where] if where else [])
     else:
         own = [c for c, (S, D, _) in fl.items() if D > ULPS * ulp(S) and cls[c] != 'ambiguous']
     spread = [(fl[c][1] / fl[c][2], c) for c in own if fl[c][2] > 0]
     sp, sat = max(spread) if spread else (0.0, None)
+    for s, c in sorted([(float('inf'), c) for c in own if fl[c][2] <= 0] + [x for x in spread if x[0] > 10.0], key=str):
+        if not listed.get(lname(c), False):
+            m.claim(False, 'the floor: %s | %s: the largest over the smallest floor difference is %.3g, above 10, and the '
+                    'list of leg %s does not allow it (more floor runs, or a reason)' % (lname(c) + (s, leg)))
     n10, n0 = sum(1 for s, _ in spread if s > 10.0), sum(1 for c in own if fl[c][2] <= 0)
     print('      floor of %s and %s: F %.3e (%s), %d round-off columns, %d resolved; %s rule' % (
         os.path.basename(one), ', '.join(os.path.basename(P) for P in flo.split(',')), F, name(where) if where else '-',
         sum(1 for v in cls.values() if v == 'roundoff'), sum(1 for v in cls.values() if v == 'resolved'), rule))
     print('      draws: largest/smallest floor difference over the %d floor runs, over the %d columns whose floor sets '
-          'their bound: worst %.3g (%s); %d above 10%s; %d left unmoved by a floor run'
-          % (len(draws), len(own), sp, name(sat) if sat else '-', n10,
-             ' (the factor is no margin there: more floor runs)' if n10 else '', n0))
+          'their bound: worst %.3g (%s); %d above 10; %d left unmoved by a floor run; list of leg %s: %d columns named'
+          % (len(draws), len(own), sp, name(sat) if sat else '-', n10, n0, leg, len(listed)))
     checks, cols = collect(one, two, log)
     for ok, text in checks:
         m.claim(ok, text)

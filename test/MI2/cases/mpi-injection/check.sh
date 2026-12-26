@@ -52,6 +52,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); M2=$(cd "$here/../.." && pwd
 MPIEXEC=${MI2_MPIEXEC:-mpiexec}
 INJ=$cases/igloo-injection/injection.py
 WANT=$here/rank-files.txt
+LIST=$here/roundoff.txt
 HANDED=' [IGLOO] block mode: parcels handed over'   # IGLOO: <h> (stages <a>, events <b>, sweeps <c>)
 handed_ab() {  # the last hand-over line of a log: a + b (time-accurate hand-overs); none: -1
   awk -v h="$HANDED" 'index($0, h) == 1 {n = substr($0, length(h) + 1); gsub(/[(),]/, " ", n); split(n, w, " ");
@@ -154,9 +155,9 @@ layouts() {
     judge "$4 $L r$r" "$4" "$d"
     ab=$(handed_ab "$d/run.log")
     expect "handed  $L r$r: at least $5 parcels handed over at stages and events (a + b = $ab)" test "$ab" -ge "$5"
-    judge "same    $L r$r" twin "$one" "$d" 10 --floor "$flo" --pop
+    judge "same    $L r$r" twin "$one" "$d" 10 --floor "$flo" --pop --roundoff "$LIST" --leg "$L"
     expect "near    $L r$r ~ r1: OUTPUT/, [MI2-report] and the balances under the floor of r1 and its six twins" \
-      python3 "$M2/rank_compare.py" "$one" "$d" 10 --floor "$flo" --expect "$WANT"
+      python3 "$M2/rank_compare.py" "$one" "$d" 10 --floor "$flo" --expect "$WANT" --roundoff "$LIST" --leg "$L"
   done
 }
 layouts train 1.0 500 train 2930
@@ -169,11 +170,11 @@ for x in 2:4: 1:1: 1:1:$kk 1:1:$((2 * kk)) 1:1:$((3 * kk)) 1:1:$((4 * kk)) 1:1:$
   expect "restart : IGLOO reads its population back ($ra then $rb ranks${u:+, cfl + $u ulp})" \
     grep -q 'IGLOO restarts with its population from' "$d/run2.log"
 done
-judge "same    restart" twin "$one" "$run/restart-2-4" 10 --floor "$flo" --log run2.log --pop
+judge "same    restart" twin "$one" "$run/restart-2-4" 10 --floor "$flo" --log run2.log --pop --roundoff "$LIST" --leg restart
 rflo=$(for f in 1 2 3 4 5 6; do printf '%s,' "$run/restart-1-1p$((f * kk))"; done); rflo=${rflo%,}
 expect "near    restart ~ restart on 1 rank: OUTPUT/, the first run's [MI2-report] and balances under their floor" \
   python3 "$M2/rank_compare.py" "$run/restart-1-1" "$run/restart-2-4" 10 \
-    --floor "$rflo" --expect "$WANT"
+    --floor "$rflo" --expect "$WANT" --roundoff "$LIST" --leg restart
 # --- slip: kV = 2, the face state MOSE hands moves with the gas ------------------------------------------------------
 layouts slip 2.0 250 slip 960
 # --- across: the channel cut along y (ycut/: two blocks of 20 x 10 x 1 cells), its inlet face on both ranks ----------

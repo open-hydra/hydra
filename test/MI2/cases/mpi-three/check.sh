@@ -75,7 +75,7 @@ for r in 2 4; do
   expect "rank   r$r: MOSE's partition over $r ranks" grep -q "MPI partition: 4 blocks over $r ranks" "$run/r$r/run.log"
   expect "near   r$r ~ r1: OUTPUT/, [MI2-report] and the balances under the floor of r1 and its three twins" \
     python3 "$M2/rank_compare.py" "$run/r1" "$run/r$r" 10 --floor "$floors" --skip "$PFILES|\\.bin\$" \
-      --expect "$here/rank-files.txt"
+      --expect "$here/rank-files.txt" --roundoff "$here/roundoff.txt" --leg three
   expect "clock  r$r ~ r1: the report's step lines equal as text" cmp -s <(clock "$run/r1") <(clock "$run/r$r")
   expect "same   r$r ~ r1: IGLOO's particle files bit for bit (IGLOO's rule)" \
     python3 "$IGLOO_RC" "$run/r1/OUTPUT" "$run/r$r/OUTPUT" --files "$PFILES"

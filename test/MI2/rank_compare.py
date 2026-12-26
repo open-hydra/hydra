@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""rank_compare.py <run-A> <run-B> <tol> --expect FILE [--floor RUN,...] [--rule leg|column] [--measure] [--only REGEX]
-[--skip REGEX]: one deck on two rank (or thread) counts, or a run and its perturbed twin.
+"""rank_compare.py <run-A> <run-B> <tol> --expect FILE [--floor RUN,... --roundoff LIST --leg NAME] [--rule leg|column]
+[--measure] [--only REGEX] [--skip REGEX]: one deck on two rank (or thread) counts, or a run and its perturbed twin.
 
 Compares every file of <run-A>/OUTPUT with the file of the same name in <run-B>/OUTPUT, the [MI2-report] lines of the
 two run.log, the counts the coupler prints at the end of a run ([MI2-Channels] limits and shortfalls, the reaction
@@ -32,12 +32,15 @@ periodic box of mpi-igloo: D = 0), while on ranks IGLOO sums it per rank, then o
 count sets (61 ulp of its scale on 2 ranks; 1.5 times the column bound, 7e-4 of the leg bound, three twins). Each file's line gives
 its worst ratio of e to the bound of the rule (1 = at the bound), the column of it, the worst under the other rule, how
 many values pass only through the last printed digit, and its round-off columns. The DRAWS line gives, over the columns
-whose floor sets their bound, the largest ratio of the largest to the smallest e over the floor runs (above 10, K is no
-margin there: take more floor runs). The ratio guards a bound taken from a lucky small draw. A ratio that stays above 10
-as floor runs are added, the largest e unchanged, comes from one run that barely moves the column; the bound, taken from
-the largest e, is then the stable maximum: three closures of the balances on mpi-injection's inlet deck (on one, of
-scale 1.26, one floor run moves it by 1.1e-16, another by 0.17; six runs give the largest e of three; the runs on ranks
-move these columns by 0 to 0.03 of the bound).
+whose floor sets their bound, the largest ratio of the largest to the smallest e over the floor runs. The ratio guards a
+bound taken from a lucky small draw. A ratio that stays above 10 as floor runs are added, the largest e unchanged, comes
+from one run that barely moves the column; the bound, taken from the largest e, is then the stable maximum: three
+closures of the balances on mpi-injection's inlet deck (on one, of scale 1.26, one floor run moves it by 1.1e-16,
+another by 0.17; six runs give the largest e of three; the runs on ranks move these columns by 0 to 0.03 of the bound).
+--roundoff LIST --leg NAME (required with --floor): the closed list of the columns that may hold round-off in leg NAME
+(read_roundoff gives the format; the case's roundoff.txt). A round-off column the list does not name fails, and so does
+a column whose floor sets its bound with that ratio above 10 (or a floor run that leaves it unmoved) where the list does
+not allow a spread: each needs its line and its reason. A LIST line counts the columns named and found.
 --measure: judge nothing, print the floor of the pair <run-A>, <run-B> instead: F over the resolved columns (the worst
 line) and a ROUNDOFF line with the count of round-off columns.
 
@@ -78,7 +81,8 @@ def block_columns(lines):
     m = re.search(r'VARIABLES\s*=\s*(.*?)(?=\n\s*ZONE)', text, re.S | re.I)
     if not m:
         return None
-    nvar = len(re.findall(r'"[^"]*"|[^\s,"]+', m.group(1)))
+    vnames = [v.strip('"') for v in re.findall(r'"[^"]*"|[^\s,"]+', m.group(1))]
+    nvar = len(vnames)
     keys, zone, need, k = [], 0, [], 0
     for line in lines:
         u = line.strip().upper()
@@ -105,7 +109,7 @@ def block_columns(lines):
             while need and k >= need[0][1]:
                 need.pop(0)
                 k = 0
-            row.append((zone, need[0][0]) if need else None)
+            row.append((zone, vnames[need[0][0] - 1]) if need else None)
             k += 1
         keys.append(row)
     return keys
@@ -135,6 +139,34 @@ ULPS = 4
 #: the rule of --floor unless --rule names the other
 RULE_DEFAULT = 'leg'
 INF = float('inf')
+
+
+def colname(key):
+    """A column's name in a leg's list: a Tecplot variable's name (every zone), a header number's line and place, a
+    row file's or a log line's leading words and the number's place (#j: the j-th token of the line, from 0)."""
+    if key[0] == 'header':
+        return 'header %d #%d' % (key[1] + 1, key[2])
+    if isinstance(key[0], int):
+        return key[1]
+    return ('%s #%d' % key).strip()
+
+
+def read_roundoff(path, leg):
+    """The columns that may hold round-off in leg `leg`: {(part, column): spread allowed}. A line of the list is
+    <legs> | <part> | <column> | spread or - | <reason>: legs a comma-separated list or *, part an OUTPUT/ file or a part
+    of run.log ([MI2-report], [balances], [counts]; injection.py: report, population or a record file), column as
+    colname gives it; spread: the largest over the smallest floor difference may exceed 10 there; the reason, one line,
+    is required. Lines starting with # are comments."""
+    out = {}
+    for n, line in enumerate(open(path), 1):
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        f = [x.strip() for x in line.rstrip('\n').split('|')]
+        if len(f) != 5 or not f[0] or not f[1] or not f[2] or f[3] not in ('spread', '-') or not f[4]:
+            sys.exit('%s:%d: <legs> | <part> | <column> | spread or - | <reason> expected' % (path, n))
+        if leg in [x.strip() for x in f[0].split(',')] or f[0] == '*':
+            out[(f[1], f[2])] = f[3] == 'spread'
+    return out
 
 
 def ulp(x):
@@ -248,22 +280,25 @@ def bounds(c, S, K, F, fl, cls):
 def draw_spread(fl, cls, where, rule):
     """Over the columns whose floor difference sets their bound under the rule (leg: the column of F and the round-off
     columns; column: those whose D exceeds ULPS ulp of their scale), the largest over the smallest difference over the
-    floor runs: (worst finite spread, where, the count above 10, the count a floor run leaves unmoved, the count)."""
+    floor runs: (worst finite spread, where, the count above 10, the count a floor run leaves unmoved, the count, the
+    columns above 10 or left unmoved by a floor run with their spread)."""
     if rule == 'leg':
         cols = [c for c, v in cls.items() if v == 'roundoff'] + ([where] if where is not None else [])
     else:
         cols = [c for c, (S, D, _) in fl.items() if D > ULPS * ulp(S) and cls.get(c) != 'ambiguous']
-    worst, at, n10, n0 = 0.0, None, 0, 0
+    worst, at, n10, n0, wide = 0.0, None, 0, 0, []
     for c in cols:
         S, D, dmin = fl[c]
         if dmin <= 0:
             n0 += 1
+            wide.append((c, INF))
             continue
         if D / dmin > 10.0:
             n10 += 1
+            wide.append((c, D / dmin))
         if D / dmin > worst:
             worst, at = D / dmin, c
-    return worst, at, n10, n0, len(cols)
+    return worst, at, n10, n0, len(cols), wide
 
 
 def judge(name, la, lb, K, F, fl, cls, rule):
@@ -373,9 +408,14 @@ def main():
     expect = opt[opt.index('--expect') + 1] if '--expect' in opt else None
     flo = opt[opt.index('--floor') + 1] if '--floor' in opt else None
     rule = opt[opt.index('--rule') + 1] if '--rule' in opt else RULE_DEFAULT
-    if set(opt) - {'--measure', '--only', '--skip', '--expect', '--floor', '--rule', only, skip, expect, flo, rule} or \
-            rule not in ('column', 'leg'):
+    rlist = opt[opt.index('--roundoff') + 1] if '--roundoff' in opt else None
+    leg = opt[opt.index('--leg') + 1] if '--leg' in opt else None
+    if set(opt) - {'--measure', '--only', '--skip', '--expect', '--floor', '--rule', '--roundoff', '--leg', only, skip,
+                   expect, flo, rule, rlist, leg} or rule not in ('column', 'leg'):
         sys.exit(__doc__)
+    if (flo is None) != (rlist is None) or (rlist is None) != (leg is None):
+        sys.exit('rank_compare.py: --floor takes --roundoff FILE --leg NAME, the leg\'s list of round-off columns\n'
+                 + __doc__)
     if expect is None and not measure:
         sys.exit('rank_compare.py: --expect FILE is required (what the deck must give)\n' + __doc__)
     if flo is not None and (measure or tol <= 0):
@@ -416,11 +456,29 @@ def main():
         nr = sum(1 for v in cls.values() if v == 'roundoff')
         print('FLOOR %d runs; F %.3e at %s; %d round-off columns, %d resolved; rule %s, factor %g'
               % (len(draws), F, '%s %s' % fwhere if fwhere else '-', nr, len(cls) - nr - len(amb), rule, tol))
-        sp, sat, n10, n0, ns = draw_spread(fl, cls, fwhere, rule)
+        sp, sat, n10, n0, ns, wide = draw_spread(fl, cls, fwhere, rule)
         print('DRAWS largest/smallest floor difference over the %d runs, over the %d columns whose floor sets their bound '
-              '(%s rule): worst %.3g at %s; %d above 10%s; %d left unmoved by a floor run'
-              % (len(draws), ns, rule, sp, '%s %s' % sat if sat else '-', n10,
-                 ' (the factor is no margin there: more floor runs)' if n10 else '', n0))
+              '(%s rule): worst %.3g at %s; %d above 10; %d left unmoved by a floor run'
+              % (len(draws), ns, rule, sp, '%s %s' % sat if sat else '-', n10, n0))
+        # the closed list: a round-off column, and a spread above 10, only where the leg's list names them
+        listed = read_roundoff(rlist, leg)
+        rcols = sorted((c for c, v in cls.items() if v == 'roundoff'), key=str)
+        for c in rcols:
+            if (c[0], colname(c[1])) not in listed:
+                S, D, _ = fl[c]
+                print('FAIL  the floor: %s | %s holds round-off (a floor run moves it by %.3e of its scale) and the '
+                      'list of leg %s does not name it' % (c[0], colname(c[1]), D / S, leg))
+                bad += 1
+        for c, s in wide:
+            if not listed.get((c[0], colname(c[1])), False):
+                print('FAIL  the floor: %s | %s: the largest over the smallest floor difference is %.3g, above 10, and '
+                      'the list of leg %s does not allow it (more floor runs, or a reason)' % (c[0], colname(c[1]), s, leg))
+                bad += 1
+        rnames = {(c[0], colname(c[1])) for c in rcols}
+        print('LIST  leg %s of %s: %d columns named; here %d columns of round-off (%d names: the zones of a field share '
+              'one), %d of those names not in the list; %d named columns resolved here'
+              % (leg, os.path.basename(rlist), len(listed), len(rcols), len(rnames),
+                 sum(1 for k in rnames if k not in listed), sum(1 for k in listed if k not in rnames)))
     pairs = []
     if not fa and not fb:
         print('FAIL  no file of OUTPUT/ to compare in either run')
