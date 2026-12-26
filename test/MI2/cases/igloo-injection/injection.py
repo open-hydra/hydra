@@ -15,6 +15,10 @@
   zero <run>                 parcels-per-cell = 0, no sites: igloo-injected zero at every step, nothing in flight, no
                              release record
   slip <run>                 kV /= 1: the books of every step, releases and exits, the gas no longer uniform
+  crossings <run> [n]        the crossings of faces between blocks (cut along x) of the run's parcels, counted from its
+                             records: a released parcel's X at its release against its X at its exit or in the snapshot
+                             (each parcel moves along +x: every face between the two crossed once); printed as
+                             'CROSSINGS <count>', with n the claim that the count is n (a closed form)
   continued <one> <two>      the report lines igloo-injected and igloo-parcels of the restart's run (run2.log) are those
                              of the same steps of the run in one go; released + pending = the inflow since the first
                              run's start at every step of the restart; no release at the restart's first step
@@ -699,6 +703,30 @@ ext = table(ext_path, EXIT) if os.path.exists(ext_path) else []
 print('      deck: %d sites, N %d, u %.6g m/s, g %.12e kg/(s m2), G %.12e, krho %g, kV %g; site rate %.12e kg/s; '
       'cadence %.12e s; %d steps of %.6e s' % (len(sites), p['N'], p['u'], g, rec['G'], rec['krho'], rec['kV'], Rs[0],
                                               cad, len(st), st[0]['t1'] - st[0]['t0']))
+
+if mode == 'crossings':
+    nz = sum(1 for l in open(os.path.join(run, 'MESH', 'mesh.tec')) if l.lstrip().startswith('ZONE'))
+    lo = [min(nodes(run, z)[0][0]) for z in range(nz)]
+    faces = sorted(set(lo) - {min(lo)})
+    start = keyed(rel_path)[0]
+    end, rep_end = {}, 0
+    for f in ('part-outloc-A.bin', 'part-snapshot-A.bin'):
+        q = os.path.join(run, 'OUTPUT', f)
+        rows = keyed(q)[0] if os.path.exists(q) else {}
+        rep_end += sum(1 for k in rows if k in end)
+        end.update({k: r['X'] for k, r in rows.items()})
+    gone = [k for k in start if k not in end]
+    back = [k for k in start if k in end and end[k] < start[k]['X']]
+    n = sum(sum(1 for f in faces if start[k]['X'] < f <= end[k]) for k in start if k in end)
+    m.claim(len(start) > 0 and not gone and not back and rep_end == 0 and len(end) == len(start),
+            'crossings: %d released parcels, each with one end (an exit or the snapshot: %d without, %d in both, %d '
+            'more ends than releases), none moved back along x (%d)' % (len(start), len(gone), rep_end,
+                                                                      len(end) - len(start), len(back)))
+    if len(args) > 1:
+        m.claim(n == int(args[1]), 'crossings: %d of the faces x = %s, the closed form %s' % (n, ', '.join('%g' % f for
+                                                                                                    f in faces), args[1]))
+    print('CROSSINGS %d' % n)
+    m.done('igloo-injection')
 
 if mode == 'zero':
     m.claim(p['N'] == 0, 'the deck: parcels-per-cell = 0 (%d)' % p['N'])
