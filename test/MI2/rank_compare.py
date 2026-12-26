@@ -118,7 +118,7 @@ def report_lines(run):
     return [l for l in open(p, errors='replace').read().split('\n') if '[MI2-report]' in l]
 
 
-END_COUNTS = re.compile(r'^ \[(WARNING\] MI2|MI2\]) (\[MI2-Channels\]: |the reaction guard scaled )')
+END_COUNTS = re.compile(r'^ \[(WARNING\] MI2:|MI2\]) (\[MI2-Channels\]: |the reaction guard scaled )')
 RULE = re.compile(r'^\s*=+\s*$')
 
 
