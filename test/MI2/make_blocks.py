@@ -12,18 +12,24 @@
         T = Tb (equal pressure). Every other line is copied
     make_blocks.py ic-columns <case-dir> <src-case-dir>
         <src-case-dir>/make_case.py on every zone of <case-dir>/INPUT/part-ic.tec (ICE's velocity and number density)
-    make_blocks.py population <src-population.txt> <u> <dst-population.txt> [f]
-        the population with velocity u along x for every parcel (column u); with f, each parcel's y moved by f dy toward
-        the nearer face y = const of the box (dy the spacing of the parcels' rows, the faces half a row beyond the first
-        and the last row): off the rows' centre lines, the dual-node lines of gas order 2; every other column copied as
-        text
+    make_blocks.py population <src-population.txt> <u> <dst-population.txt> [--alternate] [--v V] [--dy F] [--dx F]
+                          [--n A,K,NB]
+        the population with velocity u along x for every parcel (column u); the parcels lie on rows (y) and columns (x)
+        evenly spaced, j the row and c the column from 0, the faces y = const of the box half a row beyond the first and
+        the last row. --alternate: u on the rows of even j, -u on the others; --v V: v = V toward the nearer face
+        y = const; --dy F: y moved by F dy toward that face; --dx F: x moved by F dx along the parcel's own motion (dy,
+        dx the spacings: off the cells' centre lines, the lines of the nodes of gas order 2's dual cells); --n A,K,NB:
+        N times 1 + A sin(K j + b), b = 1 + c // (columns / NB) the block of the column, NB blocks of equal columns
+        along x. One parcel per line as in src, in its order; every other column copied as text
     make_blocks.py bump <file> <k> <section>:<key>
         in place: the value of key in [section] of an INI file raised to the k-th double above it (a perturbation of
         round-off size for the floor of a rank gate); every other line as it is
-    make_blocks.py wave <case-dir> <a> <k>
+    make_blocks.py wave <case-dir> <a> <k> [j]
         in place, MESH/mesh.tec and every INPUT/*-ic.tec: the x of each node moved by a dx sin(k j) (dx the first
         zone's first cell width along i, j the node's index along j from 0), the same in every zone and file: the faces
-        between the blocks and the outer pair stay matched node for node, and curve along j. The other values as they are
+        between the blocks and the outer pair stay matched node for node, and curve along j. With j: the y of each node
+        moved by a dy sin(k i) (dy the first zone's first cell height along j, i the node's index along i from 0), for
+        blocks cut along j. The other values as they are
 
 Then: test/MI2/regen_case.sh <case> <scratch> GPB BCB ICB --install (ATLAS writes INPUT/)."""
 import importlib.util
@@ -163,30 +169,71 @@ def ic_columns(case, src_case):
     print('[make_blocks] %s: %d zones rewritten by %s' % (tec, len(heads), os.path.join(src_case, 'make_case.py')))
 
 
-def population(src, u, dst, f=None):
+def population(src, u, dst, opt):
+    import math
     L = open(src).read().split('\n')
     head = L[0].split()
-    if 'u' not in head or 'y' not in head:
-        sys.exit('[make_blocks] %s: no column u or y in %s' % (src, L[0]))
-    c, cy = head.index('u'), head.index('y')
+    if any(k not in head for k in ('x', 'y', 'u', 'v', 'N')):
+        sys.exit('[make_blocks] %s: columns x, y, u, v, N expected in %s' % (src, L[0]))
+    cx, cy, cu, cv, cn = [head.index(k) for k in ('x', 'y', 'u', 'v', 'N')]
     rows = [l.split() for l in L[1:] if l.strip()]
-    ys = sorted({float(t[cy]) for t in rows})
-    dy = ys[1] - ys[0] if len(ys) > 1 else 0.0
-    if f is not None and (len(ys) < 2 or any(abs((b - a) - dy) > 1e-9 * dy for a, b in zip(ys, ys[1:]))):
-        sys.exit('[make_blocks] %s: the rows of parcels are not evenly spaced along y' % src)
+    lines = {}
+    for name, col in (('rows', cy), ('columns', cx)):
+        v = sorted({float(t[col]) for t in rows})
+        d = v[1] - v[0] if len(v) > 1 else 0.0
+        if len(v) < 2 or any(abs((b - a) - d) > 1e-9 * d for a, b in zip(v, v[1:])):
+            sys.exit('[make_blocks] %s: the %s of parcels are not evenly spaced' % (src, name))
+        lines[name] = (v, d)
+    (ys, dy), (xs, dx) = lines['rows'], lines['columns']
+    if len(rows) != len(ys) * len(xs):
+        sys.exit('[make_blocks] %s: %d parcels, not one per row and column (%d x %d)' % (src, len(rows), len(ys), len(xs)))
     mid = 0.5 * (ys[0] + ys[-1])
+    if opt['n'] is not None and len(xs) % int(opt['n'][2]):
+        sys.exit('[make_blocks] %s: %d columns do not split into %d blocks' % (src, len(xs), int(opt['n'][2])))
     out = [L[0]]
     for t in rows:
-        t[c] = u
-        if f is not None:
-            y = float(t[cy])
-            if abs(y - mid) <= 1e-9 * dy:
-                sys.exit('[make_blocks] %s: a row at the box\'s middle has no nearer face' % src)
-            t[cy] = repr(y + (f if y > mid else -f) * dy)
+        x, y = float(t[cx]), float(t[cy])
+        j = min(range(len(ys)), key=lambda q: abs(ys[q] - y))
+        c = min(range(len(xs)), key=lambda q: abs(xs[q] - x))
+        s = -1.0 if opt['alternate'] and j % 2 else 1.0
+        w = 1.0 if y > mid else -1.0
+        if abs(y - mid) <= 1e-9 * dy and (opt['dy'] or opt['v']):
+            sys.exit('[make_blocks] %s: a row at the box\'s middle has no nearer face' % src)
+        t[cu] = repr(s * float(u))
+        if opt['v']:
+            t[cv] = repr(w * opt['v'])
+        if opt['dy']:
+            t[cy] = repr(y + w * opt['dy'] * dy)
+        if opt['dx']:
+            t[cx] = repr(x + s * opt['dx'] * dx)
+        if opt['n'] is not None:
+            A, K, nb = opt['n']
+            b = 1 + c // (len(xs) // int(nb))
+            t[cn] = repr(float(t[cn]) * (1.0 + A * math.sin(K * j + b)))
         out.append(' '.join(t))
     open(dst, 'w').write('\n'.join(out) + '\n')
-    print('[make_blocks] %s: %d parcels, u = %s%s' % (dst, len(out) - 1, u, '' if f is None else
-          ', y moved by %s dy (dy = %.6e) toward the nearer face' % (f, dy)))
+    print('[make_blocks] %s: %d parcels (%d rows, %d columns), u = %s%s%s, y %+g dy toward the nearer face, x %+g dx '
+          'along the motion, N %s' % (dst, len(out) - 1, len(ys), len(xs), u, ' alternate' if opt['alternate'] else '',
+                                      ', v = %g toward the nearer face' % opt['v'] if opt['v'] else '', opt['dy'],
+                                      opt['dx'], 'times 1 + %g sin(%g j + b), %d blocks' % tuple(opt['n'])
+                                      if opt['n'] is not None else 'as src'))
+
+
+def population_options(a):
+    opt, k = {'alternate': False, 'v': 0.0, 'dy': 0.0, 'dx': 0.0, 'n': None}, 0
+    while k < len(a):
+        if a[k] == '--alternate':
+            opt['alternate'] = True
+            k += 1
+        elif a[k] in ('--v', '--dy', '--dx') and k + 1 < len(a):
+            opt[a[k][2:]] = float(a[k + 1])
+            k += 2
+        elif a[k] == '--n' and k + 1 < len(a) and len(a[k + 1].split(',')) == 3:
+            opt['n'] = [float(x) for x in a[k + 1].split(',')]
+            k += 2
+        else:
+            sys.exit('[make_blocks] population: option %s not understood\n%s' % (a[k], __doc__))
+    return opt
 
 
 def up(x, k):
@@ -216,7 +263,7 @@ def bump(path, k, where):
     print('[make_blocks] %s: [%s] %s raised by %d ulp' % (path, sec, key, k))
 
 
-def wave(case, a, k):
+def wave(case, a, k, axis='i'):
     import glob
     import math
     files = [os.path.join(case, 'MESH', 'mesh.tec')] + sorted(glob.glob(os.path.join(case, 'INPUT', '*-ic.tec')))
@@ -233,17 +280,23 @@ def wave(case, a, k):
             at = [i for i in range(h + 1, end) if L[i].strip() and not re.match(r'\s*[A-Za-z]', L[i])]
             if len(at) < 3 * I * J * K or any(len(L[i].split()) != 1 for i in at[:I * J * K]):
                 sys.exit('[make_blocks] %s zone %d: not one value per line for its nodes' % (path, z + 1))
-            x = [float(L[i].replace('D', 'E')) for i in at[:I * J * K]]
+            nn = I * J * K
+            q0 = nn if axis == 'j' else 0
+            if axis == 'j' and (len(at) < 3 * nn or any(len(L[i].split()) != 1 for i in at[nn:2 * nn])):
+                sys.exit('[make_blocks] %s zone %d: not one value per line for its nodes' % (path, z + 1))
+            x = [float(L[i].replace('D', 'E')) for i in at[q0:q0 + nn]]
             if dx is None:
-                dx = x[1] - x[0]
+                dx = x[I] - x[0] if axis == 'j' else x[1] - x[0]
                 if not dx > 0:
-                    sys.exit('[make_blocks] %s: the first cell width along i is not > 0' % path)
-            for n in range(I * J * K):
-                j = (n // I) % J
-                L[at[n]] = ' %.17E' % (x[n] + a * dx * math.sin(k * j))
+                    sys.exit('[make_blocks] %s: the first cell width along %s is not > 0' % (path, axis))
+            for n in range(nn):
+                q = n % I if axis == 'j' else (n // I) % J
+                L[at[q0 + n]] = ' %.17E' % (x[n] + a * dx * math.sin(k * q))
                 moved += 1
         open(path, 'w').write('\n'.join(L))
-        print('[make_blocks] %s: %d nodes moved along x by %g dx sin(%g j), dx = %.6e' % (path, moved, a, k, dx))
+        print('[make_blocks] %s: %d nodes moved along %s by %g d%s sin(%g %s), d%s = %.6e' % (
+            path, moved, 'y' if axis == 'j' else 'x', a, 'y' if axis == 'j' else 'x', k, 'i' if axis == 'j' else 'j',
+            'y' if axis == 'j' else 'x', dx))
 
 
 def main():
@@ -259,12 +312,12 @@ def main():
         ini(a[1], int(a[2]), a[3], temps, axis)
     elif a[:1] == ['ic-columns'] and len(a) == 3:
         ic_columns(os.path.abspath(a[1]), os.path.abspath(a[2]))
-    elif a[:1] == ['population'] and len(a) in (4, 5):
-        population(a[1], a[2], a[3], float(a[4]) if len(a) == 5 else None)
+    elif a[:1] == ['population'] and len(a) >= 4:
+        population(a[1], a[2], a[3], population_options(a[4:]))
     elif a[:1] == ['bump'] and len(a) == 4 and ':' in a[3]:
         bump(a[1], int(a[2]), a[3])
     elif a[:1] == ['wave'] and len(a) == 4:
-        wave(a[1], float(a[2]), float(a[3]))
+        wave(a[1], float(a[2]), float(a[3]), axis)
     else:
         sys.exit(__doc__)
 
