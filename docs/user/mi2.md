@@ -41,11 +41,13 @@ a run on one rank. The coupler's sums over the blocks run in block order, so a r
 the number of ranks; IGLOO adds the sums of its ranks in rank order, so with one thread per rank a run on a given number
 of ranks repeats bit for bit (IGLOO's threads add a cell's deposits in no fixed order). A coupled run on ranks is not
 bit-identical to one rank in general: when parcels share cells, the deposits of several parcels in one cell are summed
-in another order on ranks, and from some step on the clock moves by an ulp; at gas order 2 on curved faces between
-ranks, parcels started on the centre lines of the cells differed at round-off too (5.5e-13 of the gas velocity's scale,
-measured on `test/MI2/cases/mpi-igloo`), and that deck with its parcels off those lines is bit-identical (measured, not
-proven). IGLOO's totals in the coupling report (`[MI2-Coupling] report`) are summed on each rank, then over the ranks,
-and can differ from one rank's at round-off.
+in another order on ranks (IGLOO adds a cell's deposits in the order of its parcel slots, and a new parcel takes the
+first slot free on its own rank), also where all the parcels of each cell belong to one rank, and from some step on the
+clock moves by an ulp; at gas order 2 on curved faces between ranks, one parcel per cell started on the centre lines
+of the cells differed at round-off too in one population (every row at +40 m/s: 5.5e-13 of the gas velocity's scale,
+measured on `test/MI2/cases/mpi-igloo`) and not in another (that deck's, its rows alternating and their numbers varied
+by row and block), and that deck, one parcel per cell off those lines, is bit-identical (measured, not proven). IGLOO's totals in the coupling report
+(`[MI2-Coupling] report`) are summed on each rank, then over the ranks, and can differ from one rank's at round-off.
 Rank 0 writes the log of the run; the other ranks write their output, their errors included, to `MI2-rank<r>.log` in the
 case directory, as rank 0's log says at start.
 
