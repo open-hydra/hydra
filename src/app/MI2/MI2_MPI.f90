@@ -22,7 +22,7 @@ module hydraMI2_MPI
   public :: Chain_Take, Chain_Pass, Chain_End
   public :: Root_Gather, Mesh_Carrier, Check_Owners, File_Digest, Same_File_All, Bcast_Text, Same_Reason
 
-  !> The tags of hydra's messages, apart from MOSE's (0-6) and ICE's
+  !> The tags of hydra's messages, apart from MOSE's (0-11) and ICE's
   integer, parameter :: TAG_CHAIN = 9101, TAG_GATHER = 9102
 
   interface Chain_Take
@@ -40,7 +40,7 @@ contains
   !> MPI for the three solvers: MOSE's mpi_init_env starts it (MPI_THREAD_FUNNELED: the calls come from the primary
   !  thread outside the parallel regions), ICE's (no communicator: MPI_COMM_WORLD) and IGLOO's take its ranks; IGLOO's
   !  before any mpi_bcast_orion (Mesh_Carrier). A rank other than 0 writes its standard output
-  !  to MI2-rank<r>.log in the case folder: the log of the run is rank 0's.
+  !  to MI2-rank<r>.log in the case folder: the log of the run is rank 0's, which names those files.
   subroutine MI2_MPI_Init ()
     use MOSE_Mod_MPI,  only: MOSE_mpi_init => mpi_init_env
     use ICE_Mod_MPI,   only: ICE_mpi_init => mpi_init_env
@@ -54,6 +54,11 @@ contains
     if ( .not. mpi_is_root ) then
       write(f,'(A,I0,A)') 'MI2-rank', mpi_rank_, '.log'
       open( unit=output_unit, file=trim(f), status='replace', action='write' )
+    elseif ( mpi_size_ == 2 ) then
+      write(*,'(A)') ' [MI2] the output of MPI rank 1, its errors included, goes to MI2-rank1.log in the folder of the run'
+    elseif ( mpi_size_ > 2 ) then
+      write(*,'(A,I0,A,I0,A)') ' [MI2] the output of MPI ranks 1 to ', mpi_size_ - 1, ', their errors included, goes to '// &
+        'MI2-rank1.log to MI2-rank', mpi_size_ - 1, '.log in the folder of the run'
     endif
 
   end subroutine MI2_MPI_Init

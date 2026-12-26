@@ -558,7 +558,7 @@ contains
       call give_step( ICE_simulation%domain(1), dt, why )
       if ( len(why) > 0 ) then
         write(*,'(A)') E_//'ICE does not take the time step of '//Step_Group(c)//': '//why
-        call MI2_Abort ()
+        call MI2_Stop_All ()
       endif
     endif
     if ( IGLOO_Shares(c) ) then

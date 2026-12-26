@@ -1467,7 +1467,7 @@ contains
         write(*,'(A,I0,A,I0,3A,ES12.4,A)') E_//'ICE family ', g, ' (material ', mat_of(g), &
           ') loses mass and INPUT/', trim(ICE_phase_prefix), 'coupling.txt has no reaction for its material (peak of '// &
           'cond_phase%source(1) ', peak, ' kg/(m3 s)): the gas would not receive it'
-        call MI2_Abort ()
+        call MI2_Stop_All ()
       endif
     enddo
 
