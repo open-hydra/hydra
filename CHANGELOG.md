@@ -8,6 +8,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `hydra-MF`: the coupled ablating wall, a FUSS face of type `307` coupled to a MOSE `103` face that blows the solid's
+  pyrolysis gas (`[HYDRA-Ablation]`, `src/app/MF/MF_Lib_Ablation.f90`). At every coupling step, or at every stage when
+  MOSE and FUSS advance stage by stage, hydra hands FUSS the wall pressure, the coefficient
+  `rho_e u_e C_H = q_w / (h_r - h_ew)`, the recovery enthalpy `h_r` and `q_rad`, and hands MOSE the wall temperature
+  and the gas mass flux FUSS computed; a report line per coupling step gives the mass and the energy the two sides
+  exchanged. Also under MPI. It needs FUSS's branch `worktree-porous-pyrolysis` and MOSE's branch
+  `feat/coupled-ablating-wall`, which no release holds yet (see
+  [Installation](docs/getting-started/installation.md#components-and-their-releases)). Test cases `test/coupled-307`
+  (the conjugate flat plate, stage by stage), `test/coupled-307-n2stag` (hot nitrogen on a TACOT plate, the loose
+  coupling) and `test/mf-mpi` (one rank against four); `tools/hr_producer.py` writes `h_r` per face from an
+  adiabatic-wall MOSE run, `tools/pyrolysis_gas_table.py` the blown gas's composition against the wall temperature.
+- `hydra-AF`: built on the same FUSS branch (its boundary tables and the checked interface of its hook); a FUSS `307`
+  face is refused (ARES has no blowing wall).
+- Build: `src/lib/MORPH`, a submodule, is FUSS's mesh-motion library, handed to FUSS through `MORPH_PATH`;
+  `-DHYDRA_EXE_SUFFIX=<suffix>` names the executable of a second build tree apart (`bin/hydra_MF-mpi`); with gfortran
+  and MPI the build adds `-fallow-argument-mismatch` and keeps the MPI library's underscored names.
+- `hydra-MF`: `[HYDRA-Ablation] stage-iterations` (default `30`): on the stage-by-stage path the coupled ablating
+  walls' (FUSS `307`) exchange is iterated within each stage, a secant per face, until the coefficient is taken at the
+  wall temperature FUSS computes with it (to `[FUSS-Ablation] seb-tol`); `0` keeps one exchange per stage. The report
+  line gains the retries per face-stage (none on a coupling step that makes no exchange, which says `held 0`). Needs
+  FUSS's `Shared_Step_Stage_Open`, `_Retry`, `_Update`. A value other than the default in a run without a `307` face
+  is refused, as are the other keys of the coupled ablating wall. A trial wall temperature of the iteration, or FUSS's
+  answer to it, that is not a finite number stops the run.
+- `hydra-MF`: on the stage-by-stage path `[HYDRA-Ablation] env-dump` writes, per coupled ablating wall (FUSS `307`)
+  face and step, the values handed before FUSS's step and the last handed at each of its stages, with the step's dt;
+  FUSS's test program reruns the solid from that file (`test/unit/shared_step_check replay`), byte for byte on
+  `test/coupled-307` (`test/coupled-307-n2stag/replay.py --stages`). A run that changes between that step and the one
+  in which each solver takes its own stages while `env-dump` is set stops at the first exchange of the other kind.
+- `hydra-MF`: `[HYDRA-Ablation] handover-dump` (default `none`): on the stage-by-stage path, the wall temperature and
+  mass flux of every coupled ablating wall (FUSS `307`) face as FUSS's stage gave them and as MOSE's stage blows
+  them, at every stage; `test/coupled-307` writes it and its check requires the two equal at every stage.
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
   in which the others took mass: none, as the first are served first.
@@ -52,6 +83,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `hydra-MF`, `hydra-AF`: the FUSS zones' `qw` in `hydra-wall*.tec` is the heat flux into the solid on every face (it
+  was the flux along the face's growing index). The flat-plate decks drop `[FUSS-Numerics] irs`, a key FUSS does not
+  register (`irs-beta > 0` switches IRS on).
+- `hydra-MF`: `[HYDRA-Ablation] coefficient-relaxation` below `1` is refused in a time-accurate run (stage by stage or
+  not), also when `time-accurate = true` is written into `input.ini` during a run started loose; it stays accepted
+  when `[HYDRA-Parameters] time-accurate = false`, and there the first exchange prints a warning line: FUSS then
+  advances in physical time, and the relaxed coefficient makes the wall history of a transient not the physical one;
+  a steady state is not affected.
 - `hydra-MF` and `hydra-MI2` require MOSE 1.2 or a later 1.x release (`cmake/Releases.cmake`): the gas flux a
   pyrolysing wall `504` blows and its blowing velocity, which `hydra-MI2` hands IGLOO (with MOSE 1.1 `hydra-MI2` does
   not compile). A `deps.lock` that holds an older MOSE selects again.
