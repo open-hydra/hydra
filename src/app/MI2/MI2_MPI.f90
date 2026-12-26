@@ -443,22 +443,26 @@ contains
 
   !> Every rank read the same bytes of path: the digest each rank took before it read the file (before), and the one of
   !  the file now, must be the same on every rank and equal to each other; otherwise every rank stops (an error every
-  !  rank finds: MI2_Stop_All). Every rank calls it, after its read and before any check of what it read; nothing on
-  !  one rank.
-  subroutine Same_File_All ( path, before )
+  !  rank finds: MI2_Stop_All). absent: a file no rank can read passes too (the caller's read then says so on every
+  !  rank). Every rank calls it, after its read and before any check of what it read; nothing on one rank.
+  subroutine Same_File_All ( path, before, absent )
     implicit none
-    character(len=*), intent(in) :: path
-    integer(int64),   intent(in) :: before(3)
+    character(len=*),  intent(in) :: path
+    integer(int64),    intent(in) :: before(3)
+    logical, optional, intent(in) :: absent
 #ifdef USE_MPI
     integer(int64) :: h(6), lo(6), hi(6)
     integer :: ierr
+    logical :: none
 
     if ( mpi_size_ <= 1 ) return
     h(1:3) = before
     h(4:6) = File_Digest( path )
     call MPI_ALLREDUCE( h, lo, 6, MPI_INTEGER8, MPI_MIN, MPI_COMM_WORLD, ierr )
     call MPI_ALLREDUCE( h, hi, 6, MPI_INTEGER8, MPI_MAX, MPI_COMM_WORLD, ierr )
-    if ( all(lo == hi) .and. all(lo(1:3) == lo(4:6)) .and. lo(1) >= 0_int64 ) return
+    none = .false.
+    if ( present(absent) ) none = absent
+    if ( all(lo == hi) .and. all(lo(1:3) == lo(4:6)) .and. (lo(1) >= 0_int64 .or. none) ) return
     write(*,'(3A)') ' [ERROR] MI2: the MPI ranks did not all read the same ', path, ' (it differs between the '// &
       'ranks, or it changed while they read it): every rank must read one file'
     call MI2_Stop_All()

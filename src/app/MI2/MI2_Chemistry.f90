@@ -84,6 +84,8 @@ contains
   subroutine Load_Chemistry ( which, prefix, names, evaporates, burns, carries, released )
     use FLINT_Lib_Thermodynamic, only: ns, species_names
     use MOSE_Global_m,           only: MOSE_phase_prefix
+    use hydraMI2_MPI,            only: File_Digest, Same_File_All
+    use iso_fortran_env,         only: int64
     integer,          intent(in) :: which
     character(len=*), intent(in) :: prefix, names(:)
     logical,          intent(in) :: evaporates(:), burns(:), carries(:), released(:)
@@ -98,6 +100,7 @@ contains
     logical, allocatable  :: given(:)             ! the gas species that the reaction being read has a gas line for
     integer :: u, ios, m, nw, nline, nspecies, proc
     logical :: exists, hasFormat, hasGas
+    integer(int64) :: h(3)
 
     t => Table(which)
     fname  = 'INPUT/'//trim(prefix)//'coupling.txt'
@@ -109,6 +112,10 @@ contains
       t%mat(m)%name = adjustl(names(m))
     enddo
 
+    ! every rank has the same file, or none has it (else every rank stops here, naming it), before the reading's stops;
+    ! the same bytes again after the reading
+    h = File_Digest( trim(fname) )
+    call Same_File_All( trim(fname), h, absent=.true. )
     inquire(file=fname, exist=exists)
     if (.not. exists) then
       do m = 1, size(names)
@@ -157,6 +164,7 @@ contains
       endif
     enddo
     close(u)
+    call Same_File_All( trim(fname), h )
     if (.not. hasFormat) call Bad_File('is empty')
     call End_Reaction()
     call Check_Head()

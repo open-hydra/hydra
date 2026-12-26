@@ -27,12 +27,14 @@ contains
   subroutine Find_Phases()
     use hydra_Get_File_List_m,   only: Get_File_List
     use MOSE_Global_m,           only: MOSE_phase_prefix
-    use hydraMI2_MPI,            only: Global_Any
+    use hydraMI2_MPI,            only: Global_Any, File_Digest, Same_File_All
+    use iso_fortran_env,         only: int64
     implicit none
     character(len=llen_), allocatable :: file_list(:)
     integer :: i, j, num_files, n
     integer :: iGas
     logical :: listed, missing
+    integer(int64) :: h(3)
 
     ! filelist.txt, which figaro solve writes: without it on any rank every rank stops here (the shared reader would
     ! end the ranks with a bare stop)
@@ -43,7 +45,10 @@ contains
       write(*,'(A)') ' [ERROR] MI2: no filelist.txt in the case folder (figaro solve writes it: the INPUT/*phase.txt files)'
       call MI2_Stop_All ()
     endif
+    h = File_Digest( 'filelist.txt' )
     call Get_File_List(file_list, num_files)
+    ! every rank read the same list (else every rank stops here, naming it)
+    call Same_File_All( 'filelist.txt', h )
 
     ! --- discover -------------------------------------------------------------------------
     allocate(ph(num_files))
@@ -196,21 +201,32 @@ contains
   !> Line 1 of a phase file: its kind and the ATLAS type word.
   !  condensed-dispersed | liquid-dispersed | solid-dispersed -> ICE/IGLOO; solid-bulk is refused.
   subroutine Read_Phase_Header(file, kind, word)
-    use strings, only: lowercase
+    use strings,         only: lowercase
+    use hydraMI2_MPI,    only: File_Digest, Same_File_All
+    use iso_fortran_env, only: int64
     implicit none
     character(len=*), intent(in)  :: file
     character(len=*), intent(out) :: kind, word
     character(len=llen_) :: line, low
-    integer :: u, ios, q
+    integer :: u, ios, err, q
+    integer(int64) :: h(3)
 
     kind = ''; word = ''
-    open(newunit=u, file=trim(file), status='old', action='read', iostat=ios)
-    if (ios /= 0) then
+    line = ''
+    h = File_Digest( trim(file) )
+    open(newunit=u, file=trim(file), status='old', action='read', iostat=err)
+    ios = err
+    if (err == 0) then
+      read(u, '(A)', iostat=ios) line
+      close(u)
+    endif
+    ! every rank read the same file (else every rank stops here, naming it), before the stops on what it read (a file
+    ! no rank can open passes: every rank stops below)
+    call Same_File_All( trim(file), h, absent=.true. )
+    if (err /= 0) then
       write(*,'(A)') '[ERROR] [MI2] cannot open phase file '//trim(file)
       call MI2_Stop_All ()
     endif
-    read(u, '(A)', iostat=ios) line
-    close(u)
     if (ios /= 0) then
       write(*,'(A)') '[ERROR] [MI2] phase file '//trim(file)//' is empty'
       call MI2_Stop_All ()
