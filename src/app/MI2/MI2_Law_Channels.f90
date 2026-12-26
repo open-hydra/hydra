@@ -967,10 +967,10 @@ contains
 
     cut = .true.
     if (present(asked)) cut = .not. asked
-    ! every thread has read limited when one sets it: Limit_Donors ends with the barrier of its last !$OMP DO (one at
-    ! least, with a donor)
+    ! every thread has read limited when one sets it: the barrier (on a rank without blocks Limit_Donors has none)
     if (cut .and. size(donor) > 0 .and. .not. limited) then
       call Limit_Donors( MOSE_domain )
+      !$OMP BARRIER
       !$OMP SINGLE
       limited = .true.
       !$OMP END SINGLE
