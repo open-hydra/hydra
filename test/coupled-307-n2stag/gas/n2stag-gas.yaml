@@ -1,0 +1,207 @@
+generator: YamlWriter
+cantera-version: 3.1.0
+git-commit: 3bdcffc
+date: Tue Oct 27 12:53:13 2026
+phases:
+  - name: n2stag-gas
+    thermo: ideal-gas
+    elements: [N, C, O, H]
+    species: [N2, CO, C2H2, H2, CH4, H2O, CO2, C2H4, C6H6, H, C10H8]
+    transport: mixture-averaged
+    state:
+      T: 1.0e-03
+      density: 1.0e-03
+      Y: {N2: 1.0}
+species:
+  - name: N2
+    composition: {N: 2.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [3.53100528, -1.23660987e-04, -5.02999437e-07, 2.43530612e-09,
+        -1.40881235e-12, -1046.97628, 2.96747468]
+        - [2.95257626, 1.39690057e-03, -4.92631691e-07, 7.86010367e-11,
+        -4.60755321e-15, -923.948645, 5.87189252]
+      note: TPIS78
+    transport:
+      model: gas
+      geometry: linear
+      diameter: 3.621
+      well-depth: 97.53
+      polarizability: 1.76
+      rotational-relaxation: 4.0
+  - name: CO
+    composition: {C: 1.0, O: 1.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [3.57953347, -6.1035368e-04, 1.01681433e-06, 9.07005884e-10,
+        -9.04424499e-13, -1.4344086e+04, 3.50840928]
+        - [3.04848583, 1.35172818e-03, -4.85794075e-07, 7.88536486e-11,
+        -4.69807489e-15, -1.42661171e+04, 6.0170979]
+      note: TPIS79
+    transport:
+      model: gas
+      geometry: linear
+      diameter: 3.65
+      well-depth: 98.1
+      polarizability: 1.95
+      rotational-relaxation: 1.8
+  - name: C2H2
+    composition: {C: 2.0, H: 2.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [0.808681094, 0.0233615629, -3.55171815e-05, 2.80152437e-08,
+        -8.50072974e-12, 2.64289807e+04, 13.9397051]
+        - [4.65878504, 4.88396547e-03, -1.60828775e-06, 2.46974226e-10,
+        -1.3860568e-14, 2.57594044e+04, -3.99834772]
+      note: L 1/91
+    transport:
+      model: gas
+      geometry: linear
+      diameter: 4.1
+      well-depth: 209.0
+      rotational-relaxation: 2.5
+  - name: H2
+    composition: {H: 2.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [2.34433112, 7.98052075e-03, -1.9478151e-05, 2.01572094e-08,
+        -7.37611761e-12, -917.935173, 0.683010238]
+        - [2.93286579, 8.26607967e-04, -1.46402335e-07, 1.54100359e-11,
+        -6.88804432e-16, -813.065597, -1.02432887]
+      note: TPIS78
+    transport:
+      model: gas
+      geometry: linear
+      diameter: 2.92
+      well-depth: 38.0
+      polarizability: 0.79
+      rotational-relaxation: 280.0
+  - name: CH4
+    composition: {C: 1.0, H: 4.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [5.14987613, -0.0136709788, 4.91800599e-05, -4.84743026e-08,
+        1.66693956e-11, -1.02466476e+04, -4.64130376]
+        - [1.63552643, 0.0100842795, -3.36916254e-06, 5.34958667e-10,
+        -3.15518833e-14, -1.00056455e+04, 9.99313326]
+      note: L 8/88
+    transport:
+      model: gas
+      geometry: nonlinear
+      diameter: 3.746
+      well-depth: 141.4
+      polarizability: 2.6
+      rotational-relaxation: 13.0
+  - name: H2O
+    composition: {H: 2.0, O: 1.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [4.19864056, -2.0364341e-03, 6.52040211e-06, -5.48797062e-09,
+        1.77197817e-12, -3.02937267e+04, -0.849032208]
+        - [2.67703787, 2.97318329e-03, -7.7376969e-07, 9.44336689e-11,
+        -4.26900959e-15, -2.98858938e+04, 6.88255571]
+      note: L 8/89
+    transport:
+      model: gas
+      geometry: nonlinear
+      diameter: 2.605
+      well-depth: 572.4
+      dipole: 1.844
+      rotational-relaxation: 4.0
+  - name: CO2
+    composition: {C: 1.0, O: 2.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [2.35677352, 8.98459677e-03, -7.12356269e-06, 2.45919022e-09,
+        -1.43699548e-13, -4.83719697e+04, 9.90105222]
+        - [4.63659493, 2.74131991e-03, -9.95828531e-07, 1.60373011e-10,
+        -9.16103468e-15, -4.90249341e+04, -1.93534855]
+      note: L 7/88
+    transport:
+      model: gas
+      geometry: linear
+      diameter: 3.763
+      well-depth: 244.0
+      polarizability: 2.65
+      rotational-relaxation: 2.1
+  - name: C2H4
+    composition: {C: 2.0, H: 4.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [3.95920148, -7.57052247e-03, 5.70990292e-05, -6.91588753e-08,
+        2.69884373e-11, 5089.77593, 4.09733096]
+        - [3.99182761, 0.010483391, -3.71721385e-06, 5.94628514e-10,
+        -3.53630526e-14, 4268.65819, -0.269052151]
+      note: L 1/91
+    transport:
+      model: gas
+      geometry: nonlinear
+      diameter: 3.971
+      well-depth: 280.8
+      rotational-relaxation: 1.5
+  - name: C6H6
+    composition: {C: 6.0, H: 6.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [0.503469664, 0.0185142363, 7.37864409e-05, -1.18106127e-07,
+        5.07182527e-11, 8552.66293, 21.6481796]
+        - [11.0771708, 0.0207067895, -7.516251e-06, 1.22209416e-09, -7.35312513e-14,
+        4309.88395, -40.011695]
+      note: L 1/91
+    transport:
+      model: gas
+      geometry: nonlinear
+      diameter: 5.29
+      well-depth: 464.8
+      polarizability: 10.32
+  - name: H
+    composition: {H: 1.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [2.5, 0.0, 0.0, 0.0, 0.0, 2.54736599e+04, -0.446682853]
+        - [2.50000286, -5.65334214e-09, 3.63251723e-12, -9.1994972e-16,
+        7.95260746e-20, 2.54736589e+04, -0.446698494]
+      note: L 5/93
+    transport:
+      model: gas
+      geometry: atom
+      diameter: 2.05
+      well-depth: 145.0
+  - name: C10H8
+    composition: {C: 10.0, H: 8.0}
+    thermo:
+      model: NASA7
+      temperature-ranges: [200.0, 1000.0, 6000.0]
+      data:
+        - [-1.04919326, 0.0462970611, 7.07592203e-05, -1.38408186e-07,
+        6.20475748e-11, 1.59846388e+04, 30.2121571]
+        - [18.6129899, 0.0304494141, -1.11224799e-05, 1.81615406e-09,
+        -1.09601224e-13, 8915.52944, -80.0230479]
+      note: L 8/93
+    transport:
+      model: gas
+      geometry: nonlinear
+      diameter: 6.18
+      well-depth: 630.4
+      polarizability: 16.5
+      rotational-relaxation: 1.0
