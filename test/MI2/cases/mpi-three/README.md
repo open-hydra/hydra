@@ -19,9 +19,9 @@ the 450 K blocks, so ranks that held different blocks would take different steps
 | run, rank | as `mpi-igloo` |
 | binds | every step of the one-rank run is below half the median step of the same run at `tau-factor = 1`, where MOSE's step binds |
 | floor | F > 0: the floor of the one-rank run and its three twins at `tau-factor` raised by k, 2k and 3k ulps (the knob of the step that binds), k the first of 1, 16, 256 whose twin moves a resolved output |
-| near | every file of `OUTPUT/` but IGLOO's, the `[MI2-report]` lines and the balances on 2 and 4 ranks against one rank's under that floor (`rank_compare.py 10 --floor` over the three twins, `rank-files.txt`) |
+| near | every file of `OUTPUT/` but IGLOO's, the `[MI2-report]` lines and the balances on 2 and 4 ranks against one rank's under that floor (`rank_compare.py 10 --floor` over the three twins, `rank-files.txt`, the round-off columns `roundoff.txt` names with their reasons) |
 | clock | the report's step lines equal one rank's as text |
-| same | IGLOO's particle files and the population file bit for bit, by IGLOO's rule (the deck starts one parcel per cell) |
+| same | IGLOO's particle files and the population file bit for bit, by IGLOO's rule (measured, not proven: the deck starts one parcel per cell, at gas order 1) |
 
 `IGLOO_TOOLS` and `MI2_MPIEXEC` as `mpi-igloo`.
 

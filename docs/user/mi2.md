@@ -40,16 +40,24 @@ behind a face between two ranks' blocks reaches it from MOSE's ghost cells. IGLO
 a run on one rank. The coupler's sums over the blocks run in block order, so a run of MOSE and ICE does not depend on
 the number of ranks; IGLOO adds the sums of its ranks in rank order, so with one thread per rank a run on a given number
 of ranks repeats bit for bit (IGLOO's threads add a cell's deposits in no fixed order). A coupled run on ranks is not
-bit-identical to one rank when parcels share cells: the deposits of several parcels in one cell are summed in another
-order on ranks, and from some step on the clock moves by an ulp. IGLOO's totals in the coupling report
-(`[MI2-Coupling] report`) are summed on each rank, then over the ranks, and can differ from one rank's at round-off.
+bit-identical to one rank in general: when parcels share cells, the deposits of several parcels in one cell are summed
+in another order on ranks, and from some step on the clock moves by an ulp; at gas order 2 on curved faces between
+ranks, parcels started on the centre lines of the cells differed at round-off too (5.5e-13 of the gas velocity's scale,
+measured on `test/MI2/cases/mpi-igloo`), and that deck with its parcels off those lines is bit-identical (measured, not
+proven). IGLOO's totals in the coupling report (`[MI2-Coupling] report`) are summed on each rank, then over the ranks,
+and can differ from one rank's at round-off.
 Rank 0 writes the log of the run; the other ranks write their output, their errors included, to `MI2-rank<r>.log` in the
 case directory, as rank 0's log says at start.
 
 Refused at set-up on more than one rank: a steady IGLOO (`[IGLOO-Numerics] time-accurate = false`), which sweeps
 each parcel through the whole gas field; and MOSE's grid levels (`[MOSE-Multigrid] levels` above 1) with ICE or
-IGLOO. Every rank reads `input.ini`, `filelist.txt`, the phase files and the coupling files at set-up,
-and the ranks stop when they did not all read the same file, naming it; when `input.ini` is read again during the
+IGLOO. IGLOO's own set-up stops on more than one rank at a 103 connection between two ranks' blocks, and, at gas order
+2, where a ghost node of a block reads a cell of another rank's block beyond the two layers of cells behind their
+shared face, the gas IGLOO has there: a restriction on the mesh around each face between ranks. At gas order 2 the
+coupler stops at the first gas hand-over where IGLOO's boundary file connects a face cell to another rank's block (101,
+201) and the gas boundary file has no record connecting it, naming the block and the face: the two files disagree. Every rank reads
+`input.ini`, `filelist.txt`, the phase files and the coupling files at set-up, and the ranks stop when they did not all
+read the same file, naming it; when `input.ini` is read again during the
 run, rank 0 reads it and every rank takes its text. At an ICE restart the
 ranks read ICE's hand-off back together, or all go without it.
 
@@ -415,9 +423,12 @@ its stages in that step. A boundary file of IGLOO's phase with an inlet face nee
 the key above 0 the set-up stops on a boundary file of IGLOO's phase that holds a particle code without an inlet
 payload (404 to 410, 412, 414 to 420, 501, 502), or an inlet record that injects (a loading above 0) with a single
 size (no spread) and a radius, field 6, not positive (its size law gives no positive diameter), and otherwise prints
-` IGLOO: time-accurate injection: <n> sites, <p> points, parcels-per-cell = <N>`. Each group numbers the parcels it
-releases on from its last ID (from 1 in a run without a population file); the run stops before an ID would pass
-2147483647, the largest 32-bit integer. IGLOO writes a row per released parcel to
+` IGLOO: time-accurate injection: <n> sites, <p> points, parcels-per-cell = <N>`. Each group numbers its releases from a
+base, its last ID when its sites start (0 in a run without a population file; a restart from IGLOO's own population
+file keeps the base the file records): the k-th release (k from 0) of site s of its S sites takes the ID base + s + S k,
+on any number of ranks. Parcel IDs are 64-bit integers: the run stops before an ID would
+pass 9223372036854775807, or before a site's count of releases, a 32-bit integer of the population file, would pass
+2147483647. IGLOO writes a row per released parcel to
 `OUTPUT/<IGLOO prefix>injection-<material>.dat` (`.bin`) with `[IGLOO-IO] out-injection` (on by default), one file
 for the run as its exit records, and the coupling report's `igloo-injected` line gives the mass released since the
 run's start and the mass the inlet faces hold (`test/MI2/cases/igloo-injection`).
