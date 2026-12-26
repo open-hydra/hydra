@@ -310,7 +310,7 @@ contains
         MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
       endif
       ! on a coarse level, the condensed sources in force restricted to it when they or the level changed
-      call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+      call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, lawsOn, rebuilt )
       if ( rebuilt ) call Report_Coarse_Sources( MOSE_simulation, level, IGLOO, ICE_simulation, IGLOO_src, ICE_src )
       call MOSE%solve( MOSE_simulation, MOSE_external_routine )
       call Check_Shortage()
@@ -649,7 +649,7 @@ contains
     i_MOSE = 1
     itermaxMOSE = MOSE_simulation%domain(1)%itermax
     if ( lastMOSE ) MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
-    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, lawsOn, rebuilt )
     MOSE_obj_sim_param%HYDRA_time_accurate = .true.
     call MOSE%solve( MOSE_simulation, MOSE_external_routine )
     MOSE_obj_sim_param%HYDRA_time_accurate = .false.
@@ -714,7 +714,7 @@ contains
     itermaxMOSE = MOSE_simulation%domain(1)%itermax
     if ( lastICE )  ICE_simulation%domain(1)%itermax  = ICE_obj_sim_param%iter_from_call + 1
     if ( lastMOSE ) MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
-    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, lawsOn, rebuilt )
     MOSE_obj_sim_param%HYDRA_time_accurate = .true.
 
     if ( withICE ) then

@@ -2211,8 +2211,9 @@ contains
 
   !> Before a MOSE iteration: on a coarser level than the finest grid, what the condensed sources in force (IGLOO_src,
   !  ICE_src) hand the gas restricted to it, when that level or those sources changed since the last restriction
-  !  (rebuilt); the finest grid then lags the level until Fill_Finest_Grid.
-  subroutine Before_MOSE_Iteration ( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+  !  (rebuilt); the finest grid then lags the level until Fill_Finest_Grid. Nothing is restricted while no source is in
+  !  force and no law channel runs (channels: MOSE alone, whose blocks of other ranks hold no volumes).
+  subroutine Before_MOSE_Iteration ( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, channels, rebuilt )
     use MOSE_Advanced_Types_m, only: MOSE_simulation_type
     use MOSE_Config_Types_m,   only: MOSE_multigrid => obj_multigrid
     use ICE_Advanced_Types_m,  only: ICE_simulation_type
@@ -2222,6 +2223,7 @@ contains
     type(obj_IGLOO),            intent(in)  :: IGLOO
     type(ICE_simulation_type),  intent(in)  :: ICE_simulation
     type(source_state_t),       intent(in)  :: IGLOO_src, ICE_src
+    logical,                    intent(in)  :: channels
     logical,                    intent(out) :: rebuilt
     integer :: lev
 
@@ -2231,6 +2233,7 @@ contains
     ! an iteration on the finest grid evaluates its gas
     if ( lev == 1 ) gasEvaluated = .true.
     if ( lev == 1 ) return
+    if ( .not. (IGLOO_src%ready .or. ICE_src%ready .or. channels) ) return
     if ( lev == coarse%held .and. Same_State(IGLOO_src, coarse%iglooAt) .and. Same_State(ICE_src, coarse%iceAt) ) return
 
     nTotals = 0

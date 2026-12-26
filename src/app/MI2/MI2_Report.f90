@@ -391,6 +391,8 @@ contains
     type(MOSE_domain_type) :: crs, fine
 
     if ( .not. hydra_MI2_obj%report ) return
+    ! the probes copy every block's volumes and gas: only for a source or a channel (MOSE alone holds no other rank's)
+    if ( .not. (IGLOO_src%ready .or. ICE_src%ready .or. lawsOn) ) return
     t = Restricted_Totals()
     if ( IGLOO_src%ready ) call Lines( 'IGLOO' )
     if ( ICE_src%ready )   call Lines( 'ICE' )
