@@ -21,6 +21,7 @@ module hydraMI2_MPI
   public :: Global_Min, Global_Max, Global_Sum_I, Global_Any
   public :: Chain_Take, Chain_Pass, Chain_End
   public :: Root_Gather, Mesh_Carrier, Check_Owners, File_Digest, Same_File_All, Bcast_Text, Same_Reason
+  public :: Read_Text, Same_Text_All
 
   !> The tags of hydra's messages, apart from MOSE's (0-11) and ICE's
   integer, parameter :: TAG_CHAIN = 9101, TAG_GATHER = 9102
@@ -358,19 +359,33 @@ contains
   end subroutine Check_Owners
 
 
-  !> A digest of the bytes of file path: its length and two sums modulo 2^31 - 1 (no overflow in 64 bits). On one rank
-  !  it reads nothing and returns -1 (Same_File_All then does nothing either); -1 also when the file cannot be read.
+  !> A digest of the bytes of file path (Text_Digest of them). On one rank it reads nothing and returns -1 (Same_File_All
+  !  then does nothing either); -1 also when the file cannot be read.
   function File_Digest ( path ) result( h )
     implicit none
     character(len=*), intent(in) :: path
     integer(int64) :: h(3)
-    integer(int64), parameter :: P = 2147483647_int64
     character(len=:), allocatable :: s
-    integer(int64) :: n, a, b
-    integer :: u, err, i
 
     h = -1_int64
     if ( mpi_size_ <= 1 ) return
+    call Read_Text( path, s, h )
+
+  end function File_Digest
+
+
+  !> The bytes of file path in text, and their digest h (Text_Digest); on any number of ranks. A file that cannot be
+  !  read: text empty, h = -1.
+  subroutine Read_Text ( path, text, h )
+    implicit none
+    character(len=*),              intent(in)  :: path
+    character(len=:), allocatable, intent(out) :: text
+    integer(int64),                intent(out) :: h(3)
+    integer(int64) :: n
+    integer :: u, err
+
+    text = ''
+    h = -1_int64
     open( newunit=u, file=path, access='stream', form='unformatted', action='read', status='old', iostat=err )
     if ( err /= 0 ) return
     inquire( unit=u, size=n )
@@ -378,19 +393,38 @@ contains
       close( u )
       return
     endif
-    allocate( character(len=n) :: s )
-    if ( n > 0 ) read( u, iostat=err ) s
+    deallocate( text )
+    allocate( character(len=n) :: text )
+    err = 0
+    if ( n > 0 ) read( u, iostat=err ) text
     close( u )
-    if ( err /= 0 ) return
+    if ( err /= 0 ) then
+      text = ''
+      return
+    endif
+    h = Text_Digest( text )
+
+  end subroutine Read_Text
+
+
+  !> A digest of the bytes of s: its length and two sums modulo 2^31 - 1 (no overflow in 64 bits).
+  pure function Text_Digest ( s ) result( h )
+    implicit none
+    character(len=*), intent(in) :: s
+    integer(int64) :: h(3)
+    integer(int64), parameter :: P = 2147483647_int64
+    integer(int64) :: a, b
+    integer :: i
+
     a = 1_int64
     b = 0_int64
-    do i = 1, int(n)
+    do i = 1, len(s)
       a = mod( a + int(iachar(s(i:i)), int64), P )
       b = mod( b + a, P )
     enddo
-    h = [n, a, b]
+    h = [int(len(s), int64), a, b]
 
-  end function File_Digest
+  end function Text_Digest
 
 
   !> text, on every rank, that of rank from: its length, then its characters. Nothing on one rank.
@@ -463,11 +497,46 @@ contains
     none = .false.
     if ( present(absent) ) none = absent
     if ( all(lo == hi) .and. all(lo(1:3) == lo(4:6)) .and. (lo(1) >= 0_int64 .or. none) ) return
-    write(*,'(3A)') ' [ERROR] MI2: the MPI ranks did not all read the same ', path, ' (it differs between the '// &
-      'ranks, or it changed while they read it): every rank must read one file'
-    call MI2_Stop_All()
+    call Not_Same( path )
 #endif
 
   end subroutine Same_File_All
+
+
+  !> Every rank read the same text of path: the digests of what each rank read (Read_Text), h, are the same on every
+  !  rank; otherwise every rank stops (MI2_Stop_All). absent: a file no rank could read passes too. Every rank calls it,
+  !  between its reading of the text and the parsing of that text; nothing on one rank.
+  subroutine Same_Text_All ( path, h, absent )
+    implicit none
+    character(len=*),  intent(in) :: path
+    integer(int64),    intent(in) :: h(3)
+    logical, optional, intent(in) :: absent
+#ifdef USE_MPI
+    integer(int64) :: lo(3), hi(3)
+    integer :: ierr
+    logical :: none
+
+    if ( mpi_size_ <= 1 ) return
+    call MPI_ALLREDUCE( h, lo, 3, MPI_INTEGER8, MPI_MIN, MPI_COMM_WORLD, ierr )
+    call MPI_ALLREDUCE( h, hi, 3, MPI_INTEGER8, MPI_MAX, MPI_COMM_WORLD, ierr )
+    none = .false.
+    if ( present(absent) ) none = absent
+    if ( all(lo == hi) .and. (lo(1) >= 0_int64 .or. none) ) return
+    call Not_Same( path )
+#endif
+
+  end subroutine Same_Text_All
+
+
+  !> The ranks did not read one path: every rank says so and stops.
+  subroutine Not_Same ( path )
+    implicit none
+    character(len=*), intent(in) :: path
+
+    write(*,'(3A)') ' [ERROR] MI2: the MPI ranks did not all read the same ', path, ' (it differs between the '// &
+      'ranks, or it changed while they read it): every rank must read one file'
+    call MI2_Stop_All()
+
+  end subroutine Not_Same
 
 end module hydraMI2_MPI

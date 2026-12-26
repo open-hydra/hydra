@@ -84,7 +84,7 @@ contains
   subroutine Load_Chemistry ( which, prefix, names, evaporates, burns, carries, released )
     use FLINT_Lib_Thermodynamic, only: ns, species_names
     use MOSE_Global_m,           only: MOSE_phase_prefix
-    use hydraMI2_MPI,            only: File_Digest, Same_File_All
+    use hydraMI2_MPI,            only: Read_Text, Same_Text_All, Global_Any
     use iso_fortran_env,         only: int64
     integer,          intent(in) :: which
     character(len=*), intent(in) :: prefix, names(:)
@@ -98,9 +98,10 @@ contains
     character(len=256)    :: fname
     integer, allocatable  :: seen(:,:)            ! the line of each material's reaction, per process (0: none)
     logical, allocatable  :: given(:)             ! the gas species that the reaction being read has a gas line for
-    integer :: u, ios, m, nw, nline, nspecies, proc
+    integer :: ios, m, nw, nline, nspecies, proc, p, q, e
     logical :: exists, hasFormat, hasGas
     integer(int64) :: h(3)
+    character(len=:), allocatable :: body          ! the file's bytes, read once: the ranks compare them, then parse them
 
     t => Table(which)
     fname  = 'INPUT/'//trim(prefix)//'coupling.txt'
@@ -112,12 +113,16 @@ contains
       t%mat(m)%name = adjustl(names(m))
     enddo
 
-    ! every rank has the same file, or none has it (else every rank stops here, naming it), before the reading's stops;
-    ! the same bytes again after the reading
-    h = File_Digest( trim(fname) )
-    call Same_File_All( trim(fname), h, absent=.true. )
-    inquire(file=fname, exist=exists)
+    ! the file read once; every rank read the same bytes, or none could read it (else every rank stops here, naming
+    ! it), before the parser's stops, which then parse those bytes on every rank alike
+    call Read_Text( trim(fname), body, h )
+    call Same_Text_All( trim(fname), h, absent=.true. )
+    exists = h(1) >= 0
     if (.not. exists) then
+      ! no rank could read it: a file that is there and cannot be read stops every rank
+      inquire(file=fname, exist=exists)
+      call Global_Any( exists )
+      if (exists) call Bad_File('cannot be read')
       do m = 1, size(names)
         if (evaporates(m) .or. burns(m) .or. carries(m)) then
           write(*,'(A)') E_//trim(SOLVER(which))//' material '//trim(t%mat(m)%name)//' converts and '//trim(fname)// &
@@ -134,10 +139,21 @@ contains
     hasFormat = .false.; hasGas = .false.
     nspecies = 0; nline = 0
     proc = 0                                      ! no reaction is being read
-    open(newunit=u, file=fname, status='old', action='read')
-    do
-      read(u,'(A)',iostat=ios) line
-      if (ios /= 0) exit
+    ! the lines of body: a line ends at LF (a CR before it dropped), the last one also without it
+    p = 1
+    do while (p <= len(body))
+      q = index(body(p:), new_line('a'))
+      if (q == 0) then
+        line = body(p:)
+        p = len(body) + 1
+      else
+        e = p + q - 2
+        if (e >= p) then
+          if (body(e:e) == achar(13)) e = e - 1
+        endif
+        line = body(p:e)
+        p = p + q
+      endif
       nline = nline + 1
       if (len_trim(line) == len(line)) call Bad('is too long')
       call Split()
@@ -163,8 +179,6 @@ contains
         end select
       endif
     enddo
-    close(u)
-    call Same_File_All( trim(fname), h )
     if (.not. hasFormat) call Bad_File('is empty')
     call End_Reaction()
     call Check_Head()
