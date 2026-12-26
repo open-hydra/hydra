@@ -1,7 +1,7 @@
 # mpi-ice
 
-MOSE and ICE on 1, 2 and 4 MPI ranks: an MPI build of `hydra-MI2` runs this deck on each rank count, and every output
-of 2 and 4 ranks must be that of one rank byte for byte. MOSE and ICE do not depend on the rank count, and the
+MOSE and ICE on 1, 2, 4 and 5 MPI ranks: an MPI build of `hydra-MI2` runs this deck on each rank count, and every
+output of 2, 4 and 5 ranks must be that of one rank byte for byte. MOSE and ICE do not depend on the rank count, and the
 coupler's sums over the blocks run in block order, so the bound is zero: any difference is a defect.
 
 | | |
@@ -20,10 +20,12 @@ inventories), so a sum taken in another order, or a block read on a rank that do
 | claim | what |
 |---|---|
 | run | each run ends (`GAME OVER`, no `[ERROR]`) |
-| rank | the runs on 2 and 4 ranks say so: MOSE's line `MPI partition: 4 blocks over <r> ranks` (a serial binary under `mpiexec` decomposes nothing) |
-| same | every file of `OUTPUT/` and every `[MI2-report]` line on 2 and 4 ranks equal those on one rank byte for byte (`test/MI2/rank_compare.py <r1> <r> 0`) |
+| rank | the runs on 2, 4 and 5 ranks say so: MOSE's line `MPI partition: 4 blocks over <r> ranks` (a serial binary under `mpiexec` decomposes nothing); on 5 ranks one rank holds no block |
+| same | every file of `OUTPUT/` and every `[MI2-report]` line on 2, 4 and 5 ranks equal those on one rank byte for byte (`test/MI2/rank_compare.py <r1> <r> 0`: the report lines as text) |
+| map | on 2 ranks MOSE's partition (each block in turn, the largest first, to the least loaded rank, the lowest on a tie) puts blocks 1 and 3 on one rank and 2 and 4 on the other, so every face between blocks crosses ranks: the halo line counts 80 connection faces (four faces of 20 cells) |
 
-`MI2_MPIEXEC` names the launcher (default `mpiexec`); every run at one thread.
+`check.sh` uses `rank_legs` of `test/MI2/checklib.sh`. `MI2_MPIEXEC` names the launcher (default `mpiexec`); one thread
+per rank unless `OMP_NUM_THREADS` is set.
 
 ## Inputs
 
