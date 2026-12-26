@@ -1,6 +1,6 @@
 !>
 !> hydra-MI2 -- MOSE (Eulerian gas) + ICE (Eulerian condensed) + IGLOO (Lagrangian) coupler.
-!> OpenMP only: the root CMakeLists refuses USE_MPI for MI2.
+!> MPI + OpenMP: MOSE's partition of the blocks is ICE's (and IGLOO's); on one rank it runs as an OpenMP program.
 !>
 !> A run is a list of cycles, one per entry of the MOSE-iter / N-coupling / ICE-iter / IGLOO-coupling
 !> lists of [HYDRA-Parameters]. A cycle is N-coupling coupling steps, and a coupling step is
@@ -25,6 +25,7 @@ program hydra_MI2_program
   use hydra_Config_Types_m,    only: hydra_obj_sim_param
   use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
   use hydra_Build_Stamp,       only: hydra_built
+  use hydraMI2_MPI,            only: MI2_MPI_Init, MI2_MPI_Finalize, MI2_Stop_All, mpi_size_, block_owner, Check_Owners
   use hydra_Mod_Print,         only: Print_Header, Execution_Text, Print_Section, Print_Close, Print_Marker, &
                                      Print_Game_Over
   use hydraMI2_Read_Ini,       only: Read_Inifile_MI2, Read_Inifile_MI2_Runtime, Check_MOSE_Grid_Levels,    &
@@ -32,7 +33,7 @@ program hydra_MI2_program
                                      Report_Schedule, Reread_At
   use hydraMI2_Mod_Import,     only: Find_Phases, Take_Phase, Report_Phases
   use hydraMI2_Mod_Coupling,   only: source_state_t, removals_t, gen_t, handRates, genIGOn, mdotHanded, nHanded, &
-                                     Check_Shortage, handed_t, IGLOO_Handed, Add_Handed, &
+                                     Check_Shortage, handed_t, IGLOO_Handed, Add_Handed, ICE_Gas_Carrier, &
                                      Setup_ICE_Coupling, Setup_IGLOO_Coupling, Set_IGLOO_Switches, Gas_Field_For_IGLOO, &
                                      MOSExIGLOO, MOSExICE, IGLOOxMOSE, ICExMOSE, Check_IGLOO_Sources, Check_ICE_Sources, &
                                      Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean,                   &
@@ -99,6 +100,7 @@ program hydra_MI2_program
   ! ---------------------------------------------------------------------------
   ! Setup
   ! ---------------------------------------------------------------------------
+  call MI2_MPI_Init()          ! MPI: MOSE starts it, ICE and IGLOO take its ranks (one rank: nothing)
   call Set_Threads()
 
   call Read_Inifile_MI2()      ! input.ini -> hydra_obj_*, hydra_MI2_obj; echoes the schedule
@@ -151,6 +153,7 @@ program hydra_MI2_program
   call Final_Postprocess()
 
   call Print_Game_Over()
+  call MI2_MPI_Finalize()
 
 
 contains
@@ -189,7 +192,7 @@ contains
     nthreads = 1
 #endif
     call Print_Header( 'MI2', 'MOSE (gas) + ICE (Eulerian drops) + IGLOO (Lagrangian parcels)', hydra_built, &
-                       Execution_Text(nthreads, 1) )
+                       Execution_Text(nthreads, mpi_size_) )
     MOSE_obj_sim_param%nthreads = nthreads
     ICE_obj_sim_param%nthreads  = nthreads
 
@@ -203,20 +206,37 @@ contains
     use ICE_Global_m,    only: ICE_phase_prefix, ICE_gas_by_coupler
     use IGLOO_variables, only: IGLOO_phase_prefix
     implicit none
-    type(orion_data) :: gas_for_igloo
+    type(orion_data) :: gas_for_igloo, ice_carrier
 
     ! ICE must know it is two-way coupled before setup (it then fills cond_phase%source)
     ICE_obj_sim_param%twcoupled = hydra_MI2_obj%run_ICE
     ! the gas phase and the species a burnt mass becomes are the coupler's
     ICE_gas_by_coupler = hydra_MI2_obj%run_ICE
 
+    ! >>> interim: IGLOO on more than one rank, until IGLOO takes MOSE's partition of the blocks
+    if ( hydra_MI2_obj%run_IGLOO .and. mpi_size_ > 1 ) then
+      write(*,'(A)') ' [ERROR] MI2: IGLOO on more than one MPI rank is not available yet. Run this case on one rank '// &
+        '(mpirun -n 1, or without mpirun)'
+      call MI2_Stop_All()
+    endif
+    ! <<< interim
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
+    ! MOSE's coarse levels with a condensed solver on more than one rank: refused
+    if ( mpi_size_ > 1 .and. MOSE_obj_multigrid%MGL > 1 .and. (hydra_MI2_obj%run_ICE .or. hydra_MI2_obj%run_IGLOO) ) then
+      write(*,'(A)') ' [ERROR] MI2: [MOSE-Multigrid] levels > 1 with ICE or IGLOO on more than one MPI rank is '// &
+        'refused: run on one rank, or with levels = 1'
+      call MI2_Stop_All()
+    endif
 
     if ( hydra_MI2_obj%run_ICE ) then
-      call ICE%setup( ICE_simulation, MOSE_simulation%IOfield(1) )
+      ! ICE's gas carrier, the same at every rank count: MOSE's blocks and mesh (rank 0's), ICE's 10 variables zero
+      call ICE_Gas_Carrier( MOSE_simulation%IOfield(1), ice_carrier )
+      ! ICE takes MOSE's partition of the blocks, at both of its partition_blocks calls (one rank: all on rank 0)
+      call ICE%setup( ICE_simulation, ice_carrier, owner=block_owner )
       call Take_Phase( 'ICE', ICE_phase_prefix )
       call Check_ICE_Grid_Levels()
+      call Check_Owners( 'ICE' )
     endif
 
     call Setup_Restart( ICE_simulation, ICE_src%ready )
@@ -290,7 +310,7 @@ contains
         MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
       endif
       ! on a coarse level, the condensed sources in force restricted to it when they or the level changed
-      call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+      call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, lawsOn, rebuilt )
       if ( rebuilt ) call Report_Coarse_Sources( MOSE_simulation, level, IGLOO, ICE_simulation, IGLOO_src, ICE_src )
       call MOSE%solve( MOSE_simulation, MOSE_external_routine )
       call Check_Shortage()
@@ -629,7 +649,7 @@ contains
     i_MOSE = 1
     itermaxMOSE = MOSE_simulation%domain(1)%itermax
     if ( lastMOSE ) MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
-    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, lawsOn, rebuilt )
     MOSE_obj_sim_param%HYDRA_time_accurate = .true.
     call MOSE%solve( MOSE_simulation, MOSE_external_routine )
     MOSE_obj_sim_param%HYDRA_time_accurate = .false.
@@ -678,7 +698,7 @@ contains
         write(*,'(A)') ' [ERROR] MI2: MOSE and a time-accurate IGLOO advance together stage by stage, and '// &
           '[MI2-Channels] hands the gas amounts between solver steps: the two are not supported together'
       endif
-      error stop 1
+      call MI2_Stop_All ()
     endif
     n = Step_Stages( n_cycle )
     w = Last_Stage_Weight( n )
@@ -694,7 +714,7 @@ contains
     itermaxMOSE = MOSE_simulation%domain(1)%itermax
     if ( lastICE )  ICE_simulation%domain(1)%itermax  = ICE_obj_sim_param%iter_from_call + 1
     if ( lastMOSE ) MOSE_simulation%domain(1)%itermax = MOSE_obj_sim_param%iter_from_call + 1
-    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, rebuilt )
+    call Before_MOSE_Iteration( MOSE_simulation, IGLOO, ICE_simulation, IGLOO_src, ICE_src, lawsOn, rebuilt )
     MOSE_obj_sim_param%HYDRA_time_accurate = .true.
 
     if ( withICE ) then

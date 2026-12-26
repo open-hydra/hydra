@@ -115,9 +115,10 @@ At a high level, `src/app/MF/hydra_MF.f90` does the following:
 | `MI2_Shared_Step.f90` | MOSE and ICE together in physical time: what such a cycle needs, their clocks and the step they share |
 | `MI2_Restart.f90` | the restart rules and ICE's hand-off file |
 | `MI2_Report.f90` | the setup notices, the `[MI2-report]` lines, the run's mass and energy books and the end-of-run balances |
+| `MI2_MPI.f90` | MPI: its start and end, the stop of every rank and of one rank, the sums over the blocks in block order (passed from the owner of a block to the owner of the next), the gathers to rank 0, the checks that every rank read one file |
 
-`hydra_MI2` is OpenMP only: the top-level `CMakeLists.txt` stops the configure
-step when `USE_MPI` is set with `EXE_NAME=MI2`.
+With `USE_MPI`, `hydra_MI2` runs MOSE and ICE on MOSE's partition of the blocks; the coupler works on the cells of a
+block on the rank that owns it. IGLOO is refused on more than one rank at set-up.
 
 ## Configuration Subsystem
 

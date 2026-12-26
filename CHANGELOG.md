@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `hydra-MI2` builds with `--use-mpi`: MOSE and ICE run on MPI ranks, both on MOSE's partition of the blocks, each
+  rank with its OpenMP threads. The coupler works on the cells of a block on the rank that owns it, and its sums over
+  the blocks run in block order, so the results do not depend on the number of ranks. Rank 0 writes the log; the
+  other ranks write theirs to `MI2-rank<r>.log` (`figaro clean` removes them). Refused at set-up on more than one rank:
+  IGLOO, which runs on one rank only, and MOSE's grid levels with ICE or IGLOO. The ranks stop together, naming the
+  file, when they did not all read the same `input.ini`, `filelist.txt`, phase file or coupling file at set-up; a
+  re-read of `input.ini` during the run is rank 0's text on every rank. Test cases `mpi-ice`, `mpi-shared`,
+  `mpi-channel`, `mpi-levels` and `mpi-stops`. See [MPI ranks](docs/user/mi2.md#mpi-ranks).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
   in which the others took mass: none, as the first are served first.
@@ -59,6 +67,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   its time-accurate step and the time of its parcels; the offer and the relaxation time inside a step, taken in the
   cell of each parcel's stage state; the injection at its inlet faces in a time-accurate run and `injected_totals`,
   which the coupling report reads. A `deps.lock` that holds an older IGLOO selects again.
+- `hydra-MI2`: a case directory without `filelist.txt` stops with `[ERROR] MI2: no filelist.txt in the case folder`
+  and exit status 1; it printed `Error opening filelist.txt` and exited with status 0.
 
 ### Fixed
 
