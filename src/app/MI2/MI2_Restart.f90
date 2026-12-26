@@ -16,7 +16,7 @@
 !          it, it takes the source of IGLOO's first sweep whole (Restore_Relaxation): blended from an empty store,
 !          the restored gas would lose IGLOO's source over the first iterations of its first block.
 module hydraMI2_Restart
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, mpi_is_root, is_local_block, Global_Any, Root_Gather
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, mpi_is_root, is_local_block, Global_Any, Root_Gather, Same_Reason
   use iso_fortran_env, only: I4 => int32, R8 => real64
 
   implicit none
@@ -118,15 +118,14 @@ contains
     character(len=:), allocatable :: why
 
     used = .false.
-    if ( .not. ICE_continues .or. .not. (MOSE_sim%newrun .or. MOSE_continues) ) then
+    why  = ''
+    if ( .not. ICE_continues .or. .not. (MOSE_sim%newrun .or. MOSE_continues) ) &
       why = trim(merge('ICE ', 'MOSE', .not. ICE_continues))//' restarts without the counters of the run it '// &
         'continues (a run of the other kind, steady or time-accurate, or a field without them)'
-    else
-      call Read_ICE_Exchange( ICE_simulation, MOSE_sim%iter_general, .not. MOSE_sim%newrun, used, ICE_has_sources, why )
-      if ( used ) write(*,'(A,I0,A,I0,A)') ' [MI2] ICE restarts with what its last coupling step handed the '// &
-        'gas, from '//ICE_Exchange_File()//' (ICE iteration ', ICE_sim%iter_general, ', MOSE iteration ', &
-        MOSE_sim%iter_general, ')'
-    endif
+    call Read_ICE_Exchange( ICE_simulation, MOSE_sim%iter_general, .not. MOSE_sim%newrun, used, ICE_has_sources, why )
+    if ( used ) write(*,'(A,I0,A,I0,A)') ' [MI2] ICE restarts with what its last coupling step handed the '// &
+      'gas, from '//ICE_Exchange_File()//' (ICE iteration ', ICE_sim%iter_general, ', MOSE iteration ', &
+      MOSE_sim%iter_general, ')'
     if ( .not. used ) call ICE_Handoff_Unused( why )
 
   end subroutine Restore_ICE_Handoff
@@ -885,7 +884,8 @@ contains
   !  ICE_Exchange_File (used) when it was written at ICE's restored iteration and, when MOSE restarts too (checkMOSE), at
   !  MOSE's (iterMOSE). Missing, incomplete (a file MI2 did not write in full), of another layout or mesh, or written at
   !  another iteration (the run stopped between its outputs), it is not used and why says so: the caller decides from
-  !  the schedule.
+  !  the schedule. A why given (not empty) is a reason found before: nothing is read. Every rank calls it, and the ranks
+  !  agree before any value is restored: all use the file, or none, with one reason (Same_Reason).
   subroutine Read_ICE_Exchange ( ICE_sim, iterMOSE, checkMOSE, used, hasSources, why )
     use ICE_Advanced_Types_m,  only: ICE_simulation_type
     use ICE_Global_m,          only: ngroups, ncond
@@ -899,7 +899,7 @@ contains
     logical,                   intent(in)    :: checkMOSE
     logical,                   intent(out)   :: used
     logical,                   intent(inout) :: hasSources
-    character(len=:), allocatable, intent(out) :: why
+    character(len=:), allocatable, intent(inout) :: why
     type(orion_data)              :: io
     type(xvar_t),     allocatable :: xv(:)
     character(len=:), allocatable :: f
@@ -912,68 +912,74 @@ contains
     integer     :: b, g, v, i, j, k, err, nv, ndir
 
     used = .false.
-    why  = ''
-    f = ICE_Exchange_File()
-    inquire(file=f, exist=there)
-    if (.not. there) then
-      why = f//' is missing (MI2 writes it with the fields at the end of each coupling step that leaves both solvers'' '// &
-        'fields on disk and at the end of a run with ICE; an older binary did not)'
-      return
-    endif
-    err = tec_read_structured_multiblock( orion=io, filename=f, cycle=cyc, fldnames=XAUX, fldvalues=aux, fldfound=found )
-    if (err /= 0 .or. .not. all(found)) then
-      write(at,'(A,I0,A)') ' (read error ', err, ', or no records '
-      why = f//' is not a file MI2 wrote in full'//trim(at)//' '//trim(XAUX(1))//' and '//trim(XAUX(2))//'): a run '// &
-        'killed while it wrote it, or another file'
-      return
-    endif
-    if (cyc /= ice_sim_param%iter_general .or. (checkMOSE .and. nint(aux(2)) /= iterMOSE)) then
-      write(at,'(A,I0,A,I0,A,I0)') ' is of ICE iteration ', cyc, ' and MOSE iteration ', nint(aux(2)), &
-        ', the fields restored of ICE iteration ', ice_sim_param%iter_general
-      why = f//trim(at)
-      if (checkMOSE) then
-        write(at,'(A,I0)') ' and MOSE iteration ', iterMOSE
-      else
-        at = ' (MOSE starts anew)'
+    if (.not. allocated(why)) why = ''
+    checks: block
+      if (len(why) > 0) exit checks
+      f = ICE_Exchange_File()
+      inquire(file=f, exist=there)
+      if (.not. there) then
+        why = f//' is missing (MI2 writes it with the fields at the end of each coupling step that leaves both solvers'' '// &
+          'fields on disk and at the end of a run with ICE; an older binary did not)'
+        exit checks
       endif
-      why = why//trim(at)//': the run that wrote them stopped between two of its outputs'
-      return
-    endif
-    if (size(io%block) /= ICE_sim%domain(1)%nb) then
-      why = Refusal( 'its number of blocks' )
-      return
-    endif
-    do b = 1, size(io%block)
-      if (any([io%block(b)%Ni, io%block(b)%Nj, io%block(b)%Nk] /= ICE_sim%domain(1)%blk(b)%dim(1:3))) then
-        why = Refusal( 'the dimensions of a block' )
-        return
+      err = tec_read_structured_multiblock( orion=io, filename=f, cycle=cyc, fldnames=XAUX, fldvalues=aux, fldfound=found )
+      if (err /= 0 .or. .not. all(found)) then
+        write(at,'(A,I0,A)') ' (read error ', err, ', or no records '
+        why = f//' is not a file MI2 wrote in full'//trim(at)//' '//trim(XAUX(1))//' and '//trim(XAUX(2))//'): a run '// &
+          'killed while it wrote it, or another file'
+        exit checks
       endif
-      ! the mesh: written from ICE's ORION data and read back exactly
-      if (.not. Same_Mesh( io%block(b)%mesh, ICE_sim%ODP(1)%block(b)%mesh )) then
-        why = Refusal( 'the mesh of a block' )
-        return
+      if (cyc /= ice_sim_param%iter_general .or. (checkMOSE .and. nint(aux(2)) /= iterMOSE)) then
+        write(at,'(A,I0,A,I0,A,I0)') ' is of ICE iteration ', cyc, ' and MOSE iteration ', nint(aux(2)), &
+          ', the fields restored of ICE iteration ', ice_sim_param%iter_general
+        why = f//trim(at)
+        if (checkMOSE) then
+          write(at,'(A,I0)') ' and MOSE iteration ', iterMOSE
+        else
+          at = ' (MOSE starts anew)'
+        endif
+        why = why//trim(at)//': the run that wrote them stopped between two of its outputs'
+        exit checks
       endif
-    enddo
-    nv   = size(io%block(1)%vars, 1)
-    ndir = size(io%varnames) - nv
-    rate = Column('GA1_p1') > 0
-    do g = 1, ngroups
-      write(nm,'(A,I0)') 'R1_p', g
-      srate(g) = Column(nm) > 0
-    enddo
-    call Exchange_Vars( srate, rate, xv )
-    if (size(xv) /= nv) then
-      why = Refusal( 'its variables' )
-      return
-    endif
-    allocate(col(size(xv)))
-    do v = 1, size(xv)
-      col(v) = Column(xv(v)%name)
-      if (col(v) == 0) then
-        why = Refusal( 'its variables ('//trim(xv(v)%name)//' missing)' )
-        return
+      if (size(io%block) /= ICE_sim%domain(1)%nb) then
+        why = Refusal( 'its number of blocks' )
+        exit checks
       endif
-    enddo
+      do b = 1, size(io%block)
+        if (any([io%block(b)%Ni, io%block(b)%Nj, io%block(b)%Nk] /= ICE_sim%domain(1)%blk(b)%dim(1:3))) then
+          why = Refusal( 'the dimensions of a block' )
+          exit checks
+        endif
+        ! the mesh: written from ICE's ORION data and read back exactly
+        if (.not. Same_Mesh( io%block(b)%mesh, ICE_sim%ODP(1)%block(b)%mesh )) then
+          why = Refusal( 'the mesh of a block' )
+          exit checks
+        endif
+      enddo
+      nv   = size(io%block(1)%vars, 1)
+      ndir = size(io%varnames) - nv
+      rate = Column('GA1_p1') > 0
+      do g = 1, ngroups
+        write(nm,'(A,I0)') 'R1_p', g
+        srate(g) = Column(nm) > 0
+      enddo
+      call Exchange_Vars( srate, rate, xv )
+      if (size(xv) /= nv) then
+        why = Refusal( 'its variables' )
+        exit checks
+      endif
+      allocate(col(size(xv)))
+      do v = 1, size(xv)
+        col(v) = Column(xv(v)%name)
+        if (col(v) == 0) then
+          why = Refusal( 'its variables ('//trim(xv(v)%name)//' missing)' )
+          exit checks
+        endif
+      enddo
+    end block checks
+    ! the ranks agree: each reads the file, and one that cannot makes every rank go without it, with its reason
+    call Same_Reason( why )
+    if (len(why) > 0) return
 
     call Removed_Store_Setup( ICE_sim%domain(1), timed=rate )
     do b = 1, ICE_sim%domain(1)%nb

@@ -20,7 +20,7 @@ module hydraMI2_MPI
   public :: MI2_MPI_Init, MI2_MPI_Finalize, MI2_Stop_All, MI2_Abort
   public :: Global_Min, Global_Max, Global_Sum_I, Global_Any
   public :: Chain_Take, Chain_Pass, Chain_End
-  public :: Root_Gather, Mesh_Carrier, Check_Owners, File_Digest, Same_File_All
+  public :: Root_Gather, Mesh_Carrier, Check_Owners, File_Digest, Same_File_All, Bcast_Text, Same_Reason
 
   !> The tags of hydra's messages, apart from MOSE's (0-6) and ICE's
   integer, parameter :: TAG_CHAIN = 9101, TAG_GATHER = 9102
@@ -386,6 +386,54 @@ contains
     h = [n, a, b]
 
   end function File_Digest
+
+
+  !> text, on every rank, that of rank from: its length, then its characters. Nothing on one rank.
+  subroutine Bcast_Text ( text, from )
+    implicit none
+    character(len=:), allocatable, intent(inout) :: text
+    integer,                       intent(in)    :: from
+#ifdef USE_MPI
+    integer :: n, ierr
+
+    if ( mpi_size_ <= 1 ) return
+    n = 0
+    if ( mpi_rank_ == from .and. allocated(text) ) n = len(text)
+    call MPI_BCAST( n, 1, MPI_INTEGER, from, MPI_COMM_WORLD, ierr )
+    if ( mpi_rank_ /= from ) then
+      if ( allocated(text) ) deallocate( text )
+      allocate( character(len=n) :: text )
+    endif
+    if ( n > 0 ) call MPI_BCAST( text, n, MPI_CHARACTER, from, MPI_COMM_WORLD, ierr )
+#endif
+
+  end subroutine Bcast_Text
+
+
+  !> One reason on every rank: why is empty on every rank when it is on each, else it is the reason of the lowest rank
+  !  that has one, with that rank's number when another rank has none. Every rank calls it; nothing on one rank.
+  subroutine Same_Reason ( why )
+    implicit none
+    character(len=:), allocatable, intent(inout) :: why
+#ifdef USE_MPI
+    character(len=48) :: at
+    integer :: first, n, ierr
+
+    if ( mpi_size_ <= 1 ) return
+    if ( .not. allocated(why) ) why = ''
+    first = merge( mpi_rank_, mpi_size_, len(why) > 0 )
+    call MPI_ALLREDUCE( MPI_IN_PLACE, first, 1, MPI_INTEGER, MPI_MIN, MPI_COMM_WORLD, ierr )
+    if ( first == mpi_size_ ) return
+    n = merge( 1, 0, len(why) > 0 )
+    call MPI_ALLREDUCE( MPI_IN_PLACE, n, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr )
+    call Bcast_Text( why, first )
+    if ( n < mpi_size_ ) then
+      write(at,'(A,I0,A)') ' (on MPI rank ', first, '; another rank had none)'
+      why = why//trim(at)
+    endif
+#endif
+
+  end subroutine Same_Reason
 
 
   !> Every rank read the same bytes of path: the digest each rank took before it read the file (before), and the one of
