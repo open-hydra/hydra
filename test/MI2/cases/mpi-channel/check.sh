@@ -3,8 +3,8 @@
 # A law channel on MPI ranks (an MPI build of hydra-MI2). The deck of this folder is ch-gas-ice cut into four blocks
 # along x (test/MI2/make_blocks.py), the blocks at 2791 K and 2841 K in turn: the gas's steam becomes ICE's liquid
 # alumina at a constant rate while a steady MOSE iterates. Claims:
-#  run, rank, same : as mpi-ice (rank_legs of checklib.sh), on 1, 2, 4 and 5 ranks, the end of run included
-#                    (rank-files.txt);
+#  run, rank, same : as mpi-ice (rank_legs of checklib.sh), on 1, 2, 4 and 5 ranks, the balances of the run included
+#                    (rank-files.txt; rank-files-limit.txt for the variant below, its counts too);
 #  limit           : the same for the deck whose channel takes the gas's H2 (as ch-books' limit-ice), on 1, 2 and 4
 #                    ranks: the gas holds none at the start and little once ICE's burning aluminium hands it H2 (cycle
 #                    1's source, kept through cycle 2), so the donor limit cuts the channel in every cell of every
@@ -25,7 +25,7 @@ d=$(variant limit-deck "$here")
 sed -i 's/^cond = gas:H2O ICE:AL2O3(L) constant rate=1e-3 birth-d=3e-6$/cond = gas:H2 ICE:AL2O3(L) constant rate=1 birth-d=3e-6/' \
   "$d/input.ini"
 grep -q '^cond = gas:H2 ICE' "$d/input.ini" || ko "limit: no channel line to edit"
-rank_legs limit- "$d" 4 "$here/rank-files.txt" 2 4
+rank_legs limit- "$d" 4 "$here/rank-files-limit.txt" 2 4
 l=$run/limit-r1/run.log
 # the steps, those whose most part is below 1 (a finite number), those whose least part is above 0 as well
 read parts cut some <<< "$(awk '/\[MI2-report\] channel-part cond least, most/ {n++

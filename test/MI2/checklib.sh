@@ -11,9 +11,9 @@
 #                                    count as $run/<prefix>r<n>, behind $MI2_MPIEXEC (default mpiexec), one thread per
 #                                    rank unless OMP_NUM_THREADS is set; each run ends, each run on several ranks prints
 #                                    MOSE's partition of the <blocks> blocks over them (a serial binary under mpiexec
-#                                    decomposes nothing), and every file of OUTPUT/, every report line and the end of
-#                                    run equal one rank's (rank_compare.py, tol 0), the files and parts the deck gives
-#                                    being those the file <expect> names
+#                                    decomposes nothing), and every file of OUTPUT/, every report line, the counts and
+#                                    the balances at the end of the run equal one rank's (rank_compare.py, tol 0), the
+#                                    files and parts the deck gives being those the file <expect> names
 #   finish                           the summary line; exit 1 when a claim failed or none passed
 run=${1:?usage: check.sh <run-dir> <exe>}; exe=${2:?usage: check.sh <run-dir> <exe>}
 cases=$(cd "$(dirname "${BASH_SOURCE[0]}")/cases" && pwd)

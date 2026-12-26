@@ -3,16 +3,17 @@
 (or thread) counts, or a run and its perturbed twin.
 
 Compares every file of <run-A>/OUTPUT with the file of the same name in <run-B>/OUTPUT, the [MI2-report] lines of the
-two run.log, and their end of run (the counts the coupler prints at the end: [MI2-Channels] limits, the reaction
-guard; and the section "Balances of the run"). tol = 0: byte for byte. tol > 0: the same text with the numbers apart;
+two run.log, the counts the coupler prints at the end of a run ([MI2-Channels] limits and shortfalls, the reaction
+guard) and the section "Balances of the run". tol = 0: byte for byte; a file empty in both runs fails. tol > 0: the same text with the numbers apart;
 two numbers agree when |a - b| <= tol * S, S the largest |number| of their column: in a Tecplot BLOCK zone a column is
 one variable of the zone (the zone header's I, J, K and VARLOCATION give each variable's count); in any other file it
 is the position of the number in its line (a row file) together with the line's leading words (a report line's label).
-At tol 0 the report lines and the end of run must be equal as text. One PASS/FAIL line per file and per part of
+At tol 0 the report lines, the counts and the balances must be equal as text. One PASS/FAIL line per file and per part of
 run.log; the last line gives the worst |a - b| / S and where.
 
 --expect FILE: what the deck must give, one entry per line (# starts a comment): the names of the files of OUTPUT/
-that are compared, [MI2-report] when the report lines are, [end] when the end of run is. An entry missing in either
+that are compared, [MI2-report] when the report lines are, [counts] when the counts are, [balances] when the balances
+are. An entry missing in either
 run, or a file it names that is skipped, fails; so does a file compared, or a part of run.log present, that FILE does
 not name. The EXPECT line counts them. Required unless --measure.
 --measure: print the worst ratio only, judge nothing (the floor of a tolerance). --only: the files of OUTPUT/ whose
@@ -122,19 +123,24 @@ END_COUNTS = re.compile(r'^ \[(WARNING\] MI2:|MI2\]) (\[MI2-Channels\]: |the rea
 RULE = re.compile(r'^\s*=+\s*$')
 
 
-def end_lines(run):
-    """The end of run: the coupler's counts lines, then the section "Balances of the run" to its closing rule."""
+def log_lines(run):
     p = os.path.join(run, 'run.log')
-    if not os.path.isfile(p):
-        return []
+    return open(p, errors='replace').read().split('\n') if os.path.isfile(p) else []
+
+
+def count_lines(run):
+    """The coupler's counts at the end of the run."""
+    return [l for l in log_lines(run) if END_COUNTS.match(l)]
+
+
+def balance_lines(run):
+    """The section "Balances of the run", from its title to its closing rule."""
     out, inside, rules = [], False, 0
-    for l in open(p, errors='replace').read().split('\n'):
+    for l in log_lines(run):
         if inside:
             out.append(l)
             rules += 1 if RULE.match(l) else 0
             inside = rules < 2
-        elif END_COUNTS.match(l):
-            out.append(l)
         elif l.strip() == 'Balances of the run':
             out.append(l)
             inside, rules = True, 0
@@ -202,6 +208,10 @@ def main():
             continue
         ba = open(os.path.join(A, 'OUTPUT', f), 'rb').read()
         bb = open(os.path.join(B, 'OUTPUT', f), 'rb').read()
+        if not ba and not bb:
+            print('FAIL  %s: empty in both runs' % f)
+            bad += 1
+            continue
         if ba == bb:
             print('PASS  %s: identical' % f)
             continue
@@ -219,7 +229,7 @@ def main():
         print('%s  %s: worst |a-b|/S %.3e (tol %.1e)' % ('PASS' if ok else 'FAIL', f, r, tol))
         bad += 0 if ok else 1
     parts = []
-    for name, get in (('[MI2-report]', report_lines), ('[end]', end_lines)):
+    for name, get in (('[MI2-report]', report_lines), ('[counts]', count_lines), ('[balances]', balance_lines)):
         la, lb = get(A), get(B)
         if not la and not lb:
             continue

@@ -9,14 +9,17 @@
 #  setup   : rank 0 runs in one folder, rank 1 in another whose input.ini differs (an allowed key that MI2 refuses):
 #            both ranks say that they did not read the same input.ini;
 #  start   : the same two folders, rank 1's INPUT/part-phase.txt written otherwise (the same value), its
-#            INPUT/part-coupling.txt removed, or its filelist.txt in another order: every rank stops, naming the file;
+#            INPUT/part-coupling.txt removed or given a line its parser refuses, or its filelist.txt in another order:
+#            every rank stops, naming the file (the coupling file is compared before it is parsed: a rank that parsed
+#            first would stop alone, and the others would wait);
 #  reread  : the same two folders, the files equal at the start, input.ini read again at every coupling step (each
 #            leg MI2_REREAD_RUNS times, default 1): both ranks are stopped (SIGSTOP by the PIDs they wrote) once rank 0
 #            has printed cycle 2's fifth report, cycle 2's N-coupling is set from 200 to 100 in one folder, the ranks
 #            continued. In rank 1's folder: rank 0's text is every rank's, so the run goes on to step 200 and equals
 #            the run without the edit (OUTPUT/ and report); in rank 0's: every rank ends cycle 2 at step 100, and the
 #            run equals one given 100 from the start. The step at the stop is below 90 (the edit is read at a later
-#            step, ini-diter = 1);
+#            step, ini-diter = 1). The two legs are one claim: on correct code no rank reads rank 1's file, so its leg
+#            passes only beside rank 0's, which shows the same edit at the same step is read;
 #  handoff : mpi-ice on 2 ranks leaves ICE's hand-off; restarted from it (newrun = false for MOSE and ICE) on 2 ranks,
 #            every rank reads it back, and OUTPUT/ and the report equal those of the restart on 1 rank; restarted with
 #            rank 1 in a copy without the hand-off, every rank goes without it (ICE iterates in a time-accurate cycle:
@@ -66,12 +69,14 @@ stopped "setup: input.ini differs between the ranks at set-up: rank 0 says so" $
 expect "setup: rank 1 says so in its log" grep -qF -- "$SAME" "$b/MI2-rank1.log"
 
 # --- start
-for what in phase coupling list; do
+for what in phase coupling coupling-bad list; do
   a=$(variant start-$what-a "$cases/mpi-ice"); b=$(variant start-$what-b "$cases/mpi-ice"); prep "$a"; prep "$b"
   case $what in
     phase)    f=INPUT/part-phase.txt; sed -i 's/ emissivity=0 / emissivity=0.0 /' "$b/$f"
               [ "$(grep -c ' emissivity=0.0 ' "$b/$f")" = 1 ] || ko "start-phase: no emissivity token to edit" ;;
     coupling) f=INPUT/part-coupling.txt; rm -f "$b/$f" ;;
+    coupling-bad) f=INPUT/part-coupling.txt; printf 'bogus line\n' >> "$b/$f"
+              [ "$(tail -1 "$b/$f")" = 'bogus line' ] || ko "start-coupling-bad: no line added" ;;
     list)     f=filelist.txt; tac "$a/$f" > "$b/$f"
               [ "$(sort "$a/$f")" = "$(sort "$b/$f")" ] && ! cmp -s "$a/$f" "$b/$f" || ko "start-list: no other order" ;;
   esac

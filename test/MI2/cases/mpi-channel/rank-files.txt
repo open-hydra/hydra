@@ -1,5 +1,5 @@
-# what test/MI2/rank_compare.py --expect requires of a rank comparison of this deck and of its variant with the donor limit: the files of OUTPUT/, then the parts of
-# run.log ([MI2-report]: the report lines; [end]: the end of run)
+# what test/MI2/rank_compare.py --expect requires of a rank comparison of this deck: the files of OUTPUT/, then the parts of
+# run.log ([MI2-report]: the report lines; [counts]: the counts at the end; [balances]: the balances of the run)
 gas-diagnostic.tec
 gas-field.tec
 gas-residual-history.dat
@@ -7,4 +7,4 @@ part-coupling.tec
 part-field.tec
 part-residual-history.dat
 [MI2-report]
-[end]
+[balances]
