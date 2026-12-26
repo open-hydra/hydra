@@ -9,7 +9,9 @@ ENDIF()
 IF (USE_MPI)
     # Find MPI
     IF (NOT MPI_Fortran_FOUND)
-        FIND_PACKAGE (MPI REQUIRED)
+        # Fortran only: the libraries link MPI::MPI_Fortran, and a build that bypasses the
+        # compiler wrappers (MPI_SKIP_COMPILER_WRAPPER) names the Fortran library alone
+        FIND_PACKAGE (MPI REQUIRED COMPONENTS Fortran)
         message(STATUS "MPI enabled, using compilers: ${MPI_Fortran_COMPILER}")
     ENDIF (NOT MPI_Fortran_FOUND)
 ENDIF()

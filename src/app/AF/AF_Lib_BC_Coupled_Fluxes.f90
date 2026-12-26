@@ -65,9 +65,10 @@ contains
         ! k_fluid_wall: total fluid conductivity k_l+k_t on this face, mirrored from
         ! the ARES side so that both solvers build the same interface temperature.
         call FUSS_BC_Coupled_Wall_Temperature( Im, Jm, Km, Fm, FUSS_domain % blk(Bm), &
-                                    P_con, FUSS_domain%bc(i)%Tg(1), A_con, Teff_con, FUSS_new_flux, &
+                                    P_con, FUSS_domain%bcv(FUSS_domain%bc(i)%val)%Tg(1), A_con, Teff_con, FUSS_new_flux, &
                                     k_fluid_wall = get_k_wall_FUSS(level, i) )
-        FUSS_domain % bc(i) % ext_flux = FUSS_domain % bc(i) % ext_flux + 0.5d0 * FUSS_new_flux
+        FUSS_domain % bcv(FUSS_domain % bc(i) % val) % ext_flux = FUSS_domain % bcv(FUSS_domain % bc(i) % val) % ext_flux &
+                                                                + 0.5d0 * FUSS_new_flux
         new_flux_arr(i) = FUSS_new_flux
 
         ! Apply reverse flux into the partner ARES bc when partner is local.
@@ -174,11 +175,11 @@ contains
           fuss_bm = FUSS_domain%bc(j)%b
           if (.not. allocated(FUSS_block_owner) .or. &
               FUSS_block_owner(fuss_bm) == mpi_rank_) then
-            FUSS_domain%bc(j)%ext_flux = FUSS_domain%bc(j)%ext_flux &
+            FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux = FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux &
                                        - 0.5d0 * ARES_new_flux(nh)
           end if
 #else
-          FUSS_domain%bc(j)%ext_flux = FUSS_domain%bc(j)%ext_flux &
+          FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux = FUSS_domain%bcv(FUSS_domain%bc(j)%val)%ext_flux &
                                      - 0.5d0 * ARES_new_flux(nh)
 #endif
         end if

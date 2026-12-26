@@ -61,7 +61,7 @@ contains
         Fs = FUSS_domain % bc(i) % fs
         call Ghost_Coupling_FUSS ( Im, Jm, Km, Fm, FUSS_domain % blk(Bm), &
                                    Is, Js, Ks, Fs, ARES_domain % blk(Bs), &
-                                   FUSS_domain % bc(i) % Tg )
+                                   FUSS_domain % bcv(FUSS_domain % bc(i) % val) % Tg )
       enddo
       !$omp end parallel do
 

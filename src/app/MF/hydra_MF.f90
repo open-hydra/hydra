@@ -13,6 +13,8 @@ program hydra_program
   use hydraMF_Lib_Coupling_Segments, only: Setup_Coupling_Segments
   use hydraMF_Mod_dt,                only: Fix_Global_dt
   use hydraMF_Mod_BC_Coupled_Fluxes, only: BC_Coupled_Fluxes
+  use hydraMF_Lib_Ablation,          only: Setup_Ablation_Coupling, Ablation_To_FUSS, Ablation_To_MOSE, &
+                                           Report_Ablation_Coupling, Ablation_Dump_Step, Ablation_Write_Dump
   use hydraMF_Mod_Stages,            only: Stages_Shared, Check_Shared_Stages, Advance_Stages
   use hydraMF_Mod_FAS,               only: FAS_Setup_Flags, Cycle_Due, Coupled_Cycle
   use FUSS_Advanced_Types_m, only: FUSS_simulation_type
@@ -114,6 +116,9 @@ program hydra_program
         extension = '.szplt'
       endif
 
+      ! The columns of the wall file on every rank (each sizes its share of the wall
+      ! reduction by them), the file's patches on root
+      call Set_Wall_Columns( FUSS_simulation%domain(m) )
       if (mpi_is_root) call Initialize_Wall_File( FUSS_simulation%domain(m), MOSE_simulation%domain(m), extension, m )
       
       ! Build the cross-solver coupling schedule for this MG level BEFORE any
@@ -125,6 +130,14 @@ program hydra_program
       call Fill_Coupled_Ghost_Cell( FUSS_simulation%domain(m), MOSE_simulation%domain(m), m )
     enddo
   endif
+
+  ! Coupled ablating wall (FUSS 307, hydraMF_Lib_Ablation): nothing to do without one; with
+  ! one, it refuses what cannot run (no coupling-wall, pyrolysis-gas or wall-file, a face with
+  ! no MOSE 103 partner) and makes the MOSE partners blow. FUSS refuses multigrid on an
+  ! ablating face, so the level is the only one.
+  call Setup_Ablation_Coupling( FUSS_simulation%domain(hydra_obj_multigrid%MGL), &
+                                MOSE_simulation%domain(hydra_obj_multigrid%MGL), hydra_obj_multigrid%MGL, &
+                                stages = Stages_Shared() )
 
   ! Solve & Postprocess
   TODO = 1
@@ -224,12 +237,14 @@ program hydra_program
         if (hydra_obj_io%coupling_wall) then
           call timer_coup_begin()
           call BC_Coupled_Fluxes ( FUSS_simulation%domain(mgl), MOSE_simulation%domain(mgl), mgl )
+          call Ablation_To_FUSS ( FUSS_simulation%domain(mgl), MOSE_simulation%domain(mgl), mgl )
           call timer_coup_end()
         endif
         call timer_fuss_begin()
-        call FUSS%solve( FUSS_simulation, Dummy_Function )
+        call FUSS%solve( FUSS_simulation, FUSS_Dummy_Function )
         if ( FUSS_obj_sim_param%TODO <= 2 ) call FUSS%postprocess( FUSS_simulation )
         call timer_fuss_end()
+        call Ablation_Dump_Step ( FUSS_simulation%domain(mgl) )
       endif
     enddo
 
@@ -239,6 +254,7 @@ program hydra_program
         if (hydra_obj_io%coupling_wall) then
           call timer_coup_begin()
           call BC_Coupled_Fluxes ( FUSS_simulation%domain(mgl), MOSE_simulation%domain(mgl), mgl )
+          call Ablation_To_MOSE ( FUSS_simulation%domain(mgl), MOSE_simulation%domain(mgl), mgl )
           call timer_coup_end()
         endif
         call timer_fluid_begin()
@@ -253,6 +269,7 @@ program hydra_program
       call Coupled_Cycle( FUSS_simulation, MOSE_simulation, mgl, hydra_obj_io%coupling_wall )
     
     n_couple = n_couple + 1
+    call Report_Ablation_Coupling( FUSS_simulation%domain(mgl), MOSE_simulation%domain(mgl), mgl, n_couple, hydra_time )
     
     ! Intermediate Postprocess
     if (hydra_obj_multigrid%MGL > 1 .and. n_above + n_couple == sum(hydra_obj_multigrid%iter_threshold(mgl:))) then
@@ -291,6 +308,7 @@ program hydra_program
         endif
         call Write_Wall_Solution( FUSS_simulation%domain(mgl), MOSE_simulation%domain(mgl), hydrafile, mgl )
       endif
+      call Ablation_Write_Dump ()
       FUSS_obj_sim_param%TODO = ex_FUSS_TODO
       MOSE_obj_sim_param%TODO = ex_MOSE_TODO
       FUSS_obj_sim_param%HYDRA_postprocess = .false.
@@ -341,6 +359,7 @@ program hydra_program
     hydrafile='hydra-wall'
     call Write_Wall_Solution( FUSS_simulation%domain(1), MOSE_simulation%domain(1), hydrafile, 1 )
   endif
+  call Ablation_Write_Dump ()
 
   ! Free persistent MPI requests before finalizing
   call cleanup_coupling_schedule()
@@ -437,5 +456,14 @@ contains
   subroutine Dummy_Function
 
   end subroutine Dummy_Function
+
+  ! FUSS calls its hook once per Runge-Kutta stage with the domain, through the checked
+  ! interface FUSS_Hook_Interface_m::external_function_if; an argument-less dummy does not
+  ! match it.
+  subroutine FUSS_Dummy_Function ( domain )
+    use FUSS_Advanced_Types_m, only: FUSS_domain_type
+    implicit none
+    type(FUSS_domain_type), intent(inout) :: domain
+  end subroutine FUSS_Dummy_Function
 
 end program hydra_program

@@ -73,6 +73,8 @@ git submodule update --init --recursive lib/third_party/FiNeR
 source "$SCRIPT_DIR/utils/finer_deps.sh"
 fill_finer_deps "$HYDRADIR"
 
+# FUSS's mesh-motion component: hydra's own copy, handed to FUSS through MORPH_PATH (CMakeLists.txt)
+git submodule update --init src/lib/MORPH
 # -------------------------
 # Configure + build
 # -------------------------

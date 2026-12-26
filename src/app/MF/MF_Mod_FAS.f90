@@ -158,7 +158,7 @@ contains
       do i = 1, n
         call Walls ( m )
         call timer_fuss_begin()
-        call FUSS_Smooth ( FUSS_simulation, m, 1, No_Source )
+        call FUSS_Smooth ( FUSS_simulation, m, 1, FUSS_No_Source )
         call timer_fuss_end()
         call timer_fluid_begin()
         call MOSE_Smooth ( MOSE_simulation%domain, m, 1, ramp, No_Source )
@@ -183,5 +183,13 @@ contains
 
   subroutine No_Source ()
   end subroutine No_Source
+
+  ! FUSS calls its hook with the domain, through the checked interface
+  ! FUSS_Hook_Interface_m::external_function_if; an argument-less dummy does not match it.
+  subroutine FUSS_No_Source ( domain )
+    use FUSS_Advanced_Types_m, only: FUSS_domain_type
+    implicit none
+    type(FUSS_domain_type), intent(inout) :: domain
+  end subroutine FUSS_No_Source
 
 end module hydraMF_Mod_FAS

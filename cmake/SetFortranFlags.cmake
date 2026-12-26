@@ -51,12 +51,23 @@ ENDIF(CMAKE_Fortran_FLAGS_RELEASE AND CMAKE_Fortran_FLAGS_TESTING AND CMAKE_Fort
 ### GENERAL FLAGS ###
 #####################
 
-# Don't add underscores in symbols for C-compatability. Not for MI2: under gfortran it makes the calls of omp_lib's
-# routines reach libgomp's C entries, whose arguments are by value (omp_set_schedule then sets a wrong schedule)
-IF(NOT EXE_NAME STREQUAL "MI2")
-SET_COMPILE_FLAG(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS}"
-                 Fortran "-fno-underscoring")
-ENDIF()
+# Don't add underscores in symbols for C-compatability. Not with gfortran and MPI: the MPI
+# Fortran library exports the underscored names (Intel MPI's libmpifort: mpi_init_,
+# mpi_allreduce_, no mpi_init), and its gfortran modules were compiled with them
+# (FUSS does the same). Not for MI2 either: under gfortran it makes
+# the calls of omp_lib's routines reach libgomp's C entries, whose arguments are by value
+# (omp_set_schedule then sets a wrong schedule). Other compilers keep the old request (ifx
+# ignores both flags, so the macro adds neither)
+IF (USE_MPI AND CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    # The MPI modules give the choice-buffer routines (MPI_REDUCE, MPI_BCAST, ...) no explicit
+    # interface, so gfortran >= 10 rejects one routine called with a scalar and with an array
+    # in the same file. Intel's own mpif90 adds this flag for gfortran
+    SET_COMPILE_FLAG(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS}"
+                     Fortran "-fallow-argument-mismatch")
+ELSEIF (NOT EXE_NAME STREQUAL "MI2")
+    SET_COMPILE_FLAG(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS}"
+                     Fortran "-fno-underscoring")
+ENDIF ()
 
 # There is some bug where -march=native doesn't work on Mac
 IF(APPLE)

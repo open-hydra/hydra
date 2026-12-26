@@ -46,7 +46,7 @@ module hydraMF_Lib_Coupling_Segments
   ! Partner state of a segment: T, the half of the balance (A, Teff, gradient in the plane
   ! of the face) and then matID (FUSS cell) or P(1:nsc) (MOSE cell)
   integer, parameter :: NXF  = 2 + NHALF         ! FUSS partner state: T, half, matID
-  integer, parameter :: TAG_SEG_STATE = 7104     ! MPI tags, apart from the 103 ones (7001-7007)
+  integer, parameter :: TAG_SEG_STATE = 7104     ! MPI tags, apart from the 103 and 307 ones (7001-7009)
   integer, parameter :: TAG_SEG_FLUX  = 7105
 
   !> Segments split between this rank and one other rank, in increasing order
@@ -119,7 +119,7 @@ contains
     type(int_grid_type), allocatable :: head(:)
     integer,  allocatable :: next(:), found(:), pos(:)
     real(R8), allocatable :: covF(:), covM(:), gbuf(:)
-    integer  :: i, j, e, m, c, sg, nfound, Bs, Is, Js, Ks
+    integer  :: i, j, e, m, c, r, sg, nfound, Bs, Is, Js, Ks
     character(len=256) :: msg
 
     if (level > max_levels) call mpi_abort_all('Setup_Coupling_Segments: more multigrid levels than max_levels')
@@ -202,15 +202,16 @@ contains
     ! Segments, face by face on the FUSS side
     ! Creazione dei segmenti
     call Grow_Segments ( set, 4*set%nF + 16 )
-    allocate ( found(6 * max(1, maxval( [ (FUSS_domain%bc(set%eF(e))%ni(1), e = 1, set%nF) ] ))) )
+    allocate ( found(6 * max(1, maxval( [ (FUSS_domain%bch(FUSS_domain%bc(set%eF(e))%aux)%ni(1), e = 1, set%nF) ] ))) )
     do e = 1, set%nF
       i = set%eF(e) ! indice bc della faccia FUSS
+      r = FUSS_domain % bc(i) % aux ! its row in FUSS's table of the 102/104 faces (donors)
       nfound = 0  ! svuota la lista delle facce MOSE già provate
-      do c = 1, FUSS_domain % bc(i) % ni(1) ! Ciclo sui donatori ATLAS della prima fila di ghost cioè celle MOSE
-        Bs = FUSS_domain % bc(i) % donorID(c,1)
-        Is = FUSS_domain % bc(i) % donorID(c,2)
-        Js = FUSS_domain % bc(i) % donorID(c,3)
-        Ks = FUSS_domain % bc(i) % donorID(c,4)
+      do c = 1, FUSS_domain % bch(r) % ni(1) ! Ciclo sui donatori ATLAS della prima fila di ghost cioè celle MOSE
+        Bs = FUSS_domain % bch(r) % donorID(c,1)
+        Is = FUSS_domain % bch(r) % donorID(c,2)
+        Js = FUSS_domain % bch(r) % donorID(c,3)
+        Ks = FUSS_domain % bch(r) % donorID(c,4)
         if (Bs < 1 .or. Bs > MOSE_domain%nb) cycle ! 	donatore non valido o di un altro dominio
         if (.not. allocated(head(Bs)%a)) cycle     ! quel blocco MOSE non ha facce 104, inutile cercare
         if (Is < 1 .or. Js < 1 .or. Ks < 1) cycle   ! indice di ghost o di padding, fuori dal blocco
@@ -471,7 +472,7 @@ contains
         sg = set%lF(k)
         acc = acc + 0.5d0 * set%qF(sg) - 0.5d0 * set%fM(np,sg)
       enddo
-      FUSS_domain % bc(set%eF(e)) % ext_flux = acc
+      FUSS_domain % bcv(FUSS_domain % bc(set%eF(e)) % val) % ext_flux = acc
     enddo
     !$omp end parallel do
 

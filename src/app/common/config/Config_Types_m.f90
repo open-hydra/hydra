@@ -44,6 +44,32 @@ module hydra_Config_Types_m
   !! ------------------------------------------------------
 
   !! ------------------------------------------------------
+  !! Coupled ablating wall --------------------------------
+  !! ------------------------------------------------------
+  !! hydra-MF: a FUSS face of type 307 coupled to a MOSE 103 face that blows the
+  !! solid's pyrolysis gas. Unused without a 307 face.
+  type :: hydra_ablation_t
+    character(len=llen_) :: warning_message
+    character(len=llen_) :: error_message
+    character(len=llen_) :: description
+    ! USER-DEFINED INPUTS
+    character(len=llen_) :: wall_file        ! per-face h_r and q_rad of the 307 faces, INPUT/<file>
+    character(len=llen_) :: edge_gas         ! edge-gas mass fractions in MOSE's species order ('none': one species)
+    real(R8)             :: enthalpy_datum   ! h(FUSS B' tables) - h(MOSE thermo.dat) of the edge gas [J/kg]
+    integer              :: report_diter     ! coupling-step report frequency (0 = off)
+    character(len=llen_) :: energy_mismatch_max ! refuse above this |h_g(FUSS) - h_MOSE(pyrolysis-gas)| [J/kg] ('none')
+    character(len=llen_) :: env_dump         ! OUTPUT/<file>: the exchange values of every FUSS step, per 307 face ('none')
+    character(len=llen_) :: handover_dump    ! OUTPUT/<file>: per stage, the 307 faces' T_w and mdot handed over ('none')
+    character(len=llen_) :: wall_pressure_file ! INPUT/<file>: a fixed p_w per 307 face handed FUSS ('none': MOSE's)
+    character(len=llen_) :: coefficient_relaxation ! omega in (0, 1] of rho_e u_e C_H <- C_last + omega (C_MOSE - C_last)
+                                                   ! (a string: a value that is not one number is refused, not defaulted)
+    character(len=llen_) :: stage_iterations ! at most that many re-solves per stage of the 307 balances on the stage-by-
+                                             ! stage path, a secant per face (a string: not one integer >= 0 is refused)
+  end type hydra_ablation_t
+  !! ------------------------------------------------------
+  !! ------------------------------------------------------
+
+  !! ------------------------------------------------------
   !! Multigrid --------------------------------------------
   !! ------------------------------------------------------
   type :: hydra_multigrid_t
@@ -72,6 +98,7 @@ module hydra_Config_Types_m
   type(hydra_simulation_parameters_t), public :: hydra_obj_sim_param
   type(hydra_io_t), public                    :: hydra_obj_io
   type(hydra_multigrid_t), public             :: hydra_obj_multigrid
+  type(hydra_ablation_t), public              :: hydra_obj_ablation
   !! ------------------------------------------------------
   !! ------------------------------------------------------
   

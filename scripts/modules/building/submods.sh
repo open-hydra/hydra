@@ -43,6 +43,13 @@ elif [[ $PROG == "MOSE" || $PROG == "ARES" ]]; then
                     $(include oslo lib/OSLO) \
                     $(include flint lib/FLINT) \
                   "${@:2}"
+elif [[ $PROG == "FUSS" ]]; then
+  # FUSS takes hydra's MORPH as it takes hydra's ORION and FiNeR; its install.sh has no OSLO or
+  # FLINT option and stops on any option it does not know
+  ./install.sh build $(include orion lib/ORION) \
+                    $(include finer lib/third_party/FiNeR) \
+                    --include-morph=$HYDRADIR/src/lib/MORPH \
+                  "${@:2}"
 else
   # FUSS and GROOT read neither OSLO nor FLINT, and their install.sh refuse those options
   ./install.sh build $(include orion lib/ORION) \

@@ -70,7 +70,7 @@ contains
     if (n_F > 0) then
       !$omp parallel do schedule (static) private(k)
       do k = 1, n_F
-        FUSS_domain % bc(ownF(k)) % ext_flux = 0.0d0
+        FUSS_domain % bcv(FUSS_domain % bc(ownF(k)) % val) % ext_flux = 0.0d0
       enddo
       !$omp end parallel do
     end if

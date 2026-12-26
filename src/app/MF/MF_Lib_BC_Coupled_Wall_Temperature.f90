@@ -106,8 +106,10 @@ contains
     ! Residual update
     new_flux = - Flux * modfm2
 
-    ! Wall variables
-    if (present(Ovar)) call Compute_Wall_Properties(Tw=T_wall, qw=q_wall, exit_array=Ovar)
+    ! Wall variables. q_wall is k grad(T).N along the growing index; the wall output takes the
+    ! heat flux into the solid on every face (x modfm2: +1 on an even face, -1 on an odd one),
+    ! as FUSS's qw_last does. new_flux above is not affected.
+    if (present(Ovar)) call Compute_Wall_Properties(Tw=T_wall, qw=modfm2*q_wall, exit_array=Ovar)
 
   end subroutine FUSS_BC_Coupled_Wall_Temperature
 
