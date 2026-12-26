@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """make_blocks.py: a one-block box case of test/MI2/cases cut into n blocks along i, for the rank gates.
 
-    make_blocks.py mesh <src-mesh.tec> <n> <dst-mesh.tec>
-        the single BLOCK zone of src cut into n zones Block1..Blockn of equal cell count along i; every node line is
-        copied from src as it is, so the faces between the blocks match node for node (ATLAS BCB connection)
-    make_blocks.py ini <src-input.ini> <n> <dst-input.ini> [T1,...,Tn]
-        [BCB-Block1] and [ICB-Block1] repeated for blocks 1..n: faces 1 and 2 between blocks are connections, face 1 of
-        block 1 and face 2 of block n keep their kind (a periodic pair gets blocks = 1 n); with T1..Tn, [ICB-Block<b>]
+    make_blocks.py mesh <src-mesh.tec> <n> <dst-mesh.tec> [j]
+        the single BLOCK zone of src cut into n zones Block1..Blockn of equal cell count along i (along j with j);
+        every node line is copied from src as it is, so the faces between the blocks match node for node (ATLAS BCB
+        connection)
+    make_blocks.py ini <src-input.ini> <n> <dst-input.ini> [T1,...,Tn] [j]
+        [BCB-Block1] and [ICB-Block1] repeated for blocks 1..n: faces 1 and 2 (3 and 4 with j) between blocks are
+        connections, the first block's lower face and the last block's upper one keep their kind (a periodic pair on
+        those faces gets blocks = 1 n; one on other faces pairs each block with itself); with T1..Tn, [ICB-Block<b>]
         T = Tb (equal pressure). Every other line is copied
     make_blocks.py ic-columns <case-dir> <src-case-dir>
         <src-case-dir>/make_case.py on every zone of <case-dir>/INPUT/part-ic.tec (ICE's velocity and number density)
@@ -32,30 +34,35 @@ def zone_dims(line):
     return [int(re.search(r'\b%s\s*=\s*(\d+)' % c, line).group(1)) for c in 'IJK']
 
 
-def mesh(src, n, dst):
+def mesh(src, n, dst, axis='i'):
     L = open(src).read().split('\n')
     if sum(1 for l in L if l.lstrip().startswith('ZONE')) != 1:
         sys.exit('[make_blocks] %s: one zone expected' % src)
     I, J, K = zone_dims(L[1])
-    if (I - 1) % n:
-        sys.exit('[make_blocks] %s: %d cells along i do not split into %d blocks' % (src, I - 1, n))
+    C = I - 1 if axis == 'i' else J - 1
+    if C % n:
+        sys.exit('[make_blocks] %s: %d cells along %s do not split into %d blocks' % (src, C, axis, n))
     nn = I * J * K
     vals = [l for l in L[2:] if l.strip()]
     if len(vals) != 3 * nn:
         sys.exit('[make_blocks] %s: %d value lines, %d expected (one per line, BLOCK)' % (src, len(vals), 3 * nn))
-    w = (I - 1) // n
+    w = C // n
     out = [L[0]]
     for b in range(n):
-        i0 = b * w
-        Ib = w + 1
-        out.append(re.sub(r'T\s*=\s*\S+?,', 'T = Block%d,' % (b + 1), re.sub(r'\bI\s*=\s*\d+', 'I=%d' % Ib, L[1]), 1))
+        if axis == 'i':
+            ri, rj = range(b * w, b * w + w + 1), range(J)
+            head = re.sub(r'\bI\s*=\s*\d+', 'I=%d' % (w + 1), L[1])
+        else:
+            ri, rj = range(I), range(b * w, b * w + w + 1)
+            head = re.sub(r'\bJ\s*=\s*\d+', 'J=%d' % (w + 1), L[1])
+        out.append(re.sub(r'T\s*=\s*\S+?,', 'T = Block%d,' % (b + 1), head, 1))
         for q in range(3):
             for k in range(K):
-                for j in range(J):
-                    for i in range(i0, i0 + Ib):
+                for j in rj:
+                    for i in ri:
                         out.append(vals[q * nn + i + j * I + k * I * J])
     open(dst, 'w').write('\n'.join(out) + '\n')
-    print('[make_blocks] %s: %d blocks of %dx%dx%d nodes' % (dst, n, w + 1, J, K))
+    print('[make_blocks] %s: %d blocks of %dx%dx%d nodes' % (dst, n, len(ri), len(rj), K))
 
 
 def sections(text):
@@ -72,7 +79,7 @@ def sections(text):
     return out
 
 
-def ini(src, n, dst, temps):
+def ini(src, n, dst, temps, axis='i'):
     S = sections(open(src).read())
     names = [s for s, _ in S]
     for need in ('BCB-Block1', 'ICB-Block1'):
@@ -85,6 +92,7 @@ def ini(src, n, dst, temps):
         if m:
             face[int(m.group(1))] = m.group(2)
     periodic = [s for s, body in S if s and any(re.match(r'^type\s*=\s*periodic\b', x) for x in body)]
+    lo, hi = (1, 2) if axis == 'i' else (3, 4)
     out = []
     for s, body in S:
         # the comment and blank lines that end a section belong to the next one: written once, after the copies
@@ -97,7 +105,7 @@ def ini(src, n, dst, temps):
                 out.append('[BCB-Block%d]' % b)
                 for f in range(1, 7):
                     v = face[f]
-                    if (f == 2 and b < n) or (f == 1 and b > 1):
+                    if (f == hi and b < n) or (f == lo and b > 1):
                         v = 'connection'
                     out.append('face%d = %s' % (f, v))
                 if b < n:
@@ -113,7 +121,7 @@ def ini(src, n, dst, temps):
                 if b < n:
                     out.append('')
             out.extend(tail)
-        elif s in periodic and face.get(1) == s and face.get(2) == s:
+        elif s in periodic and face.get(lo) == s and face.get(hi) == s:
             out.extend([body[0]] + core + ['blocks = 1 %d' % n] + tail)
         else:
             out.extend(body)
@@ -228,13 +236,15 @@ def wave(case, a, k):
 
 def main():
     a = sys.argv[1:]
+    axis = 'j' if a[-1:] == ['j'] and len(a) > 4 else 'i'
+    a = a[:-1] if axis == 'j' else a
     if a[:1] == ['mesh'] and len(a) == 4:
-        mesh(a[1], int(a[2]), a[3])
+        mesh(a[1], int(a[2]), a[3], axis)
     elif a[:1] == ['ini'] and len(a) in (4, 5):
         temps = a[4].split(',') if len(a) == 5 else []
         if temps and len(temps) != int(a[2]):
             sys.exit('[make_blocks] %d temperatures for %s blocks' % (len(temps), a[2]))
-        ini(a[1], int(a[2]), a[3], temps)
+        ini(a[1], int(a[2]), a[3], temps, axis)
     elif a[:1] == ['ic-columns'] and len(a) == 3:
         ic_columns(os.path.abspath(a[1]), os.path.abspath(a[2]))
     elif a[:1] == ['population'] and len(a) == 4:
