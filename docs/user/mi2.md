@@ -29,16 +29,20 @@ IGLOO, out at their releases (`src/lib/<NAME>`, see
 [Installation](../getting-started/installation.md#components-and-their-releases)). ICE is a private repository,
 cloned over SSH: the build needs access to it.
 
-!!! warning "OpenMP only"
-    `hydra-MI2` refuses to configure with `--use-mpi`. The configure step stops with:
+### MPI ranks
 
-    ```text
-    hydra-MI2 does not support MPI. MOSE partitions over blocks but IGLOO requires the full gas field on every rank. Rebuild without --use-mpi.
-    ```
+`figaro build hydra-MI2 --compilers=intel --use-openmp --use-mpi` builds an executable that runs MOSE and ICE on MPI
+ranks, each rank with its OpenMP threads: in the case directory, after `filelist.txt` (see [Run](#run)),
+`mpirun -n <r> <path>/hydra_MI2`. Both solvers take MOSE's partition of the blocks, a block whole on one rank: ranks
+beyond the number of blocks have no work. The coupler's sums over the blocks run in block order, so the results do
+not depend on the number of ranks. Rank 0 writes the log of the run; the other ranks write their output, their errors
+included, to `MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
 
-    MOSE distributes its blocks over the MPI ranks, while IGLOO tracks each parcel through the whole gas field and
-    needs that field, identical, on every rank. A block-partitioned coupling would hand IGLOO a field with holes. Run
-    `hydra-MI2` on one node with OpenMP threads (`figaro hydra-MI2 -p <n> solve`).
+Refused at set-up on more than one rank: IGLOO (`IGLOO-coupling` in `[HYDRA-Parameters]`), which tracks each parcel
+through the whole gas field and runs on one rank only; and MOSE's grid levels (`[MOSE-Multigrid] levels` above 1)
+with ICE or IGLOO. Every rank reads `input.ini` at set-up, and the ranks stop when they did not all read the same
+file; when it is read again during the run, rank 0 reads it and every rank takes its text. At an ICE restart the
+ranks read ICE's hand-off back together, or all go without it.
 
 ---
 
@@ -51,8 +55,8 @@ figaro hydra-MI2 -p 8 solve
 
 `figaro` lists `INPUT/*phase.txt` into `filelist.txt`, copies `bin/hydra_MI2` to the case's `bin/hydra-MI2` when the
 master is newer, and runs it in the case directory (see [Running Cases](using.md)). To run the executable directly,
-write `filelist.txt` first (`ls INPUT/*phase.txt > filelist.txt`): without it the run prints
-`Error opening filelist.txt` and ends at once.
+write `filelist.txt` first (`ls INPUT/*phase.txt > filelist.txt`): without it the run stops at once with
+`[ERROR] MI2: no filelist.txt in the case folder` and exit status 1.
 
 ### Case directory
 

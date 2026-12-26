@@ -61,7 +61,7 @@ Hydra defines coupled executables in which two or more solver libraries exchange
 | `hydra-AF` | ARES + FUSS | Conjugate heat transfer: real-fluid flow coupled with solid heat conduction |
 | `hydra-MI2` | MOSE + ICE + IGLOO | Multiphase flow: compressible gas coupled with Eulerian and/or Lagrangian dispersed phases |
 
-**Parallelism note:** OpenMP is available for the coupled applications. MPI is target-dependent: `hydra-MI2` is **OpenMP-only** and refuses an MPI build. Do not assume that every Hydra executable supports MPI.
+**Parallelism note:** OpenMP is available for the coupled applications. MPI is target-dependent: in `hydra-MI2` MOSE and ICE run on MPI ranks, IGLOO on **one rank only** (a case with IGLOO is refused on more ranks). Do not assume that every Hydra executable supports MPI in the same way.
 
 The `hydra-MI2` multiphase workflow is under development. Consult its [dedicated guide](https://open-hydra.github.io/hydra/user/mi2/) for current limitations and usage details.
 
