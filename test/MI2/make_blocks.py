@@ -12,8 +12,11 @@
         T = Tb (equal pressure). Every other line is copied
     make_blocks.py ic-columns <case-dir> <src-case-dir>
         <src-case-dir>/make_case.py on every zone of <case-dir>/INPUT/part-ic.tec (ICE's velocity and number density)
-    make_blocks.py population <src-population.txt> <u> <dst-population.txt>
-        the population with velocity u along x for every parcel (column u); every other column copied as text
+    make_blocks.py population <src-population.txt> <u> <dst-population.txt> [f]
+        the population with velocity u along x for every parcel (column u); with f, each parcel's y moved by f dy toward
+        the nearer face y = const of the box (dy the spacing of the parcels' rows, the faces half a row beyond the first
+        and the last row): off the rows' centre lines, the dual-node lines of gas order 2; every other column copied as
+        text
     make_blocks.py bump <file> <k> <section>:<key>
         in place: the value of key in [section] of an INI file raised to the k-th double above it (a perturbation of
         round-off size for the floor of a rank gate); every other line as it is
@@ -160,21 +163,30 @@ def ic_columns(case, src_case):
     print('[make_blocks] %s: %d zones rewritten by %s' % (tec, len(heads), os.path.join(src_case, 'make_case.py')))
 
 
-def population(src, u, dst):
+def population(src, u, dst, f=None):
     L = open(src).read().split('\n')
     head = L[0].split()
-    if 'u' not in head:
-        sys.exit('[make_blocks] %s: no column u in %s' % (src, L[0]))
-    c = head.index('u')
+    if 'u' not in head or 'y' not in head:
+        sys.exit('[make_blocks] %s: no column u or y in %s' % (src, L[0]))
+    c, cy = head.index('u'), head.index('y')
+    rows = [l.split() for l in L[1:] if l.strip()]
+    ys = sorted({float(t[cy]) for t in rows})
+    dy = ys[1] - ys[0] if len(ys) > 1 else 0.0
+    if f is not None and (len(ys) < 2 or any(abs((b - a) - dy) > 1e-9 * dy for a, b in zip(ys, ys[1:]))):
+        sys.exit('[make_blocks] %s: the rows of parcels are not evenly spaced along y' % src)
+    mid = 0.5 * (ys[0] + ys[-1])
     out = [L[0]]
-    for l in L[1:]:
-        if not l.strip():
-            continue
-        t = l.split()
+    for t in rows:
         t[c] = u
+        if f is not None:
+            y = float(t[cy])
+            if abs(y - mid) <= 1e-9 * dy:
+                sys.exit('[make_blocks] %s: a row at the box\'s middle has no nearer face' % src)
+            t[cy] = repr(y + (f if y > mid else -f) * dy)
         out.append(' '.join(t))
     open(dst, 'w').write('\n'.join(out) + '\n')
-    print('[make_blocks] %s: %d parcels, u = %s' % (dst, len(out) - 1, u))
+    print('[make_blocks] %s: %d parcels, u = %s%s' % (dst, len(out) - 1, u, '' if f is None else
+          ', y moved by %s dy (dy = %.6e) toward the nearer face' % (f, dy)))
 
 
 def up(x, k):
@@ -247,8 +259,8 @@ def main():
         ini(a[1], int(a[2]), a[3], temps, axis)
     elif a[:1] == ['ic-columns'] and len(a) == 3:
         ic_columns(os.path.abspath(a[1]), os.path.abspath(a[2]))
-    elif a[:1] == ['population'] and len(a) == 4:
-        population(a[1], a[2], a[3])
+    elif a[:1] == ['population'] and len(a) in (4, 5):
+        population(a[1], a[2], a[3], float(a[4]) if len(a) == 5 else None)
     elif a[:1] == ['bump'] and len(a) == 4 and ':' in a[3]:
         bump(a[1], int(a[2]), a[3])
     elif a[:1] == ['wave'] and len(a) == 4:

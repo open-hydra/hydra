@@ -11,4 +11,4 @@ o2,o1 | [MI2-report] | [MI2-report] igloo-parcels #4 | - | the parcels' y moment
 o2,o1 | [MI2-report] | [MI2-report] igloo-parcels #9 | - | the parcels' y momentum, at the step's end
 o2,o1 | [MI2-report] | [MI2-report] igloo-to-gas #3 | - | the y momentum IGLOO hands the gas
 # the closure: a difference of totals that agree to round-off, divided by one of them
-o2,o1,wave | [balances] | Rel. error #2 | - | the closure's relative error, a ratio of two round-off values
+o2,o1,wave,side | [balances] | Rel. error #2 | - | the closure's relative error, a ratio of two round-off values
