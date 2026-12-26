@@ -1,34 +1,73 @@
 #!/usr/bin/env python3
-"""rank_compare.py <run-A> <run-B> <tol> --expect FILE [--measure] [--only REGEX] [--skip REGEX]: one deck on two rank
-(or thread) counts, or a run and its perturbed twin.
+"""rank_compare.py <run-A> <run-B> <tol> --expect FILE [--floor RUN,...] [--rule leg|column] [--measure] [--only REGEX]
+[--skip REGEX]: one deck on two rank (or thread) counts, or a run and its perturbed twin.
 
 Compares every file of <run-A>/OUTPUT with the file of the same name in <run-B>/OUTPUT, the [MI2-report] lines of the
 two run.log, the counts the coupler prints at the end of a run ([MI2-Channels] limits and shortfalls, the reaction
-guard) and the section "Balances of the run". tol = 0: byte for byte; a file empty in both runs fails. tol > 0: the same text with the numbers apart;
-two numbers agree when |a - b| <= tol * S, S the largest |number| of their column: in a Tecplot BLOCK zone a column is
-one variable of the zone (the zone header's I, J, K and VARLOCATION give each variable's count); in any other file it
-is the position of the number in its line (a row file) together with the line's leading words (a report line's label).
+guard) and the section "Balances of the run". tol = 0: byte for byte; a file empty in both runs fails. tol > 0: the same
+text with the numbers apart, a column's numbers compared as below; the numbers inside the words of a line that holds
+no other number (a Tecplot ZONE line's SOLUTIONTIME=..., an AUXDATA value in quotes) count as numbers, each a column of
+its own, and so does a
+number whose exponent of three digits Fortran prints without its letter (0.1234567-100). A column is one
+variable of a Tecplot BLOCK zone (the zone header's I, J, K and VARLOCATION give each variable's count); in any other
+file it is the position of the number in its line (a row file) together with the line's leading words (a report line's
+label). Two numbers that differ by d count as differing by e = d - u, u one unit of the last printed digit of the two
+tokens (a value printed with 10 digits flips its last one at a round-off change), u = 0 for integers.
 At tol 0 the report lines, the counts and the balances must be equal as text. One PASS/FAIL line per file and per part of
-run.log; the last line gives the worst |a - b| / S and where.
+run.log; the last line gives the worst ratio and where.
+
+Without --floor (tol > 0): e <= tol * S, S the largest |number| of the column over both runs. A NaN or an infinity on
+either side fails, in every mode, identical files and equal lines included.
+--floor RUN,...: <run-A> against each RUN (the one-rank run against its twins, the step that binds raised by a few ulps,
+at least three) gives the round-off floor of the outputs: per column D, its largest e over the runs, and S. A column
+whose D exceeds ROUNDOFF = 1e-3 of S in any run holds round-off (the y momentum of a flow along x; a balance's closure
+on an isothermal box: a change of the step at 1e-16 moves it by its whole size, where a resolved value moves by 1e-15 to
+1e-10); one whose D is at most RESOLVED = 1e-8 of S is resolved; one in between is neither and fails. F is the largest
+D / S of the resolved columns. Then, against <run-B>, with K = tol, the bound of a value is (--rule):
+  leg (the default): K D in a round-off column, K F S in a resolved one;
+  column: K max(D, ULPS ulp(S)), ULPS = 4, in every column.
+The leg rule is the default because the column rule fails on correct code: the mass of IGLOO's parcels in flight
+(igloo-parcels, positions 2 and 7) does not move under a change of the step (no parcel changes mass, none leaves the
+periodic box of mpi-igloo: D = 0), while on ranks IGLOO sums it per rank, then over the ranks, an association the rank
+count sets (61 ulp of its scale on 2 ranks; 1.5 times the column bound, 7e-4 of the leg bound, three twins). Each file's line gives
+its worst ratio of e to the bound of the rule (1 = at the bound), the column of it, the worst under the other rule, how
+many values pass only through the last printed digit, and its round-off columns. The DRAWS line gives, over the columns
+whose floor sets their bound, the largest ratio of the largest to the smallest e over the floor runs (above 10, K is no
+margin there: take more floor runs). The ratio guards a bound taken from a lucky small draw. A ratio that stays above 10
+as floor runs are added, the largest e unchanged, comes from one run that barely moves the column; the bound, taken from
+the largest e, is then the stable maximum: three closures of the balances on mpi-injection's inlet deck (on one, of
+scale 1.26, one floor run moves it by 1.1e-16, another by 0.17; six runs give the largest e of three; the runs on ranks
+move these columns by 0 to 0.03 of the bound).
+--measure: judge nothing, print the floor of the pair <run-A>, <run-B> instead: F over the resolved columns (the worst
+line) and a ROUNDOFF line with the count of round-off columns.
 
 --expect FILE: what the deck must give, one entry per line (# starts a comment): the names of the files of OUTPUT/
 that are compared, [MI2-report] when the report lines are, [counts] when the counts are, [balances] when the balances
 are. An entry missing in either
 run, or a file it names that is skipped, fails; so does a file compared, or a part of run.log present, that FILE does
 not name. The EXPECT line counts them. Required unless --measure.
---measure: print the worst ratio only, judge nothing (the floor of a tolerance). --only: the files of OUTPUT/ whose
-path matches REGEX (re.search) and no others; --skip: leave out the files that match REGEX (default: `\\.bin$`), each
-named on a SKIP line. A TAGS line names the report's labels whose numbers are not all zero in <run-A> and those whose
-numbers all are (what the deck exercises). Exit 1 on any FAIL."""
+--only: the files of OUTPUT/ whose path matches REGEX (re.search) and no others; --skip: leave out the files that match
+REGEX (default: `\\.bin$`), each named on a SKIP line. A TAGS line names the report's labels whose numbers are not all
+zero in <run-A> and those whose numbers all are (what the deck exercises). Exit 1 on any FAIL."""
+import math
 import os
 import re
 import sys
 
 NUM = re.compile(r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[EeDd][-+]?\d+)?$')
+#: Fortran's E format drops the letter of an exponent of three digits (0.1234567-100)
+NUM3 = re.compile(r'([-+]?(?:\d+\.?\d*|\.\d+))([-+]\d{3})$')
+#: what Fortran prints for a NaN or an infinity
+NONFINITE = re.compile(r'[-+]?(?:nan|inf|infinity)$', re.I)
 
 
 def num(t):
-    return float(t.replace('D', 'E').replace('d', 'e')) if NUM.match(t) else None
+    if NONFINITE.match(t):
+        return float(t)
+    if NUM.match(t):
+        return float(t.replace('D', 'E').replace('d', 'e'))
+    m = NUM3.match(t)
+    return float(m.group(1) + 'E' + m.group(2)) if m else None
 
 
 def block_columns(lines):
@@ -86,30 +125,168 @@ def column_keys(lines):
     return out
 
 
-def ratio(la, lb):
-    """None when the texts differ apart from numbers; else the worst |a - b| / S over the columns."""
+HEADER = re.compile(r'[\s=,()"]+')
+#: a column the floor runs move by more than ROUNDOFF of its scale holds round-off; by RESOLVED or less, a resolved
+#  value; in between, neither: refused
+ROUNDOFF = 1e-3
+RESOLVED = 1e-8
+#: the column rule's least bound: ULPS units in the last place of the column's scale
+ULPS = 4
+#: the rule of --floor unless --rule names the other
+RULE_DEFAULT = 'leg'
+INF = float('inf')
+
+
+def ulp(x):
+    """The spacing of the doubles at |x| (0 at 0)."""
+    return 2.0 ** (math.frexp(abs(x))[1] - 53) if x else 0.0
+
+
+def unit(t):
+    """One unit of the last printed digit of a number token (0 for an integer)."""
+    t = t.replace('D', 'E').replace('d', 'e')
+    if NUM3.match(t) and not NUM.match(t):
+        t = NUM3.sub(r'\1E\2', t)
+    m = re.match(r'[-+]?\d*(?:\.(\d*))?(?:[Ee]([-+]?\d+))?$', t)
+    if m.group(1) is None and m.group(2) is None:
+        return 0.0
+    return 10.0 ** (int(m.group(2) or 0) - len(m.group(1) or ''))
+
+
+def stats(la, lb):
+    """None when the texts differ apart from numbers; else ({key: [S, e, pairs]}, nonfinite): per column the largest
+    |number| over both texts, the largest difference beyond the last printed digit, (d, u) of each value that differs;
+    nonfinite the place of every NaN or infinity on either side."""
     if len(la) != len(lb):
         return None
     ka = column_keys(la)
-    S = {}
-    pairs = []
-    for x, y, keys in zip(la, lb, ka):
+    st, nonfinite = {}, []
+    for i, (x, y, keys) in enumerate(zip(la, lb, ka)):
         ta, tb = x.split(), y.split()
         if len(ta) != len(tb):
             return None
+        if x != y and all(k is None for k in keys):
+            ta, tb = HEADER.split(x.strip()), HEADER.split(y.strip())
+            if len(ta) != len(tb):
+                return None
+            keys = [('header', i, j) for j in range(len(ta))]
         for a, b, key in zip(ta, tb, keys):
             va, vb = num(a), num(b)
             if va is None or vb is None or key is None:
                 if a != b:
                     return None
                 continue
-            S[key] = max(S.get(key, 0.0), abs(va), abs(vb))
+            if not (math.isfinite(va) and math.isfinite(vb)):
+                nonfinite.append('line %d: %s, %s' % (i + 1, a, b))
+                continue
+            s = st.setdefault(key, [0.0, 0.0, []])
+            s[0] = max(s[0], abs(va), abs(vb))
             if va != vb:
-                pairs.append((key, abs(va - vb)))
+                d, u = abs(va - vb), max(unit(a), unit(b))
+                s[1] = max(s[1], d - u)
+                s[2].append((d, u))
+    return st, nonfinite
+
+
+def ratio(la, lb):
+    """None when the texts differ apart from numbers; else the worst e / S over the columns (infinite with a NaN)."""
+    r = stats(la, lb)
+    if r is None:
+        return None
+    if r[1]:
+        return INF
     worst = 0.0
-    for key, d in pairs:
-        worst = max(worst, d / S[key] if S[key] > 0 else float('inf'))
+    for S, e, _ in r[0].values():
+        if e > 0:
+            worst = max(worst, e / S if S > 0 else INF)
     return worst
+
+
+def floor_of(draws):
+    """The floor of a run against its twins, draws one list per twin of (name, lines of the run, lines of the twin):
+    ({(name, key): (S, D, dmin)}, problems): per column the largest scale and the largest and the smallest e over the
+    twins (0 where a twin leaves the column unchanged); problems as text (a text that differs, a NaN)."""
+    S, E, bad = {}, [], []
+    for k, pairs in enumerate(draws):
+        e = {}
+        for name, la, lb in pairs:
+            if la is None or lb is None:
+                bad.append('%s: not text (floor run %d)' % (name, k + 1))
+                continue
+            r = stats(la, lb)
+            if r is None:
+                bad.append('%s differs apart from numbers (floor run %d)' % (name, k + 1))
+                continue
+            if r[1]:
+                bad.append('%s: %d NaN or infinite values (floor run %d; %s)' % (name, len(r[1]), k + 1, r[1][0]))
+            for key, (s, x, _) in r[0].items():
+                S[(name, key)] = max(S.get((name, key), 0.0), s)
+                e[(name, key)] = max(x, 0.0)
+        E.append(e)
+    fl = {c: (S[c], max(e.get(c, 0.0) for e in E), min(e.get(c, 0.0) for e in E)) for c in S}
+    return fl, bad
+
+
+def classify(fl):
+    """(F, where, {column: 'resolved' | 'roundoff' | 'ambiguous'}): F the largest D/S of the resolved columns."""
+    F, where, cls = 0.0, None, {}
+    for c, (S, D, _) in fl.items():
+        r = D / S if S > 0 else 0.0
+        cls[c] = 'roundoff' if r > ROUNDOFF else 'ambiguous' if r > RESOLVED else 'resolved'
+        if cls[c] == 'resolved' and r > F:
+            F, where = r, c
+    return F, where, cls
+
+
+def bounds(c, S, K, F, fl, cls):
+    """The bounds of a column of scale S: (column rule, leg rule). Column: K max(D, ULPS ulp(S)), D its largest floor
+    difference; leg: K D in a round-off column, K F S in a resolved one."""
+    D = fl.get(c, (0.0, 0.0, 0.0))[1]
+    return K * max(D, ULPS * ulp(S)), (K * D if cls.get(c) == 'roundoff' else K * F * S)
+
+
+def draw_spread(fl, cls, where, rule):
+    """Over the columns whose floor difference sets their bound under the rule (leg: the column of F and the round-off
+    columns; column: those whose D exceeds ULPS ulp of their scale), the largest over the smallest difference over the
+    floor runs: (worst finite spread, where, the count above 10, the count a floor run leaves unmoved, the count)."""
+    if rule == 'leg':
+        cols = [c for c, v in cls.items() if v == 'roundoff'] + ([where] if where is not None else [])
+    else:
+        cols = [c for c, (S, D, _) in fl.items() if D > ULPS * ulp(S) and cls.get(c) != 'ambiguous']
+    worst, at, n10, n0 = 0.0, None, 0, 0
+    for c in cols:
+        S, D, dmin = fl[c]
+        if dmin <= 0:
+            n0 += 1
+            continue
+        if D / dmin > 10.0:
+            n10 += 1
+        if D / dmin > worst:
+            worst, at = D / dmin, c
+    return worst, at, n10, n0, len(cols)
+
+
+def judge(name, la, lb, K, F, fl, cls, rule):
+    """Under a floor: None when the texts differ; else (worst e over the bound of the rule, its column, worst under the
+    other rule, the values that pass by the last printed digit alone, round-off columns of the file, non-finite places)."""
+    r = stats(la, lb)
+    if r is None:
+        return None
+    st, nonfinite = r
+    worst, at, digit = {'column': 0.0, 'leg': 0.0}, '-', 0
+    for key, (S, e, pairs) in st.items():
+        b = dict(zip(('column', 'leg'), bounds((name, key), S, K, F, fl, cls)))
+        for d, u in pairs:
+            for rl in worst:
+                x = 0.0 if d - u <= 0 else (d - u) / b[rl] if b[rl] > 0 else INF
+                if x > worst[rl]:
+                    worst[rl] = x
+                    at = key if rl == rule else at
+            if d > b[rule] >= d - u:
+                digit += 1
+    other = 'leg' if rule == 'column' else 'column'
+    nr = sum(1 for (f, _), v in cls.items() if f == name and v == 'roundoff')
+    return worst[rule], at, worst[other], digit, nr, nonfinite
 
 
 def report_lines(run):
@@ -177,6 +354,14 @@ def files(run):
     return sorted(out)
 
 
+def text_of(path):
+    """The lines of a text file, None when it is not text."""
+    try:
+        return open(path, 'rb').read().decode().split('\n')
+    except UnicodeDecodeError:
+        return None
+
+
 def main():
     a = sys.argv[1:]
     if len(a) < 3:
@@ -186,10 +371,15 @@ def main():
     only = opt[opt.index('--only') + 1] if '--only' in opt else None
     skip = opt[opt.index('--skip') + 1] if '--skip' in opt else r'\.bin$'
     expect = opt[opt.index('--expect') + 1] if '--expect' in opt else None
-    if set(opt) - {'--measure', '--only', '--skip', '--expect', only, skip, expect}:
+    flo = opt[opt.index('--floor') + 1] if '--floor' in opt else None
+    rule = opt[opt.index('--rule') + 1] if '--rule' in opt else RULE_DEFAULT
+    if set(opt) - {'--measure', '--only', '--skip', '--expect', '--floor', '--rule', only, skip, expect, flo, rule} or \
+            rule not in ('column', 'leg'):
         sys.exit(__doc__)
     if expect is None and not measure:
         sys.exit('rank_compare.py: --expect FILE is required (what the deck must give)\n' + __doc__)
+    if flo is not None and (measure or tol <= 0):
+        sys.exit('rank_compare.py: --floor takes a factor tol > 0 and no --measure\n' + __doc__)
     want = read_expect(expect) if expect else None
     keep = lambda f: (only is None or re.search(only, f)) and not re.search(skip, f)
     fa_all, fb_all = files(A), files(B)
@@ -198,6 +388,40 @@ def main():
         print('SKIP  %s: %s' % (f, 'matches --skip %s' % skip if re.search(skip, f) else 'outside --only %s' % only))
     fa, fb = [f for f in fa_all if keep(f)], [f for f in fb_all if keep(f)]
     bad, worst, where = 0, 0.0, '-'
+    logs = (('[MI2-report]', report_lines), ('[counts]', count_lines), ('[balances]', balance_lines))
+    F, fl, cls = 0.0, {}, {}
+    if flo is not None:
+        draws = []
+        for P in flo.split(','):
+            pairs = []
+            for f in fa:
+                pf = os.path.join(P, 'OUTPUT', f)
+                if not os.path.isfile(pf):
+                    print('FAIL  %s: not in the floor run %s' % (f, P))
+                    bad += 1
+                    continue
+                pairs.append((f, text_of(os.path.join(A, 'OUTPUT', f)), text_of(pf)))
+            draws.append(pairs + [(name, get(A), get(P)) for name, get in logs])
+        fl, problems = floor_of(draws)
+        for x in problems:
+            print('FAIL  the floor: %s' % x)
+        bad += len(problems)
+        F, fwhere, cls = classify(fl)
+        amb = sorted((c for c, v in cls.items() if v == 'ambiguous'), key=str)
+        for c in amb:
+            S, D, _ = fl[c]
+            print('FAIL  the floor: %s %s moves by %.3e of its scale, between %g (resolved) and %g (round-off): neither'
+                  % (c[0], c[1], D / S, RESOLVED, ROUNDOFF))
+        bad += len(amb)
+        nr = sum(1 for v in cls.values() if v == 'roundoff')
+        print('FLOOR %d runs; F %.3e at %s; %d round-off columns, %d resolved; rule %s, factor %g'
+              % (len(draws), F, '%s %s' % fwhere if fwhere else '-', nr, len(cls) - nr - len(amb), rule, tol))
+        sp, sat, n10, n0, ns = draw_spread(fl, cls, fwhere, rule)
+        print('DRAWS largest/smallest floor difference over the %d runs, over the %d columns whose floor sets their bound '
+              '(%s rule): worst %.3g at %s; %d above 10%s; %d left unmoved by a floor run'
+              % (len(draws), ns, rule, sp, '%s %s' % sat if sat else '-', n10,
+                 ' (the factor is no margin there: more floor runs)' if n10 else '', n0))
+    pairs = []
     if not fa and not fb:
         print('FAIL  no file of OUTPUT/ to compare in either run')
         bad += 1
@@ -212,24 +436,36 @@ def main():
             print('FAIL  %s: empty in both runs' % f)
             bad += 1
             continue
+        la, lb = text_of(os.path.join(A, 'OUTPUT', f)), text_of(os.path.join(B, 'OUTPUT', f))
         if ba == bb:
-            print('PASS  %s: identical' % f)
+            r = stats(la, la) if la is not None else None
+            if r and r[1]:
+                print('FAIL  %s: identical, with %d NaN or infinite values (%s)' % (f, len(r[1]), r[1][0]))
+                bad += 1
+            else:
+                print('PASS  %s: identical' % f)
+            pairs.append((f, None, None))
             continue
-        try:
-            r = ratio(ba.decode().split('\n'), bb.decode().split('\n'))
-        except UnicodeDecodeError:
-            r = None
+        r = None if la is None or lb is None else (judge(f, la, lb, tol, F, fl, cls, rule) if flo else ratio(la, lb))
         if r is None:
             print('FAIL  %s: differs apart from numbers (or not text)' % f)
             bad += 1
             continue
+        pairs.append((f, la, lb))
+        if flo:
+            r, at, r2, digit, n, nonfinite = r
+            ok = r <= 1.0 and not nonfinite
+            print('%s  %s: worst %.3e of the bound at %s (%s rule; %.3e under the other), %d values passed by the last '
+                  'printed digit alone, %d round-off columns%s' % ('PASS' if ok else 'FAIL', f, r, at, rule, r2, digit, n,
+                  '; %d NaN or infinite values (%s)' % (len(nonfinite), nonfinite[0]) if nonfinite else ''))
+        else:
+            ok = measure or (tol > 0 and r <= tol)
+            print('%s  %s: worst |a-b|/S %.3e (tol %.1e)' % ('MEAS' if measure else 'PASS' if ok else 'FAIL', f, r, tol))
         if r > worst:
             worst, where = r, f
-        ok = measure or (tol > 0 and r <= tol)
-        print('%s  %s: worst |a-b|/S %.3e (tol %.1e)' % ('PASS' if ok else 'FAIL', f, r, tol))
         bad += 0 if ok else 1
     parts = []
-    for name, get in (('[MI2-report]', report_lines), ('[counts]', count_lines), ('[balances]', balance_lines)):
+    for name, get in logs:
         la, lb = get(A), get(B)
         if not la and not lb:
             continue
@@ -238,21 +474,44 @@ def main():
             print('FAIL  run.log %s: in one run only (%d and %d lines)' % (name, len(la), len(lb)))
             bad += 1
             continue
-        r = 0.0 if la == lb else ratio(la, lb)
+        pairs.append((name, la, lb))
+        if flo:
+            r = judge(name, la, lb, tol, F, fl, cls, rule)
+        else:
+            r = ratio(la, lb)
         if r is None:
             print('FAIL  run.log %s: the lines differ apart from numbers (%d and %d lines)' % (name, len(la), len(lb)))
             bad += 1
             continue
+        if flo:
+            r, at, r2, digit, n, nonfinite = r
+            ok = r <= 1.0 and not nonfinite
+            what = ('worst %.3e of the bound at %s (%s rule; %.3e under the other), %d values passed by the last printed '
+                    'digit alone, %d round-off columns%s' % (r, at, rule, r2, digit, n,
+                    '; %d NaN or infinite values (%s)' % (len(nonfinite), nonfinite[0]) if nonfinite else ''))
+        else:
+            # at tol 0 the lines as text: -0.0 against 0.0, or another exponent width, differ
+            ok = r < INF and (measure or la == lb or (tol > 0 and r <= tol))
+            what = 'worst |a-b|/S %.3e%s' % (r, ' (a NaN or an infinity)' if r == INF else '')
         if r > worst:
             worst, where = r, 'run.log ' + name
-        # at tol 0 the lines as text: -0.0 against 0.0, or another exponent width, differ
-        ok = measure or la == lb or (tol > 0 and r <= tol)
-        print('%s  run.log %s: %d lines, %s, worst |a-b|/S %.3e'
-              % ('PASS' if ok else 'FAIL', name, len(la), 'equal as text' if la == lb else 'not equal as text', r))
+        print('%s  run.log %s: %d lines, %s, %s'
+              % ('MEAS' if measure else 'PASS' if ok else 'FAIL', name, len(la), 'equal as text' if la == lb else 'not equal as text', what))
         bad += 0 if ok else 1
         if name == '[MI2-report]':
             live, dead = tags(la)
             print('TAGS  non-zero: %s; all zero: %s' % (' '.join(live) or '-', ' '.join(dead) or '-'))
+    if measure:
+        fl, problems = floor_of([[(n, la, lb) for n, la, lb in pairs if la is not None]])
+        for x in problems:
+            print('FAIL  the floor: %s' % x)
+        F, fwhere, cls = classify(fl)
+        nr = sorted((c for c, v in cls.items() if v == 'roundoff'), key=str)
+        na = sum(1 for v in cls.values() if v == 'ambiguous')
+        print('ROUNDOFF %d columns, %d between the classes: %s' % (len(nr), na, ' '.join('%s%s' % c for c in nr[:8])
+                                                                  + (' ...' if len(nr) > 8 else '')))
+        print('worst %.3e in %s' % (F, '%s %s' % fwhere if fwhere else '-'))
+        sys.exit(1 if problems else 0)
     if want is not None:
         got = (set(fa) & set(fb)) | set(parts)
         miss = [w for w in want if w not in got]
@@ -272,7 +531,7 @@ def main():
               % ('PASS' if not miss and not extra else 'FAIL', len(want), os.path.basename(expect),
                  len(want) - len(miss), len(miss), len(extra), len(skipped)))
     print('worst %.3e in %s' % (worst, where))
-    sys.exit(0 if measure or bad == 0 else 1)
+    sys.exit(0 if bad == 0 else 1)
 
 
 if __name__ == '__main__':

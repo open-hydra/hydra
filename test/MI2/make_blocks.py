@@ -15,6 +15,10 @@
     make_blocks.py bump <file> <k> <section>:<key>
         in place: the value of key in [section] of an INI file raised to the k-th double above it (a perturbation of
         round-off size for the floor of a rank gate); every other line as it is
+    make_blocks.py wave <case-dir> <a> <k>
+        in place, MESH/mesh.tec and every INPUT/*-ic.tec: the x of each node moved by a dx sin(k j) (dx the first
+        zone's first cell width along i, j the node's index along j from 0), the same in every zone and file: the faces
+        between the blocks and the outer pair stay matched node for node, and curve along j. The other values as they are
 
 Then: test/MI2/regen_case.sh <case> <scratch> GPB BCB ICB --install (ATLAS writes INPUT/)."""
 import importlib.util
@@ -192,6 +196,36 @@ def bump(path, k, where):
     print('[make_blocks] %s: [%s] %s raised by %d ulp' % (path, sec, key, k))
 
 
+def wave(case, a, k):
+    import glob
+    import math
+    files = [os.path.join(case, 'MESH', 'mesh.tec')] + sorted(glob.glob(os.path.join(case, 'INPUT', '*-ic.tec')))
+    dx = None
+    for path in files:
+        L = open(path).read().split('\n')
+        heads = [i for i, l in enumerate(L) if l.lstrip().startswith('ZONE')]
+        if not heads:
+            sys.exit('[make_blocks] %s: no zone' % path)
+        moved = 0
+        for z, h in enumerate(heads):
+            I, J, K = zone_dims(L[h])
+            end = heads[z + 1] if z + 1 < len(heads) else len(L)
+            at = [i for i in range(h + 1, end) if L[i].strip() and not re.match(r'\s*[A-Za-z]', L[i])]
+            if len(at) < 3 * I * J * K or any(len(L[i].split()) != 1 for i in at[:I * J * K]):
+                sys.exit('[make_blocks] %s zone %d: not one value per line for its nodes' % (path, z + 1))
+            x = [float(L[i].replace('D', 'E')) for i in at[:I * J * K]]
+            if dx is None:
+                dx = x[1] - x[0]
+                if not dx > 0:
+                    sys.exit('[make_blocks] %s: the first cell width along i is not > 0' % path)
+            for n in range(I * J * K):
+                j = (n // I) % J
+                L[at[n]] = ' %.17E' % (x[n] + a * dx * math.sin(k * j))
+                moved += 1
+        open(path, 'w').write('\n'.join(L))
+        print('[make_blocks] %s: %d nodes moved along x by %g dx sin(%g j), dx = %.6e' % (path, moved, a, k, dx))
+
+
 def main():
     a = sys.argv[1:]
     if a[:1] == ['mesh'] and len(a) == 4:
@@ -207,6 +241,8 @@ def main():
         population(a[1], a[2], a[3])
     elif a[:1] == ['bump'] and len(a) == 4 and ':' in a[3]:
         bump(a[1], int(a[2]), a[3])
+    elif a[:1] == ['wave'] and len(a) == 4:
+        wave(a[1], float(a[2]), float(a[3]))
     else:
         sys.exit(__doc__)
 
