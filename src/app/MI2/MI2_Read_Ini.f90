@@ -2,7 +2,7 @@
 !  (Read_Inifile_MI2_Runtime), and what MI2 refuses or warns about in the solvers' own sections once their setup has
 !  read them (Check_MOSE_Grid_Levels, Check_ICE_Grid_Levels, Check_Coupled_Inputs).
 module hydraMI2_Read_Ini
-  use hydraMI2_MPI, only: MI2_Stop_All, File_Digest, Same_File_All
+  use hydraMI2_MPI, only: MI2_Stop_All, File_Digest, Same_File_All, Bcast_Text, mpi_is_root
   use iso_fortran_env, only: R8 => real64
 
   implicit none
@@ -66,28 +66,37 @@ contains
 
   !> Hot re-read of input.ini every [HYDRA-IO] ini-diter coupling steps (0: never), so a long run
   !  can be steered without restarting: refreshes the values of the registered keys (sizes are not
-  !  re-scanned); the running cycle and the later ones are checked again.
+  !  re-scanned); the running cycle and the later ones are checked again. Rank 0 reads the file and
+  !  every rank parses its text, so a save of the file during the reading changes no rank's values
+  !  against another's (FiNeR reads a file as this text: read_file, then the parse).
   subroutine Read_Inifile_MI2_Runtime(n_couple, n_cycle)
     use Finer,                   only: file_ini
+    use stringifor,              only: string
     use hydra_Backend_INI,       only: Load_Ini
     use hydra_Config_Types_m,    only: hydra_obj_io
     use hydra_Input_Registry,    only: Validate_Registry
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj
     use hydraMI2_Shared_Step,    only: Check_Shared_Cycles
-    use iso_fortran_env,         only: int64
     implicit none
     integer, intent(in) :: n_couple      !> coupling step of the cycle
     integer, intent(in) :: n_cycle       !> the running cycle
     type(file_ini) :: fini
+    type(string)   :: source
+    character(len=:), allocatable :: text
     character(len=1024) :: out
-    integer(int64) :: h(3)
+    integer :: err
 
     if (.not. Reread_At(n_couple)) return
 
-    h = File_Digest( 'input.ini' )
-    call fini%load(filename='input.ini')
-    ! every rank read the same file again: the checks below then stop every rank together
-    call Same_File_All( 'input.ini', h )
+    text = ''
+    if (mpi_is_root) then
+      call source%read_file(file='input.ini', iostat=err)
+      ! a file that cannot be read is parsed as an empty one (FiNeR's load parses nothing then): the keys it
+      ! requires are then missing
+      if (err <= 0) text = source%chars()
+    endif
+    call Bcast_Text( text, 0 )
+    call fini%load(source=text)
     call Load_Ini(fini)
     out = Validate_Registry()
     if (trim(out) /= '') then
