@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   rank with its OpenMP threads. The coupler works on the cells of a block on the rank that owns it, and its sums over
   the blocks run in block order, so the results do not depend on the number of ranks. Rank 0 writes the log; the
   other ranks write theirs to `MI2-rank<r>.log` (`figaro clean` removes them). Refused at set-up on more than one rank:
-  a steady IGLOO, and MOSE's grid levels with ICE or IGLOO. The ranks stop together, naming the
+  MOSE's grid levels with ICE or IGLOO. The ranks stop together, naming the
   file, when they did not all read the same `input.ini`, `filelist.txt`, phase file or coupling file at set-up; a
   re-read of `input.ini` during the run is rank 0's text on every rank. Test cases `mpi-ice`, `mpi-shared`,
   `mpi-channel`, `mpi-levels` and `mpi-stops`. See [MPI ranks](docs/user/mi2.md#mpi-ranks).

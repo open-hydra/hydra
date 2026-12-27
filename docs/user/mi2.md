@@ -31,28 +31,26 @@ cloned over SSH: the build needs access to it.
 
 ### MPI ranks
 
-`figaro build hydra-MI2 --compilers=intel --use-openmp --use-mpi` builds an executable that runs MOSE, ICE and a
-time-accurate IGLOO (`[IGLOO-Numerics] time-accurate = true`) on MPI ranks, each rank with its OpenMP threads: in the
-case directory, after `filelist.txt` (see [Run](#run)), `mpirun -n <r> <path>/hydra_MI2`. The three take MOSE's
-partition of the blocks, a block whole on one rank: ranks beyond the number of blocks have no work. Each rank's IGLOO
-integrates the parcels in the cells of its blocks and hands a parcel on to the rank of the block it enters; the coupler
-hands each rank's IGLOO the gas of that rank's blocks only, and at gas order 2 a ghost value whose source block another
-rank owns is computed by that rank and sent. IGLOO's files are written under the names of a run on one rank. The
-coupler's sums over the blocks run in block order, so a run of MOSE and ICE does not depend on the number of ranks;
-IGLOO adds the sums of its ranks in rank order, so with one thread per rank a run on a given number of ranks repeats bit
-for bit (IGLOO's threads add a cell's deposits in no fixed order). A coupled run on ranks is not bit-identical to one
-rank in general: when parcels share cells, the deposits of several parcels in one cell are summed in another order on
-ranks, also where all the parcels of each cell belong to one rank, and from some step on the clock moves by an ulp; at
-gas order 2 on curved faces between ranks, one parcel per cell started on the centre lines of the cells differed at
-round-off too in one population (every row at +40 m/s: 5.5e-13 of the gas velocity's scale, measured on
-`test/MI2/cases/mpi-igloo`) and not in another (that deck's, its rows alternating and their numbers varied by row and
-block), and that deck, one parcel per cell off those lines, is bit-identical (measured, not proven). IGLOO's totals in
-the coupling report (`[MI2-Coupling] report`) are summed on each rank, then over the ranks, and can differ from one
-rank's at round-off. Rank 0 writes the log of the run; the other ranks write their output, their errors included, to
-`MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
+`figaro build hydra-MI2 --compilers=intel --use-openmp --use-mpi` builds an executable that runs MOSE, ICE and IGLOO on
+MPI ranks, each rank with its OpenMP threads: in the case directory, after `filelist.txt` (see [Run](#run)), `mpirun -n
+<r> <path>/hydra_MI2`. The three take MOSE's partition of the blocks, a block whole on one rank: ranks beyond the number
+of blocks have no work. Each rank's IGLOO integrates the parcels in the cells of its blocks and hands a parcel on to the
+rank of the block it enters; the coupler hands each rank's IGLOO the gas of that rank's blocks only, and at gas order 2
+a ghost value whose source block another rank owns is computed by that rank and sent. IGLOO's files are written under
+the names of a run on one rank. The coupler's sums over the blocks run in block order, so a run of MOSE and ICE does not
+depend on the number of ranks; IGLOO adds the sums of its ranks in rank order, so with one thread per rank a run on a
+given number of ranks repeats bit for bit (IGLOO's threads add a cell's deposits in no fixed order). A coupled run on
+ranks is not bit-identical to one rank in general: when parcels share cells, the deposits of several parcels in one cell
+are summed in another order on ranks, also where all the parcels of each cell belong to one rank, and from some step on
+the clock moves by an ulp; at gas order 2 on curved faces between ranks, one parcel per cell started on the centre lines
+of the cells differed at round-off too in one population (every row at +40 m/s: 5.5e-13 of the gas velocity's scale,
+measured on `test/MI2/cases/mpi-igloo`) and not in another (that deck's, its rows alternating and their numbers varied
+by row and block), and that deck, one parcel per cell off those lines, is bit-identical (measured, not proven). IGLOO's
+totals in the coupling report (`[MI2-Coupling] report`) are summed on each rank, then over the ranks, and can differ
+from one rank's at round-off. Rank 0 writes the log of the run; the other ranks write their output, their errors
+included, to `MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
 
-Refused at set-up on more than one rank: a steady IGLOO (`[IGLOO-Numerics] time-accurate = false`), which sweeps each
-parcel through the whole gas field; and MOSE's grid levels (`[MOSE-Multigrid] levels` above 1) with ICE or IGLOO.
+Refused at set-up on more than one rank: MOSE's grid levels (`[MOSE-Multigrid] levels` above 1) with ICE or IGLOO.
 IGLOO's own set-up stops on more than one rank at a 103 connection between two ranks' blocks. Any partition of the
 blocks is allowed at both gas orders. IGLOO follows its boundary file and MOSE its own, on any number of ranks: where
 IGLOO's file connects a face that the gas file makes a wall, the run on ranks acts as on one rank

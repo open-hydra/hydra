@@ -568,7 +568,7 @@ contains
   !  Unformatted (exact), to <file>.part then renamed: a run killed during the write keeps the store it had.
   subroutine Write_Relaxation ()
     use, intrinsic :: iso_c_binding, only: c_null_char
-    use hydraMI2_Mod_Coupling, only: Write_Relaxation_Store, Relaxation_Store_Live
+    use hydraMI2_Mod_Coupling, only: Write_Relaxation_Store, Relaxation_Store_Live, Gather_Relaxation_Store
     use MOSE_Config_Types_m,   only: MOSE_sim => obj_sim_param
     implicit none
     character(len=:), allocatable :: f
@@ -576,6 +576,8 @@ contains
 
     if ( .not. Relaxation_Store_Live() ) return
     f = Relaxation_File()
+    call Gather_Relaxation_Store()
+    if ( .not. mpi_is_root ) return
     open( newunit=u, file=f//'.part', status='replace', form='unformatted', access='stream', action='write', iostat=err )
     if ( err /= 0 ) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: cannot write '//f//'.part (error ', err, ')'
