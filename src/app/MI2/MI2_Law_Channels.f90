@@ -381,7 +381,7 @@ contains
     use ICE_Mod_Exchange,        only: ICE_clear => clear_import_rates, ICE_packet => absorption_packet
     use IGLOO_module,            only: obj_IGLOO
     use IGLOO_Mod_Exchange,      only: IGLOO_clear => clear_import_rates, add_absorption_rate, add_removal_rate, &
-                                       add_birth_rate, absorption_packet
+                                       add_birth_rate, absorption_packet, birth_pass
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_EULER
     use hydraMI2_Mod_Coupling,   only: Gas_State_From_Prim
     use hydraMI2_Laws,           only: Law_Rate
@@ -421,6 +421,8 @@ contains
         cycle
       endif
       associate (c => ch(n))
+      ! a new pass of IGLOO's births: IGLOO numbers a sweep's births by pass, then by block (every rank, every channel)
+      call birth_pass( IGLOO )
       c%short = 0._R8
       do b = 1, size(MOSE_domain%blk)
         if (.not. is_local_block(b)) cycle
@@ -548,7 +550,7 @@ contains
     use MOSE_Global_m,         only: np
     use ICE_Advanced_Types_m,  only: ICE_simulation_type
     use IGLOO_module,          only: obj_IGLOO
-    use IGLOO_Mod_Exchange,    only: add_birth_rate
+    use IGLOO_Mod_Exchange,    only: add_birth_rate, birth_pass
     use hydraMI2_Mod_Coupling, only: Evaluate_Gas_Once
     implicit none
     type(MOSE_domain_type),    intent(inout) :: MOSE_domain
@@ -583,6 +585,8 @@ contains
     do n = 1, size(ch)
       associate (c => ch(n))
       if (c%gas == 0) cycle
+      ! a new pass of IGLOO's births (every rank, every gas channel)
+      call birth_pass( IGLOO )
       c%short = 0._R8
       do b = 1, size(MOSE_domain%blk)
         if (.not. is_local_block(b)) cycle
@@ -641,6 +645,8 @@ contains
       if (.not. Lagged(c)) cycle
       c%short = 0._R8
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
+        call Chain_Take( b, c%short )
         do k = 1, MOSE_domain%blk(b)%dim(3)
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
@@ -654,7 +660,9 @@ contains
           endif
           call Settle( c, ICE_sim, IGLOO, b, i, j, k, vol )
         enddo; enddo; enddo
+        call Chain_Pass( b, c%short )
       enddo
+      call Chain_End( c%short )
       call Warn_Short( c )
       end associate
     enddo
@@ -675,12 +683,16 @@ contains
 
     c%short = 0._R8
     do b = 1, size(c%got)
+      if (.not. is_local_block(b)) cycle
+      call Chain_Take( b, c%short )
       do k = 1, size(c%got(b)%g, 4)
       do j = 1, size(c%got(b)%g, 3)
       do i = 1, size(c%got(b)%g, 2)
         call Settle( c, ICE_sim, IGLOO, b, i, j, k, volFine(b)%g(1,i,j,k) )
       enddo; enddo; enddo
+      call Chain_Pass( b, c%short )
     enddo
+    call Chain_End( c%short )
     call Warn_Short( c )
 
   end subroutine Hold
