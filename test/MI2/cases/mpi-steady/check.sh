@@ -254,10 +254,10 @@ the floor of r1 and its three twins" python3 "$M2/rank_compare.py" "$run/$L-r1" 
 # short <label> <ranks>: sw's deck with a last cycle of one sweep, its last files against one rank's, measured
 short() {
   leg $1-r1 1 2 '5 2 1' '0 20 0' 'sources none sources'; leg $1-r$2 $2 2 '5 2 1' '0 20 0' 'sources none sources'
-  echo "      measured, not gated: $1 r$2's last sweep against one rank's (rank_compare.py --measure): \
-$(python3 "$M2/rank_compare.py" "$run/$1-r1" "$run/$1-r$2" 0 --measure --only 'part-(source|euler1)\.tec$' |
-    grep '^worst'); IGLOO's particle files: $(python3 "$IGLOO_RC" "$run/$1-r1/OUTPUT" "$run/$1-r$2/OUTPUT" \
-    --files "$(pfiles -)" 2>&1 | grep -m1 FAIL || echo 'bit for bit')"
+  echo "      measured, not gated: $1 r$2's last sweep against one rank's, the largest |a - b| over each column's scale \
+over every column: $(python3 "$M2/rank_compare.py" "$run/$1-r1" "$run/$1-r$2" 0 --measure --only \
+    'part-(source|euler1)\.tec$' | awk '/^MEAS/ {sub(/^MEAS +/, ""); printf "%s; ", $0}')IGLOO's particle files: \
+$(python3 "$M2/sweeps.py" pmove "$run/$1-r1/OUTPUT" "$run/$1-r$2/OUTPUT" "$(pfiles -)" "$(dirname "$IGLOO_RC")")"
 }
 # cleg <name> <ranks> <IGLOO-coupling> <N-coupling> <MOSE-iter> [ulps]: a run of the channel
 cleg() {
