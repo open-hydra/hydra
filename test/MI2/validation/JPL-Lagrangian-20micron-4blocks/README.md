@@ -14,6 +14,10 @@ steady IGLOO on ranks on a real nozzle, not a gate.
 IGLOO's parcels enter at the inlet `inj` on face 1 of block 1 and cross every face between ranks: K = C = 1 on 2
 ranks, 3 on 4 ranks.
 
+Each block starts as a nozzle of its own, not from the parent's field (ATLAS ICB's initial field for this mesh): the
+axis pressure of the first cell of blocks 3 and 4 is 5.463e5 Pa, where the parent holds 1.709e5 and 4.694e4 Pa, so the
+iteration counts below are not comparable with the one-block case's.
+
 ## Measured (gfortran 12.2 and Open MPI 4.1.4, 2026-12-27; 1 rank of 8 threads, 2 ranks of 2, 4 ranks of 1)
 
 The run with MOSE's field kept every 5 coupling steps (`sol-diter = 2500`, `sol-overwrite = false`) and IGLOO's
