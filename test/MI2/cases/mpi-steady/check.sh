@@ -15,7 +15,8 @@
 # test/MI2/steady_k.py): K = 2 on 2 ranks, 3 on 4 ranks.
 # Legs (the third argument: a comma-separated list, default all):
 #   o1, o2 : the frozen gas (MOSE-iter = 0), gas order 1 and 2, IGLOO's sources, 6 sweeps;
-#   eu2    : the same at gas order 2 with IGLOO's Eulerian coupling;
+#   eu2    : hold's schedule (below) with IGLOO's Eulerian coupling: in the cycle of MOSE alone MOSE takes IGLOO's last
+#            Eulerian field, on ranks, and near compares the gas it leaves;
 #   sw     : two IGLOO cycles of 5 sweeps on the frozen gas: hydra switches IGLOO's Eulerian field on at the start of
 #            the last cycle that runs IGLOO (its moments join the error control of IGLOO's steps: that cycle lags C
 #            sweeps, the faces crossed, as after a move of the gas); sw1: hold's schedule
@@ -47,16 +48,16 @@
 #  witness: the last hand-over line's sweeps count c > 0 and c = h;
 #  lag    : on ranks the K-th sweep of the first IGLOO cycle differs from one rank's (IGLOO's particle files, bit for
 #           bit), the C-th sweep of the cycle that switches the Eulerian field on (sw's second) too, and the C-th sweep
-#           of a cycle after MOSE moved the gas (hold's last) differs beyond 10 FP; the first K sweeps of any other
+#           of a cycle after MOSE moved the gas (hold's and eu2's last) differs beyond 10 FP; the first K sweeps of any other
 #           cycle (none here) are printed, equal or not, and not judged;
-#  floorp : after MOSE iterated (hold), FP > 0: the largest move of the three twins' particle files of those sweeps
+#  floorp : after MOSE iterated (hold, eu2), FP > 0: the largest move of the three twins' particle files of those sweeps
 #           against the one-rank run's, |a - b| over the column's scale (the scale of IGLOO's --tol; sweeps.py pmove),
 #           at most 1e-4;
 #  same   : from the sweep after the lag on, IGLOO's particle files equal one rank's by IGLOO's rule
 #           (tests/tools/rank_compare.py: rows keyed by parcel ID; segments joined): bit for bit while MOSE has not
-#           iterated, within 10 FP of each column's scale after (hold's last cycle);
+#           iterated, within 10 FP of each column's scale after (the last cycle of hold and eu2);
 #  floor  : F > 0 from the one-rank run and its three twins at the knob raised by k, 2k, 3k ulps (frozen legs: IGLOO's
-#           relative-tol, the step that binds there; hold: MOSE's cfl), k the first of 1, 16, 256 that moves a
+#           relative-tol, the step that binds there; hold, eu2: MOSE's cfl), k the first of 1, 16, 256 that moves a
 #           resolved output (test/MI2/rank_compare.py --measure);
 #  near   : on several ranks every file of OUTPUT/ but IGLOO's particle files and the grid files of the sweeps of a
 #           cycle's lag, and the report lines of the steps after the last of those sweeps, against one rank's under
@@ -395,7 +396,7 @@ OUTPUT/gas-igloo-relaxation.bin"
 on() { case "$LEGS" in *",$1,"*) return 0;; esac; return 1; }
 on o1   && legs o1   1 IGLOO-Numerics:relative-tol 6     0       sources
 on o2   && legs o2   2 IGLOO-Numerics:relative-tol 6     0       sources
-on eu2  && legs eu2  2 IGLOO-Numerics:relative-tol 6     0       euler
+on eu2  && legs eu2  2 MOSE-Numerics:cfl           '5 2 5' '0 20 0' 'euler none euler'
 on sw   && legs sw   2 IGLOO-Numerics:relative-tol '5 5' '0 0'   'sources sources'
 on sw   && short sw1 4
 on hold && legs hold 2 MOSE-Numerics:cfl           '5 2 5' '0 20 0' 'sources none sources'
