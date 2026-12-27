@@ -12,10 +12,15 @@
 # scratch on a local disk, the host at a load of about 4 on its 24 cores.
 # pyrolysis-wall-inlet on sprop2 (ifx 2023.1, RELEASE), 2026-12-17, one run of its three legs at a load of about 67 on
 # 48 cores.
-# The rank cases (an MPI build: gfortran 12.2, Open MPI 4.1.4, Release; one thread per rank), 2026-12-27: two runs of
-# ctest -L mpi -j 16 on 16 cores of shared nodes (load 54 and 52 of 80 at their start) and, but for the legs of
+# The rank cases (an MPI build: gfortran 12.2, Open MPI 4.1.4, Release; one thread per rank), 2026-12-27: three runs of
+# ctest -L mpi -j 16 on 16 cores of shared nodes (load 52.07 to 58.04 of 80 at their start) and, but for the legs of
 # mpi-steady and mpi-births, each case's check run beside three others on 16 cores; the tier the slowest of these
-# timings gives, the seconds where every one of them gives the same one digit, '-' where they do not.
+# timings gives. A case's slowest run took up to 1.54 times its fastest: '-' below, the three ctest runs' range here:
+# mpi-ice 9-13, mpi-shared 35-39, mpi-channel 23-27, mpi-levels 23-29, mpi-stops 26-29, mpi-igloo 94-146, mpi-three
+# 49-60, mpi-injection.train 297-333, mpi-injection.slip 69-87, mpi-injection.zero 2-4, mpi-injection.across 99-141,
+# mpi-injection.curve 47-70, mpi-injection.atrain 20-30, mpi-steady.o1 280-363, mpi-steady.o2 345-398, mpi-steady.eu2
+# 344-385, mpi-steady.sw 531-594, mpi-steady.hold 483-529, mpi-steady.cs2 148-172, mpi-steady.ce2 139-166,
+# mpi-steady.relax 292-412, mpi-births.births 33-46, mpi-births.gen 20-28, mpi-births.steady 50-65
 # fpe: its -fpe0 build (about 90 s) and one run. The validation scripts set their own threads (jpl: three runs of 8
 # at once); evap-box and the hot nozzle at one thread.
 MI2.igloo-evap                 medium 11.5
@@ -59,30 +64,30 @@ MI2.output-cadence             medium 45.3
 MI2.igloo-outputs              medium 8.4
 MI2.igloo-injection            medium 5.3
 # the rank cases (an MPI build only; seconds of the whole test, its ranks at one thread each)
-MI2.mpi-ice                    medium 10
+MI2.mpi-ice                    medium -
 MI2.mpi-shared                 medium -
 MI2.mpi-channel                medium -
 MI2.mpi-levels                 medium -
-MI2.mpi-stops                  medium 30
+MI2.mpi-stops                  medium -
 MI2.mpi-igloo                  heavy  -
-MI2.mpi-three                  medium 60
+MI2.mpi-three                  medium -
 MI2.mpi-injection.train        heavy  -
 MI2.mpi-injection.slip         heavy  -
 MI2.mpi-injection.zero         light  -
-MI2.mpi-injection.across       heavy  100
+MI2.mpi-injection.across       heavy  -
 MI2.mpi-injection.curve        medium -
 MI2.mpi-injection.atrain       medium -
 MI2.mpi-steady.o1              heavy  -
-MI2.mpi-steady.o2              heavy  400
-MI2.mpi-steady.eu2             heavy  400
-MI2.mpi-steady.sw              heavy  600
-MI2.mpi-steady.hold            heavy  500
-MI2.mpi-steady.cs2             heavy  200
-MI2.mpi-steady.ce2             heavy  200
+MI2.mpi-steady.o2              heavy  -
+MI2.mpi-steady.eu2             heavy  -
+MI2.mpi-steady.sw              heavy  -
+MI2.mpi-steady.hold            heavy  -
+MI2.mpi-steady.cs2             heavy  -
+MI2.mpi-steady.ce2             heavy  -
 MI2.mpi-steady.relax           heavy  -
 MI2.mpi-births.births          medium -
 MI2.mpi-births.gen             medium -
-MI2.mpi-births.steady          medium 60
+MI2.mpi-births.steady          medium -
 MI2.fpe                        heavy  160
 MI2.validation.jpl             heavy  583
 MI2.validation.evap-box        heavy  633
