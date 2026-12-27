@@ -38,7 +38,7 @@ next face between ranks: 0.699 on 2 ranks, 0.205 on 4.
 | claim | what |
 |---|---|
 | run, rank | each run ends (`GAME OVER`, no `[ERROR]`); MOSE's partition line on several ranks |
-| depth | K and C of the closed form equal those of the one-rank trajectories; the run on ranks gives K on its hand-over line when the line prints it, and its last trajectories' largest `segment` is C; each cycle holds its lag + 1 sweeps |
+| depth | K and C of the closed form equal those of the one-rank trajectories; the run on ranks gives K as the most of one parcel on its hand-over line (a line without it fails), and its last trajectories' largest `segment` is C; each cycle holds its lag + 1 sweeps |
 | witness | ` [IGLOO] block mode: parcels handed over <h> (stages <a>, events <b>, sweeps <c>)`: c > 0 and c = h |
 | lag | the K-th sweep of the first cycle differs from one rank's (IGLOO's particle files, bit for bit); so does the C-th sweep of the cycle that switches the Eulerian field on; the C-th sweep of a cycle after MOSE moved the gas differs beyond 10 FP |
 | floor | F > 0 of the one-rank run and three twins at the knob raised by k, 2k and 3k ulps (frozen legs: `[IGLOO-Numerics] relative-tol`, the step that binds; `hold`, `cs2`, `ce2`, `relax`: `[MOSE-Numerics] cfl`), k the first of 1, 16, 256 that moves a resolved output |

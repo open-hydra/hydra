@@ -41,7 +41,7 @@
 #  depth  : on each rank count the closed form's K and C equal those of the one-rank run's trajectories (steady_k.py;
 #           C the most faces between ranks one path crosses: the hand-overs but the one at time 0 of a stream that
 #           starts in another rank's block, whose parcel goes on from its injection state whatever the gas), the run on
-#           ranks gives K (the most of one parcel on its hand-over line, when the line prints it) and the largest
+#           ranks gives K (the most of one parcel on its hand-over line; a line without it fails) and the largest
 #           segment of its last trajectories is C (sweeps.py depth); C >= 1, and each cycle holds its lag + 1 sweeps
 #           (sw1's last one apart): the lag K for the first cycle, C for one after MOSE moved the gas;
 #  witness: the last hand-over line's sweeps count c > 0 and c = h;
@@ -179,7 +179,7 @@ one-rank run: the largest move ${tol:-above 1e-4} (FP)" eval "[ -n '$tol' ]"
     expect "depth  $L r$r: K = $K and C = $C, the closed form's and the one-rank trajectories'; the run's line gives \
 K, the largest segment of its last trajectories is C" eval "echo '$Kr' | grep -q 'closed=$K rows=$K ' &&
        echo '$Kr' | grep -q 'crossed=$C crossed-rows=$C\$' && python3 '$M2/sweeps.py' depth '$run/$L-r$r' |
-       awk -v k=$K -v c=$C '{split(\$2, l, \"=\"); split(\$3, s, \"=\"); exit (l[2] != \"-\" && l[2] != k) || s[2] != c || c < 1}'"
+       awk -v k=$K -v c=$C '{split(\$2, l, \"=\"); split(\$3, s, \"=\"); exit l[2] != k || s[2] != c || c < 1}'"
     c=$(awk -v h="$HANDED" 'index($0, h) == 1 {n = substr($0, length(h) + 1); gsub(/[(),]/, " ", n);
          split(n, w, " "); v = (w[7] > 0 && w[7] == w[1]) ? w[7] : -1} END {print (v == "" ? -1 : v)}' \
          "$run/$L-r$r/run.log")
@@ -309,7 +309,7 @@ run, the largest move ${tol:-above 1e-4: none} (FP)"
     K=$([ $r = 2 ] && echo 1 || echo 3)
     expect "depth  $L r$r: K = $K, every face between ranks crossed: the run's line and its largest segment \
 ($(python3 "$M2/sweeps.py" depth "$run/$L-r$r"))" eval "python3 '$M2/sweeps.py' depth '$run/$L-r$r' |
-      awk -v k=$K '{split(\$2, l, \"=\"); split(\$3, s, \"=\"); exit (l[2] != \"-\" && l[2] != k) || s[2] != k}'"
+      awk -v k=$K '{split(\$2, l, \"=\"); split(\$3, s, \"=\"); exit l[2] != k || s[2] != k}'"
     [ "$t" = "$(tags "$run/$L-r$r")" ] && [ -n "$t" ] || ko "tags   $L r$r: the sweeps' tags differ from one rank's"
     [ -z "$(echo "$t" | awk '{print $2}' | sort | uniq -d)" ] ||
       ko "tags   $L r$r: two sweeps write the same files (each sweep's claim would read the last one's)"
