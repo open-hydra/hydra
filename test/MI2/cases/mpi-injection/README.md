@@ -30,7 +30,7 @@ and its restart), `slip`, `zero`, `across` (the y cut and its restarts), `curve`
 
 | claim | what |
 |---|---|
-| run, rank | as `mpi-igloo`; on 2 and 4 ranks also MOSE's line `MPI partition read from INPUT/gas-ranks-<r>.map` |
+| run, rank | as `mpi-igloo`; on 2 and 4 ranks also MOSE's line `MPI partition read from INPUT/gas-ranks-<r>.map`; `atrain` on 2 ranks: MOSE's partition line and IGLOO's `block mode: 2 blocks on 2 ranks` |
 | train, slip | igloo-injection's own claims on every layout (`injection.py train`, `slip`: releases, masses, IDs, exits and books against their closed forms) |
 | cross | on one rank, the crossings of the faces between blocks from the records (`injection.py crossings`: each parcel from its release X to its exit or snapshot X, none moving back along x, each parcel one end): 5860 on the train, the closed form; counted on the slip leg |
 | handed | IGLOO handed at least as many parcels as the one-rank run's crossings (every face between blocks is a face between ranks on these layouts, and each crossing is one hand-over at least) |
@@ -64,8 +64,10 @@ and a cell's deposits come from one rank's parcels, yet not in one rank's order:
 in one step, the gas and MOSE's step after it (measured: at the end 162 of the 400 cells hold the same parcels in
 another slot order). A uniform inflow hides it: every site releases at the same steps and the two blocks fill their
 slots alike. The coupler chains the handed inflow over the blocks in block order and sums the record counts, so those
-stay equal as text. IGLOO's own tool keys its rows by (ID, time); `injection.py twin` keys them by ID. `MI2_MPIEXEC` as
-`mpi-igloo`.
+stay equal as text. Under the maps `1 0 1 0` and `3 2 1 0` block 4, the last, sits on rank 0, so a chain left without
+its end still prints rank 0's sum, which holds every block's inflow (the sites are in block 1 alone): the across and
+curve legs, the inlet on both blocks and the last block on rank 1, are the ones that see it. IGLOO's own tool keys its
+rows by (ID, time); `injection.py twin` keys them by ID. `MI2_MPIEXEC` as `mpi-igloo`.
 
 ## Inputs
 

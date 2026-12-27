@@ -10,7 +10,8 @@
 # blocks and 1420 exits in the 500 steps.
 # Claims:
 #  run     : each run ends (GAME OVER, no [ERROR]);
-#  rank    : the runs on 2 and 4 ranks say so (MOSE's partition line and the map it read);
+#  rank    : the runs on 2 and 4 ranks say so (MOSE's partition line and the map it read; across, curve and atrain on
+#            2 ranks: MOSE's partition line, and IGLOO's blocks on ranks for curve and atrain);
 #  train   : on every layout, igloo-injection's claims on the run alone (injection.py train): each site's release
 #            times against IGLOO's rule on the run's clock, each parcel's mass, the IDs, each row, the exits, the books
 #            of every step (igloo-injected, igloo-parcels) -- closed forms, no other run;
@@ -331,6 +332,8 @@ fi
 if on atrain; then
 for r in 1 2; do
   d=$(ydeck across-train-r$r); build "$d" 1.0 500; rm -f "$d"/INPUT/gas-ranks-*.map; go "$d" $r
+  [ $r = 2 ] && expect "rank    atrain r2: MOSE's partition over 2 ranks, IGLOO's 2 blocks on 2 ranks" eval \
+    "grep -q 'MPI partition: 2 blocks over 2 ranks' '$d/run.log' && grep -qF ' [IGLOO] block mode: 2 blocks on 2 ranks' '$d/run.log'"
   judge "train   across r$r" train "$d"
 done
 fi
