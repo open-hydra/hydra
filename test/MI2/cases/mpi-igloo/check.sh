@@ -10,12 +10,16 @@
 # blocks, ties in mesh order): on 2 and 4 ranks every face between two blocks is a face between two ranks; on 5 ranks
 # one rank holds no block. Closed form (README): 320 of the 400 parcels cross a face between blocks in the 200 steps
 # (4 cells of each row of a block, for a travel between 16.815 and 21.815 mm), the -x rows through the periodic pair.
-# Legs: gas order 2 (the gas behind a face between ranks from MOSE's ghosts, IGLOO's set_partner_face), gas order 1,
+# Legs: gas order 2 (IGLOO's ghost values behind a face between ranks computed by the rank that owns the block behind
+# it), gas order 1,
 # gas order 2 on the blocks with their faces curved along y (make_blocks.py wave: every node's x moved by
 # 0.3 dx sin(0.6 j)) and the parcels at v = 4 m/s toward the nearer face y = const (they change row and reflect at the
 # symmetry planes beside the faces between ranks), and the curved leg with outlets for the faces y = const and v = 0
-# (side/: there IGLOO's ghost nodes at the ends of a face between ranks read the second of the two layers behind it,
-# README; with v the edge rows would leave through the outlets).
+# (side/: there IGLOO's ghost nodes at the ends of a face between ranks are no mirrors, README; with v the edge rows
+# would leave through the outlets), and gas order 2 on the deck re-cut into three blocks (make_blocks.py tee: block 1
+# the half x < 0.05, blocks 2 and 3 the other half, rows 1 to 7 and 8 to 20; face 2 of block 1 and the periodic pair
+# each meet two blocks, a T junction; MOSE's own partition {1}, {2, 3} on 2 ranks and one block per rank on 3), where
+# 160 parcels cross a face between blocks (4 cells of each row before each of the two faces along x).
 # Claims, per leg:
 #  run    : each run ends (GAME OVER, no [ERROR]);
 #  rank   : the runs on several ranks say so (MOSE's partition line);
@@ -37,10 +41,10 @@
 #           rank-files.txt);
 #  clock  : the step lines of the report ([MI2-report] cycle ... t0 ... t1 ...) equal one rank's as text: IGLOO's tool
 #           keys a particle file's rows by (ID, time);
-#  stop   : the deck with the gas boundary file's connection of blocks 1 and 2 made walls (make_blocks.py disagree),
-#           IGLOO's kept, at gas order 2 on 2 ranks: the coupler stops at the first gas hand-over naming block 1 face 2;
-#           at gas order 1 on 1 and 2 ranks: both runs end, every file of OUTPUT/ but the population byte for byte and
-#           the report's step lines equal (IGLOO reads only its own blocks' gas there: README);
+#  disagree: the deck with the gas boundary file's connection of blocks 1 and 2 made walls (make_blocks.py disagree),
+#           IGLOO's kept, at gas orders 2 and 1 on 1 and 2 ranks: the runs end, the 2-rank run hands over at least the
+#           parcels that cross on one rank, every file of OUTPUT/ but the population byte for byte and the report's
+#           step lines equal (IGLOO follows its own file, MOSE its own: README);
 #  same   : IGLOO's particle files (*-{trajectories,outloc,scatter,snapshot,planes,injection}-*.dat) and hydra's
 #           population file (OUTPUT/part-population.bin, gathered by IGLOO, renamed by rank 0; compared on copies named
 #           popout.bin) by IGLOO's own rule (IGLOO's tests/tools/rank_compare.py: rows keyed by parcel ID, as the files
@@ -73,9 +77,13 @@ LO=0.016815; HI=0.021815   # the travel for which 4 of the 5 cells of each row o
 command -v "$MPIEXEC" > /dev/null || { ko "no $MPIEXEC on PATH: load the MPI environment"; finish; }
 [ -f "$IGLOO_RC" ] || { ko "no $IGLOO_RC: IGLOO 2.4 or later (IGLOO_TOOLS)"; finish; }
 python3 -c 'import numpy' 2> /dev/null || { ko "no numpy: IGLOO's tool reads the population file with it"; finish; }
-leg() {  # leg <name> <ranks> <order> <wave 0|1> [ulps]: a run of the deck (of side/ for a name side-*; wave-*: v)
+leg() {  # leg <name> <ranks> <order> <wave 0|1> [ulps]: a run of the deck (of side/ for a name side-*; wave-*: v;
+         # tee-*: re-cut into three blocks, make_blocks.py tee, rows 1 to 7 and 8 to 20 behind block 1)
   local d
   d=$(variant "$1" "$here")
+  if [ "${1%%-*}" = tee ]; then
+    python3 "$M2/make_blocks.py" tee "$d" 7 > /dev/null || ko "$1: the deck could not be re-cut"
+  fi
   if [ "${1%%-*}" = side ]; then
     cp "$here/side/input.ini" "$d/input.ini" && cp "$here/side/gas-bc.txt" "$here/side/part-bc.txt" "$d/INPUT/" ||
       ko "$1: the side deck could not be set"
@@ -100,12 +108,13 @@ twin() {
 }
 # legs <label> <order> <wave> <exact|band> <ranks>...: one rank, its floor (three twins), then each rank count
 legs() {
-  local L=$1 o=$2 w=$3 rule=$4 k r F=0 f c nc ab tol floors tf; shift 4
+  local L=$1 o=$2 w=$3 rule=$4 k r F=0 f c nc ab tol floors tf nb=4 nx=320; shift 4
+  [ "$L" = tee ] && { nb=3; nx=160; }   # tee: the faces between blocks at x = 0.05 and the periodic pair only (README)
   leg $L-r1 1 $o $w
   c=$(crossers "$run/$L-r1"); nc=$(field "$c" n); echo "      $L r1: $c"
   if [ "$w" = 0 ]; then
-    expect "cross  $L r1: 320 of the 400 parcels end in another block than they started in, every travel in ($LO, $HI) m \
-($nc)" eval "[ '$nc' = 320 ] && [ '$(field "$c" live)' = 400 ] && within '$c' $LO $HI"
+    expect "cross  $L r1: $nx of the 400 parcels end in another block than they started in, every travel in ($LO, $HI) \
+m ($nc)" eval "[ '$nc' = $nx ] && [ '$(field "$c" live)' = 400 ] && within '$c' $LO $HI"
   else
     expect "cross  $L r1: the parcels that end in another block than they started in, counted ($nc of $(field "$c" live) \
 live)" eval "[ '$(field "$c" live)' = 400 ] && [ '${nc:-0}' -gt 0 ]"
@@ -125,7 +134,7 @@ another row, $(field "$c" reflected) reflected)" eval "[ '$(field "$c" rows)' -g
   [ "$rule" = band ] && tol="--tol $(awk -v f="$F" 'BEGIN {printf "%.3e", 10 * f}')" || tol=
   for r in "$@"; do
     leg $L-r$r $r $o $w
-    expect "rank   $L r$r: MOSE's partition over $r ranks" grep -q "MPI partition: 4 blocks over $r ranks" "$run/$L-r$r/run.log"
+    expect "rank   $L r$r: MOSE's partition over $r ranks" grep -q "MPI partition: $nb blocks over $r ranks" "$run/$L-r$r/run.log"
     ab=$(handed_ab "$run/$L-r$r/run.log")
     expect "handed $L r$r: at least the $nc crossings of r1 handed over at stages and events (a + b = $ab)" \
       eval "[ '${nc:-0}' -gt 0 ] && [ '$ab' -ge '$nc' ]"
@@ -147,6 +156,7 @@ legs o2 2 0 exact 2 4 5
 legs o1 1 0 exact 2 4
 legs wave 2 1 band 2 4
 legs side 2 1 band 2 4
+legs tee 2 0 exact 2 3
 # --- disagree: the gas boundary file without the connection of blocks 1 and 2, IGLOO's with it -------------------------
 dis() {  # dis <name> <ranks> <order>: the deck with make_blocks.py disagree 1:2,2:1, run
   local d; d=$(variant "$1" "$here")
@@ -154,18 +164,20 @@ dis() {  # dis <name> <ranks> <order>: the deck with make_blocks.py disagree 1:2
   sed -i "s/^gas-order *=.*/gas-order     = $3/" "$d/input.ini"
   MI2_LAUNCH="$MPIEXEC -n $2" OMP_NUM_THREADS=1 runin "$d"
 }
-d=$run/disagree-o2-r2; dis disagree-o2-r2 2 2
-expect "stop   disagree o2 r2: the coupler stops at the first hand-over, naming block 1 face 2 (the two boundary files \
-disagree)" eval "! grep -q 'GAME OVER' '$d/run.log' && grep -hq 'block 1 face 2: .* the gas and the particle boundary \
-files disagree' '$d/run.log' $d/MI2-rank*.log"
-for r in 1 2; do dis disagree-o1-r$r $r 1; expect "run    disagree o1 r$r: the run ends" ended "$run/disagree-o1-r$r/run.log"; done
-a=$run/disagree-o1-r1; z=$run/disagree-o1-r2
 dfiles() { (cd "$1/OUTPUT" && ls | grep -v '^part-population\.bin$'); }
 dsame() {  # every file of OUTPUT/ but the population (slot order) byte for byte, at least one
   local f; [ -n "$(dfiles "$1")" ] && [ "$(dfiles "$1")" = "$(dfiles "$2")" ] || return 1
   for f in $(dfiles "$1"); do cmp -s "$1/OUTPUT/$f" "$2/OUTPUT/$f" || return 1; done
 }
-expect "same   disagree o1 r2 = r1: at gas order 1 the disagreement acts as on one rank, every file of OUTPUT/ but the \
-population byte for byte ($(dfiles "$a" | wc -l) files)" dsame "$a" "$z"
-expect "clock  disagree o1 r2 = r1: the report's step lines equal as text" cmp -s <(clock "$a") <(clock "$z")
+for o in 2 1; do
+  for r in 1 2; do dis disagree-o$o-r$r $r $o; expect "run    disagree o$o r$r: the run ends" ended "$run/disagree-o$o-r$r/run.log"
+  done
+  a=$run/disagree-o$o-r1; z=$run/disagree-o$o-r2
+  c=$(crossers "$a"); nc=$(field "$c" n); ab=$(handed_ab "$z/run.log")
+  expect "handed disagree o$o r2: at least the $nc crossings of r1 handed over between the ranks at stages and events \
+(a + b = $ab)" eval "[ '${nc:-0}' -gt 0 ] && [ '$ab' -ge '$nc' ]"
+  expect "same   disagree o$o r2 = r1: the disagreement acts as on one rank, every file of OUTPUT/ but the population \
+byte for byte ($(dfiles "$a" | wc -l) files)" dsame "$a" "$z"
+  expect "clock  disagree o$o r2 = r1: the report's step lines equal as text" cmp -s <(clock "$a") <(clock "$z")
+done
 finish

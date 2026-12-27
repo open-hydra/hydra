@@ -33,6 +33,14 @@
     make_blocks.py disagree <case-dir> <b>:<f>[,<b>:<f>...]
         in place, INPUT/gas-bc.txt: the 101 records of face f of block b made 300 walls, their partner lines dropped:
         the gas boundary file no longer connects those faces where IGLOO's boundary file still does
+    make_blocks.py tee <case-dir> <js>
+        in place, a deck of blocks of equal size cut along i only (a single layer along k, the outer faces 1 and 2 a
+        periodic pair, the faces 3 to 6 symmetry planes) re-cut into three on the same cells: block 1 the first half
+        along i, blocks 2 and 3 the second half, rows 1 to js and js + 1 to the last: the faces 2 of block 1 and 1 of
+        the periodic pair each meet two blocks (a T junction). MESH/mesh.tec and INPUT/gas-ic.tec take each value line
+        of the cell or node they hold; INPUT/gas-bc.txt and part-bc.txt are written again (101 between blocks, 201
+        across the periodic pair, partner cell and face on the next line, 300 elsewhere; blocks, faces 1 to 6, then the
+        face's first index fastest). The ATLAS sections of input.ini are left as they are
 
 Then: test/MI2/regen_case.sh <case> <scratch> GPB BCB ICB --install (ATLAS writes INPUT/)."""
 import importlib.util
@@ -322,6 +330,110 @@ def disagree(case, faces):
     print('[make_blocks] %s: %d records 101 -> 300 on the faces %s' % (p, n, faces))
 
 
+def tee(case, js):
+    def zones(path):
+        L = open(path).read().split('\n')
+        heads = [i for i, l in enumerate(L) if l.lstrip().startswith('ZONE')]
+        out = []
+        for z, h in enumerate(heads):
+            end = heads[z + 1] if z + 1 < len(heads) else len(L)
+            at = [L[i] for i in range(h + 1, end) if L[i].strip()]
+            out.append((L[h], zone_dims(L[h]), at))
+        return L[:heads[0]], out
+
+    def parent(path, nvar):
+        pre, zs = zones(path)
+        nb = len(zs)
+        I, J, K = zs[0][1]
+        if K != 2 or any(z[1] != [I, J, K] for z in zs):
+            sys.exit('[make_blocks] %s: equal zones, one layer of cells along k, expected' % path)
+        ci, cj = I - 1, J - 1
+        NI = nb * ci
+        node = [[[None] * 2 for _ in range(J)] for _ in range(NI + 1)]   # node[i][j][k] = 3 value lines
+        cell = [[None] * cj for _ in range(NI)]                         # cell[i][j] = nvar value lines
+        nn, nc = I * J * K, ci * cj
+        for b, (h, _, at) in enumerate(zs):
+            if len(at) != 3 * nn + nvar * nc:
+                sys.exit('[make_blocks] %s zone %d: %d value lines, %d expected' % (path, b + 1, len(at), 3 * nn + nvar * nc))
+            for k in range(2):
+                for j in range(J):
+                    for i in range(I):
+                        n = i + I * (j + J * k)
+                        node[b * ci + i][j][k] = [at[a * nn + n] for a in range(3)]
+            for j in range(cj):
+                for i in range(ci):
+                    c = i + ci * j
+                    cell[b * ci + i][j] = [at[3 * nn + v * nc + c] for v in range(nvar)]
+        return pre, zs[0][0], NI, cj, node, cell
+
+    NB = None
+    for path, nvar in ((os.path.join(case, 'MESH', 'mesh.tec'), 0), (os.path.join(case, 'INPUT', 'gas-ic.tec'), None)):
+        if nvar is None:
+            m = re.search(r'\[4-(\d+)\]=CELLCENTERED', open(path).read())
+            nvar = int(m.group(1)) - 3 if m else sys.exit('[make_blocks] %s: no cell-centred range' % path)
+        pre, head, NI, NJ, node, cell = parent(path, nvar)
+        if NI % 2 or not 1 <= js < NJ:
+            sys.exit('[make_blocks] %s: %d cells along i (even needed), %d rows (js in 1..%d)' % (path, NI, NJ, NJ - 1))
+        h = NI // 2
+        NB = [(0, h, 0, NJ), (h, NI, 0, js), (h, NI, js, NJ)]       # cell ranges [i0, i1) x [j0, j1)
+        out = list(pre)
+        for b, (i0, i1, j0, j1) in enumerate(NB):
+            I, J = i1 - i0 + 1, j1 - j0 + 1
+            hd = re.sub(r'\bI\s*=\s*\d+', 'I=%d' % I, re.sub(r'\bJ\s*=\s*\d+', 'J=%d' % J, head))
+            hd = re.sub(r'(T\s*=\s*)(Block|B)\d+', lambda mm: mm.group(1) + mm.group(2) + str(b + 1), hd)
+            out.append(hd)
+            for a in range(3):
+                for k in range(2):
+                    for j in range(j0, j1 + 1):
+                        for i in range(i0, i1 + 1):
+                            out.append(node[i][j][k][a])
+            for v in range(nvar):
+                for j in range(j0, j1):
+                    for i in range(i0, i1):
+                        out.append(cell[i][j][v])
+        open(path, 'w').write('\n'.join(out) + '\n')
+        print('[make_blocks] %s: %d blocks, %s' % (path, len(NB), ', '.join('%dx%d' % (r[1] - r[0], r[3] - r[2]) for r in NB)))
+
+    def owner(i, j):
+        for b, (i0, i1, j0, j1) in enumerate(NB):
+            if i0 <= i < i1 and j0 <= j < j1:
+                return b, i - i0, j - j0
+        sys.exit('[make_blocks] cell %d %d in no block' % (i, j))
+
+    NI, NJ = NB[1][1], NB[0][3]
+    rec = []
+    for b, (i0, i1, j0, j1) in enumerate(NB):
+        ni, nj = i1 - i0, j1 - j0
+        for f in range(1, 7):
+            cells = ([(a, c) for c in range(1) for a in range(nj)] if f in (1, 2) else
+                     [(a, c) for c in range(1) for a in range(ni)] if f in (3, 4) else
+                     [(a, c) for c in range(nj) for a in range(ni)])
+            for a, c in cells:
+                if f in (1, 2):
+                    li, lj = (0 if f == 1 else ni - 1), a
+                elif f in (3, 4):
+                    li, lj = a, (0 if f == 3 else nj - 1)
+                else:
+                    li, lj = a, c
+                head = ''.join('%8d' % x for x in (b + 1, li + 1, lj + 1, 1, f))
+                gi, gj = i0 + li, j0 + lj
+                if f in (1, 2):
+                    ni_ = gi - 1 if f == 1 else gi + 1
+                    code = 201 if not 0 <= ni_ < NI else 101
+                    q, pi, pj = owner(ni_ % NI, gj)
+                elif f in (3, 4) and 0 <= (gj - 1 if f == 3 else gj + 1) < NJ:
+                    code = 101
+                    q, pi, pj = owner(gi, gj - 1 if f == 3 else gj + 1)
+                else:
+                    rec.append(head + '%8d' % 300)
+                    continue
+                rec.append(head + '%8d' % code)
+                rec.append(''.join('%8d' % x for x in (q + 1, pi + 1, pj + 1, 1, {1: 2, 2: 1, 3: 4, 4: 3}[f], 1, 0, 0, 1)))
+    for name in ('gas-bc.txt', 'part-bc.txt'):
+        open(os.path.join(case, 'INPUT', name), 'w').write('\n'.join(rec) + '\n')
+    print('[make_blocks] %s: INPUT/gas-bc.txt and part-bc.txt, %d lines' % (case, len(rec)))
+
+
 def main():
     a = sys.argv[1:]
     axis = 'j' if a[-1:] == ['j'] and len(a) > 4 else 'i'
@@ -343,6 +455,8 @@ def main():
         wave(a[1], float(a[2]), float(a[3]), axis)
     elif a[:1] == ['disagree'] and len(a) == 3 and re.match(r'^\d+:\d+(,\d+:\d+)*$', a[2]):
         disagree(a[1], a[2])
+    elif a[:1] == ['tee'] and len(a) == 3 and a[2].isdigit():
+        tee(a[1], int(a[2]))
     else:
         sys.exit(__doc__)
 

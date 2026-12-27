@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """pop_cross.py <run> <igloo-tools>: the crossings of a rank deck's population (make_blocks.py population: one parcel
-per row and column, blocks cut along x, the cells' rows straight along y), from the run's own files.
+per row and column, blocks that are boxes along x and y, the cells' rows straight along y), from the run's own files.
 
-Parcel n is the n-th line of <run>/INPUT/part-population.txt (ID n). Its start block is the one its x lies in on the
-mesh's row j = 0 of nodes (the blocks of MESH/mesh.tec equal along x, that row straight), its end block the cell of its
-live slot in <run>/OUTPUT/part-population.bin (IGLOO's tests/tools/step_tools.py reads it), its end position and
+Parcel n is the n-th line of <run>/INPUT/part-population.txt (ID n). Its start block is the first zone of MESH/mesh.tec
+whose box (its nodes' least and largest x and y) holds its x and y (lower bound in, upper out), its end block the cell
+of its live slot in <run>/OUTPUT/part-population.bin (IGLOO's tests/tools/step_tools.py reads it), its end position and
 velocity its row of <run>/OUTPUT/part-snapshot-A.dat. Travel: the end x less the start x along the parcel's motion (sign
-of u), through the periodic pair (the box's length, the blocks' cells along x times the first cell's width, added where
-the end lies behind the start). Rows: floor(y / dy) of the mesh's first cell height. Prints one line:
+of u), through the periodic pair (the box's length, the largest x of the mesh less its least, added where the end lies
+behind the start). Rows: floor(y / dy) of the mesh's first cell height. Prints one line:
 CROSS n=<parcels in another block> live=<live slots> parcels=<lines> up=<travel min> <max> down=<travel min> <max>
 rows=<parcels in another row> reflected=<parcels whose v changed sign> (lengths in m; a direction without parcels: -)."""
 import math
@@ -32,21 +32,26 @@ def mesh(path):
     return zs
 
 
+def block_of(x, y):
+    for b, (xa, xb, ya, yb) in enumerate(boxes, 1):
+        if xa <= x < xb and ya <= y < yb:
+            return b
+    sys.exit('pop_cross: a parcel at %g %g in no block' % (x, y))
+
+
 zs = mesh(os.path.join(run, 'MESH', 'mesh.tec'))
 X0, Y0, NI = zs[0]
 y0, dy = Y0[0], Y0[NI] - Y0[0]
-x0, dxc = X0[0], X0[1] - X0[0]
-nb = len(zs)
-lb = (NI - 1) * dxc
-length = nb * lb
+boxes = [(min(X), max(X), min(Y), max(Y)) for X, Y, _ in zs]
+length = max(b[1] for b in boxes) - min(b[0] for b in boxes)
 L = open(os.path.join(run, 'INPUT', 'part-population.txt')).read().split('\n')
 head = L[0].split()
 cx, cy, cu, cv = [head.index(k) for k in ('x', 'y', 'u', 'v')]
 pop = [[float(x) for x in l.split()[1:]] for l in L[1:] if l.strip()]
 pop = [[None] + r for r in pop]
-if any(I != NI for _, _, I in zs) or not dxc > 0:
-    sys.exit('pop_cross: blocks of unequal cells along x')
-start = {n + 1: 1 + int((r[cx] - x0) // lb) for n, r in enumerate(pop)}
+if not dy > 0 or not length > 0:
+    sys.exit('pop_cross: the first cell height or the box length is not > 0')
+start = {n + 1: block_of(r[cx], r[cy]) for n, r in enumerate(pop)}
 _, _, mats = decode_pop(os.path.join(run, 'OUTPUT', 'part-population.bin'))[:3]
 live = {s['ID']: s['i'][0] for _, groups in mats for _, slots in groups for s in slots if s['time'] >= 0.0}
 snap = {}
