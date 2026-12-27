@@ -22,8 +22,8 @@
 #            with a last cycle of one sweep, on 4 ranks (measured, not gated: the rule of docs/user/mi2.md asks K + 1
 #            sweeps there);
 #   hold   : 5 sweeps on the frozen gas, MOSE alone for 2 coupling steps of 20 iterations (IGLOO's last sources in
-#            force), 5 sweeps on the gas MOSE left (gas order 2: IGLOO's partner layers handed again after the gas
-#            moved, from MOSE's ghosts exchanged again);
+#            force), 5 sweeps on the gas MOSE left (gas order 2: IGLOO's ghost values across ranks computed again
+#            from the gas that moved);
 #   cs2, ce2: the channel (channel/input.ini on mpi-injection's blocks, test/MI2/cases/igloo-injection's injection.py
 #            deck: a 403 gas inlet on face 1 of block 1, its mass flux times 1 + 0.3 sin(0.7 j + 1) in row j, an outlet
 #            on face 2 of block 4; IGLOO's parcels enter at a 401 inlet there at half the gas speed and 0.75 of its
