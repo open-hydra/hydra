@@ -30,6 +30,9 @@
         between the blocks and the outer pair stay matched node for node, and curve along j. With j: the y of each node
         moved by a dy sin(k i) (dy the first zone's first cell height along j, i the node's index along i from 0), for
         blocks cut along j. The other values as they are
+    make_blocks.py disagree <case-dir> <b>:<f>[,<b>:<f>...]
+        in place, INPUT/gas-bc.txt: the 101 records of face f of block b made 300 walls, their partner lines dropped:
+        the gas boundary file no longer connects those faces where IGLOO's boundary file still does
 
 Then: test/MI2/regen_case.sh <case> <scratch> GPB BCB ICB --install (ATLAS writes INPUT/)."""
 import importlib.util
@@ -299,6 +302,26 @@ def wave(case, a, k, axis='i'):
             'y' if axis == 'j' else 'x', dx))
 
 
+def disagree(case, faces):
+    p = os.path.join(case, 'INPUT', 'gas-bc.txt')
+    want = {tuple(x.split(':')) for x in faces.split(',')}
+    src, out, k, n = open(p).read().split('\n'), [], 0, 0
+    while k < len(src):
+        f = src[k].split()
+        if len(f) == 6 and all(x.lstrip('-').isdigit() for x in f) and f[5] == '101' and (f[0], f[4]) in want:
+            if k + 1 >= len(src) or len(src[k + 1].split()) != 9:
+                sys.exit('[make_blocks] %s:%d: a 101 record without its partner line' % (p, k + 1))
+            out.append(''.join('%8s' % x for x in f[:5] + ['300']))
+            k, n = k + 2, n + 1
+            continue
+        out.append(src[k])
+        k += 1
+    if n == 0:
+        sys.exit('[make_blocks] %s: no 101 record on the faces %s' % (p, faces))
+    open(p, 'w').write('\n'.join(out))
+    print('[make_blocks] %s: %d records 101 -> 300 on the faces %s' % (p, n, faces))
+
+
 def main():
     a = sys.argv[1:]
     axis = 'j' if a[-1:] == ['j'] and len(a) > 4 else 'i'
@@ -318,6 +341,8 @@ def main():
         bump(a[1], int(a[2]), a[3])
     elif a[:1] == ['wave'] and len(a) == 4:
         wave(a[1], float(a[2]), float(a[3]), axis)
+    elif a[:1] == ['disagree'] and len(a) == 3 and re.match(r'^\d+:\d+(,\d+:\d+)*$', a[2]):
+        disagree(a[1], a[2])
     else:
         sys.exit(__doc__)
 

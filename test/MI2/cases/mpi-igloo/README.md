@@ -15,9 +15,10 @@ blocks and, at gas order 2, the two layers of cells behind each face between ran
 
 The population: the rows of parcels alternately at +40 and -40 m/s along x; each parcel moved by 0.137 of the cell
 toward the nearer face y = const and by 0.137 of the cell along its own motion, off the cells' centre lines (the lines
-of the nodes of gas order 2's dual cells, where a parcel's cell is a tie); its numerical weight N times
-1 + 0.3 sin(0.7 j + b), j the row (from 0), b the block of its column, so that no two rows and no two blocks hold alike
-parcels: a value handed to another block or row (the blocks swapped, the rows reversed) is no longer the same value.
+of the nodes of gas order 2's dual cells, where a parcel's cell is a tie); its numerical weight N times 1 + 0.3 sin(0.7
+j + b), j the row (from 0), b the block of its column, so that no two rows and no two blocks hold alike parcels: a value
+handed to another block or row is no longer the same value (the blocks swapped, or the rows of each block reversed, in
+the fields of a run on 2 ranks: `near` fails on every leg, measured).
 
 MOSE's partition puts block b on rank (b - 1) mod r: on 2 and 4 ranks every face between blocks is a face between
 ranks, on 5 ranks one rank holds no block. Closed form of the crossings: a parcel lies 1.815 mm behind the face of its
@@ -48,6 +49,7 @@ first and last rows would leave through the outlets).
 | floor | F > 0: the floor of the one-rank run and its three twins at `[MOSE-Numerics] cfl` raised by k, 2k and 3k ulps (`make_blocks.py bump`; MOSE's step binds, so every step moves at round-off), k the first of 1, 16, 256 whose twin moves a resolved output (`rank_compare.py --measure`) |
 | near | every file of `OUTPUT/` but IGLOO's, the `[MI2-report]` lines and the balances against one rank's under that floor (`test/MI2/rank_compare.py <r1> <r> 10 --floor <twin>,<twin>,<twin> --expect rank-files.txt --roundoff roundoff.txt --leg <leg>`) |
 | clock | the report's step lines equal one rank's as text |
+| stop | the deck with the gas boundary file's 101 records of block 1 face 2 and block 2 face 1 made walls (`make_blocks.py disagree <case> 1:2,2:1`), IGLOO's file unchanged: at gas order 2 on 2 ranks the coupler stops at the first gas hand-over, naming block 1 face 2 (the two files disagree); at gas order 1 the runs on 1 and 2 ranks end, every file of `OUTPUT/` but the population equal byte for byte, the report's step lines as text |
 | same | IGLOO's particle files and the population file (`OUTPUT/part-population.bin`, gathered by IGLOO, on copies named `popout.bin`) by IGLOO's rule (`tests/tools/rank_compare.py` of IGLOO: rows keyed by parcel ID, live slots by material, group and ID): bit for bit at gas orders 2 and 1, within 10 F of each column's scale on the curved faces (`wave`, `side`) |
 
 `rank_compare.py --floor` tells the columns that hold round-off (those that move by more than 1e-3 of their own scale in

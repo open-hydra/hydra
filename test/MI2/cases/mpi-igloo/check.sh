@@ -37,6 +37,10 @@
 #           rank-files.txt);
 #  clock  : the step lines of the report ([MI2-report] cycle ... t0 ... t1 ...) equal one rank's as text: IGLOO's tool
 #           keys a particle file's rows by (ID, time);
+#  stop   : the deck with the gas boundary file's connection of blocks 1 and 2 made walls (make_blocks.py disagree),
+#           IGLOO's kept, at gas order 2 on 2 ranks: the coupler stops at the first gas hand-over naming block 1 face 2;
+#           at gas order 1 on 1 and 2 ranks: both runs end, every file of OUTPUT/ but the population byte for byte and
+#           the report's step lines equal (IGLOO reads only its own blocks' gas there: README);
 #  same   : IGLOO's particle files (*-{trajectories,outloc,scatter,snapshot,planes,injection}-*.dat) and hydra's
 #           population file (OUTPUT/part-population.bin, gathered by IGLOO, renamed by rank 0; compared on copies named
 #           popout.bin) by IGLOO's own rule (IGLOO's tests/tools/rank_compare.py: rows keyed by parcel ID, as the files
@@ -143,4 +147,25 @@ legs o2 2 0 exact 2 4 5
 legs o1 1 0 exact 2 4
 legs wave 2 1 band 2 4
 legs side 2 1 band 2 4
+# --- disagree: the gas boundary file without the connection of blocks 1 and 2, IGLOO's with it -------------------------
+dis() {  # dis <name> <ranks> <order>: the deck with make_blocks.py disagree 1:2,2:1, run
+  local d; d=$(variant "$1" "$here")
+  python3 "$M2/make_blocks.py" disagree "$d" 1:2,2:1 > /dev/null || ko "$1: the gas file could not be changed"
+  sed -i "s/^gas-order *=.*/gas-order     = $3/" "$d/input.ini"
+  MI2_LAUNCH="$MPIEXEC -n $2" OMP_NUM_THREADS=1 runin "$d"
+}
+d=$run/disagree-o2-r2; dis disagree-o2-r2 2 2
+expect "stop   disagree o2 r2: the coupler stops at the first hand-over, naming block 1 face 2 (the two boundary files \
+disagree)" eval "! grep -q 'GAME OVER' '$d/run.log' && grep -hq 'block 1 face 2: .* the gas and the particle boundary \
+files disagree' '$d/run.log' $d/MI2-rank*.log"
+for r in 1 2; do dis disagree-o1-r$r $r 1; expect "run    disagree o1 r$r: the run ends" ended "$run/disagree-o1-r$r/run.log"; done
+a=$run/disagree-o1-r1; z=$run/disagree-o1-r2
+dfiles() { (cd "$1/OUTPUT" && ls | grep -v '^part-population\.bin$'); }
+dsame() {  # every file of OUTPUT/ but the population (slot order) byte for byte, at least one
+  local f; [ -n "$(dfiles "$1")" ] && [ "$(dfiles "$1")" = "$(dfiles "$2")" ] || return 1
+  for f in $(dfiles "$1"); do cmp -s "$1/OUTPUT/$f" "$2/OUTPUT/$f" || return 1; done
+}
+expect "same   disagree o1 r2 = r1: at gas order 1 the disagreement acts as on one rank, every file of OUTPUT/ but the \
+population byte for byte ($(dfiles "$a" | wc -l) files)" dsame "$a" "$z"
+expect "clock  disagree o1 r2 = r1: the report's step lines equal as text" cmp -s <(clock "$a") <(clock "$z")
 finish

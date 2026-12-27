@@ -48,6 +48,12 @@ error`) do not close on a channel, as the log says (flow through its inlet and o
 share one temperature here: their `Rel. error` is a ratio of two round-off values and judges nothing; its terms are
 judged as every other column (near), and the coupling's books of every step against their closed forms (train, slip).
 
+Swapping the blocks or reversing the rows of each block in the fields of a run on 2 ranks fails `near` on the slip,
+across and curve legs and on the across restarts. On the train and its restart (uniform inflow) every row and block is
+alike, so those two edits pass there by construction; what pins the train's rows is `injection.py train`, which replays
+each site's releases (times, masses, IDs in site order) on the run's clock, and `same`, which compares every release and
+exit record by parcel ID (X Y Z of each release exactly).
+
 The clock of these decks moves by an ulp between rank counts after some steps: parcels share cells, IGLOO adds a cell's
 deposits in the order of its parcel slots, and a new parcel takes the first free slot of its rank, so the slot order
 follows the releases and exits of that rank's parcels alone. On the across leg each parcel stays in the row of its site
