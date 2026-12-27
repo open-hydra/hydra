@@ -331,14 +331,26 @@ contains
 
 
   !> Another solver's partition of the blocks against MOSE's, the one hydra hands every solver: a block they put on
-  !  different ranks stops the run (every rank holds both maps). who: ICE.
+  !  different ranks stops the run (every rank holds both maps). who: ICE; IGLOO, the blocks it owns on this rank (a
+  !  rank whose blocks differ ends every rank: it alone sees it).
   subroutine Check_Owners ( who )
-    use ICE_Mod_MPI, only: ICE_owner => block_owner
+    use ICE_Mod_MPI,   only: ICE_owner => block_owner
+    use IGLOO_Mod_MPI, only: IGLOO_owns => owns_block
     implicit none
     character(len=*), intent(in) :: who
     integer :: b
 
     if ( mpi_size_ <= 1 ) return
+    if ( who == 'IGLOO' ) then
+      ! an offer or a removal posted on a block IGLOO does not own here would be refused, the run going on
+      do b = 1, size(block_owner)
+        if ( IGLOO_owns(b) .eqv. is_local_block(b) ) cycle
+        write(*,'(A,I0,A,I0,A)') ' [ERROR] MI2: IGLOO and MOSE disagree on block ', b, ' and rank ', mpi_rank_, &
+          ': the solvers must share one partition of the blocks'
+        call MI2_Abort()
+      enddo
+      return
+    endif
     if ( who /= 'ICE' ) return
     if ( .not. allocated(ICE_owner) ) then
       write(*,'(A)') ' [ERROR] MI2: ICE has no partition of the blocks after its set-up'

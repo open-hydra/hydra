@@ -387,6 +387,25 @@ def judge(name, la, lb, K, Fp, fl, cls, rule):
     return worst[rule], at, worst[other], digit, nr, nonfinite
 
 
+def own_lines(name, la, lb, K, fl, cls, listed, Fp):
+    """For each column of name the list gives its own bound: OWNCOL <name> <column>: the twins' largest move, the
+    distance of the pair and the bound that applies, each over the column's scale in the pair: tol times the twins'
+    move where it took its own bound (class 'own'), tol F_p S of its part where it stayed resolved. Identical files
+    (lb None): distance 0."""
+    r = stats(la, la if lb is None else lb)
+    if r is None:
+        return
+    for key, (S, e, _) in sorted(r[0].items(), key=str):
+        if listed_get(listed, name, colname(key))[2] is None or S <= 0 or (name, key) not in fl:
+            continue
+        D = fl[(name, key)][1]
+        own = cls.get((name, key)) == 'own'
+        b = K * D / S if own else K * Fp.get(part_of(name), (0.0, None))[0]
+        print('OWNCOL %s %s: the twins move it by %.3e of its scale, the pair by %.3e; bound %.3e (%s)'
+              % (name, key, D / S, 0.0 if lb is None else e / S, b,
+                 '%g times the twins\'' % K if own else 'resolved: %g times its part\'s F' % K))
+
+
 STEPS_FROM = 1
 
 
@@ -625,6 +644,8 @@ def main():
                 bad += 1
             else:
                 print('PASS  %s: identical' % f)
+            if flo and la is not None:
+                own_lines(f, la, None, tol, fl, cls, listed, Fp)
             pairs.append((f, None, None))
             continue
         r = None if la is None or lb is None else (judge(f, la, lb, tol, Fp, fl, cls, rule) if flo else ratio(la, lb))
@@ -634,6 +655,7 @@ def main():
             continue
         pairs.append((f, la, lb))
         if flo:
+            own_lines(f, la, lb, tol, fl, cls, listed, Fp)
             r, at, r2, digit, n, nonfinite = r
             ok = r <= 1.0 and not nonfinite
             print('%s  %s: worst %.3e of the bound at %s (%s rule; %.3e under the other), %d values passed by the last '

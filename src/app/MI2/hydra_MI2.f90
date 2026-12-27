@@ -242,6 +242,7 @@ contains
       if ( mpi_size_ > 1 ) call IGLOO%set_block_owner( block_owner )
       call Gas_Field_For_IGLOO( MOSE_simulation%domain(1), MOSE_simulation%IOfield(1), gas_for_igloo )
       call IGLOO%setup( gas_for_igloo )
+      call Check_Owners( 'IGLOO' )
       call Set_IGLOO_Clock( IGLOO_time_accurate(IGLOO) )
       call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )

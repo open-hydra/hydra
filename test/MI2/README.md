@@ -88,7 +88,7 @@ it starts at once (`ctest -j <cores>` keeps to them).
 | `mpi-three` | | MOSE, ICE and a time-accurate IGLOO sharing each step on 1, 2 and 4 ranks |
 | `mpi-injection` | `train`, `slip`, `zero`, `across`, `curve`, `atrain` | a time-accurate IGLOO's inlet faces on ranks: release times, IDs, books, restarts |
 | `mpi-steady` | `o1`, `o2`, `eu2`, `sw`, `hold`, `cs2`, `ce2`, `relax` | a steady IGLOO on 1, 2 and 4 ranks: its lag K against the closed form, the sweeps after it against one rank, gas orders 1 and 2, the Eulerian coupling, the last cycle, a channel, the relaxation store |
-| `mpi-births` | `births`, `gen`, `steady` | births into IGLOO in passes, IGLOO's generated mass and law channels on ranks |
+| `mpi-births` | `births`, `gen`, `steady`, `absorb` | births into IGLOO in passes and their IDs, IGLOO's generated mass and law channels on ranks, an absorption into IGLOO with a rank that offers nothing and with a rank that holds no block |
 
 ## validation/
 

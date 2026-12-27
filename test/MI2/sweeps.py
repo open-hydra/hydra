@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""sweeps.py tags|depth <run> | faces <field.tec> | store <a> <b> | pmove <OUTPUT-A> <OUTPUT-B> <regex> <tools>: a steady
-IGLOO's sweeps in a hydra-MI2 run, from its run.log and OUTPUT/, the cells beside the faces between blocks of a field,
-two relaxation stores, and the largest move between two runs' particle files.
+"""sweeps.py tags|depth <run> | faces <field.tec> | store <a> <b> | pmove <OUTPUT-A> <OUTPUT-B> <regex> <tools> |
+births <a> <b> <material>: a steady IGLOO's sweeps in a hydra-MI2 run, from its run.log and OUTPUT/, the cells beside
+the faces between blocks of a field, two relaxation stores, the largest move between two runs' particle files, and the
+parcels of a material in two runs.
 
   tags  : one line per sweep that wrote its files, in order: `<ordinal> <tag>` (the line ` [IGLOO] this sweep writes its
           files, tag "<tag>"`; `-` for the untagged last sweep), its ordinal the coupling step that ran it (the count of
@@ -24,12 +25,40 @@ two relaxation stores, and the largest move between two runs' particle files.
           over both files (the scale of IGLOO's --tol); m = inf when the keys, the row counts, an integer or a
           non-finite value differ, or a file is missing; 0 when every value is equal. --tol 10 m then holds by
           construction: m is the move a bound is made from.
+  births: BIRTHS parcels=<n_a>,<n_b> one-side=<k> parents=<p> born=<n> born-differ=<d> children=<c>: the parcels of
+          OUTPUT/*-trajectories-<material>.dat (untagged) of runs <a> and <b>, keyed by ID (zone titles `ID <i> parent
+          <j>`): k the IDs in one run only, p those whose parent differs, n the born parcels (parent 0) of <a>, d those
+          whose first row's X, Y, Z, diameter and mass differ as text from <b>'s, c the parcels with a parent.
 """
 import os
 import re
 import sys
 
 mode, run = sys.argv[1:3]
+if mode == 'births':
+    def parcels(r, mat):
+        """{ID: (parent, first row's X Y Z d m as text)} of the untagged trajectory file of mat in run r."""
+        out, k = {}, None
+        names = [f for f in os.listdir(os.path.join(r, 'OUTPUT')) if f.endswith('-trajectories-%s.dat' % mat)]
+        if len(names) != 1:
+            sys.exit('sweeps.py births: %d trajectory files of %s in %s/OUTPUT' % (len(names), mat, r))
+        for ln in open(os.path.join(r, 'OUTPUT', names[0])):
+            if ln.lstrip().upper().startswith('ZONE'):
+                m = re.search(r'\bID\s+(\d+)\s+parent\s+(\d+)', ln)
+                k = int(m.group(1)) if m else None
+                if k is not None and k not in out:
+                    out[k] = [int(m.group(2)), None]
+            elif k is not None and out[k][1] is None and re.match(r'^\s*[-+]?[\d.]', ln):
+                w = ln.split()
+                out[k][1] = (w[0], w[1], w[2], w[7], w[8])
+        return out
+    pa, pb = parcels(run, sys.argv[4]), parcels(sys.argv[3], sys.argv[4])
+    both = set(pa) & set(pb)
+    born = [i for i in pa if pa[i][0] == 0]
+    print('BIRTHS parcels=%d,%d one-side=%d parents=%d born=%d born-differ=%d children=%d'
+          % (len(pa), len(pb), len(set(pa) ^ set(pb)), sum(1 for i in both if pa[i][0] != pb[i][0]), len(born),
+             sum(1 for i in born if i not in pb or pa[i][1] != pb[i][1]), len(pa) - len(born)))
+    sys.exit(0)
 if mode == 'pmove':
     import importlib.util
     import math

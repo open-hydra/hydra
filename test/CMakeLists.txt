@@ -177,6 +177,7 @@ if(EXE_NAME STREQUAL "MI2")
         foreach(_leg births gen steady)
             mi2_mpi(mpi-births ${_leg} 4 "births, channels and generated mass with a steady IGLOO on ranks, leg ${_leg}")
         endforeach()
+        mi2_mpi(mpi-births absorb 5 "an absorption into a steady IGLOO with a rank that offers nothing, and 5 ranks on 4 blocks")
     endif()
 
     foreach(_v check_jpl evap-box/check JPL-3solver-hot-2micron/check)

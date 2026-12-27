@@ -50,6 +50,9 @@
         of the cell or node they hold; INPUT/gas-bc.txt and part-bc.txt are written again (101 between blocks, 201
         across the periodic pair, partner cell and face on the next line, 300 elsewhere; blocks, faces 1 to 6, then the
         face's first index fastest). The ATLAS sections of input.ini are left as they are
+    make_blocks.py species <case-dir> <b,...> <f>
+        in place, INPUT/gas-ic.tec: in the zones of the listed blocks (from 1) the first density variable (rho...)
+        set to f times the second, every other value as it is (a species of the gas present in those blocks only)
 
 Then: test/MI2/regen_case.sh <case> <scratch> GPB BCB ICB --install (ATLAS writes INPUT/)."""
 import importlib.util
@@ -518,6 +521,36 @@ def rowgas(case, A, K):
         p, len(zones), ' '.join(names[q] for q in rho), A, K))
 
 
+def species(case, blocks, f):
+    p = os.path.join(case, 'INPUT', 'gas-ic.tec')
+    L = open(p).read().split('\n')
+    names = re.sub(r'^\s*VARIABLES\s*=\s*', '', L[0]).replace('"', '').replace(',', ' ').split()
+    rho = [q for q, v in enumerate(names) if v.lower().startswith('rho')]
+    if len(rho) < 2 or not L[0].lstrip().upper().startswith('VARIABLES'):
+        sys.exit('[make_blocks] %s: fewer than two density variables (rho...) in %s' % (p, L[0]))
+    zones = [i for i, l in enumerate(L) if l.lstrip().startswith('ZONE')]
+    if not blocks or max(blocks) > len(zones) or min(blocks) < 1:
+        sys.exit('[make_blocks] %s: blocks %s, the file holds %d zones' % (p, blocks, len(zones)))
+    nodal = 3
+    for b, z in enumerate(zones, 1):
+        I, J, Kz = zone_dims(L[z])
+        if 'CELLCENTERED' not in L[z]:
+            sys.exit('[make_blocks] %s: zone %d is not cell-centred past the coordinates' % (p, b))
+        nn, nc = I * J * Kz, (I - 1) * (J - 1) * max(Kz - 1, 1)
+        at = [i for i in range(z + 1, zones[b] if b < len(zones) else len(L)) if L[i].strip()]
+        if len(at) != nodal * nn + (len(names) - nodal) * nc:
+            sys.exit('[make_blocks] %s: zone %d holds %d value lines, %d expected' % (
+                p, b, len(at), nodal * nn + (len(names) - nodal) * nc))
+        if b not in blocks:
+            continue
+        q1, q2 = nodal * nn + (rho[0] - nodal) * nc, nodal * nn + (rho[1] - nodal) * nc
+        for c in range(nc):
+            L[at[q1 + c]] = ' %.17E' % (f * float(L[at[q2 + c]]))
+    open(p, 'w').write('\n'.join(L))
+    print('[make_blocks] %s: %s = %g %s in the zones of blocks %s of %d' % (
+        p, names[rho[0]], f, names[rho[1]], ','.join(str(b) for b in sorted(blocks)), len(zones)))
+
+
 def main():
     a = sys.argv[1:]
     axis = 'j' if a[-1:] == ['j'] and len(a) > 4 else 'i'
@@ -543,6 +576,8 @@ def main():
         tee(a[1], int(a[2]))
     elif a[:1] == ['streams'] and len(a) == 4:
         streams(a[1], a[2], a[3])
+    elif a[:1] == ['species'] and len(a) == 4 and re.match(r'^\d+(,\d+)*$', a[2]):
+        species(a[1], {int(x) for x in a[2].split(',')}, float(a[3]))
     elif a[:1] == ['rowgas'] and len(a) == 3 and len(a[2].split(',')) == 2:
         rowgas(a[1], *[float(x) for x in a[2].split(',')])
     else:
