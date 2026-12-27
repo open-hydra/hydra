@@ -18,7 +18,8 @@ At tol 0 the report lines, the counts and the balances must be equal as text. On
 run.log; the last line gives the worst ratio and where.
 
 Without --floor (tol > 0): e <= tol * S, S the largest |number| of the column over both runs. A NaN or an infinity on
-either side fails, in every mode, identical files and equal lines included.
+either side fails, in every mode, identical files and equal lines included, but an infinity printed alike on both sides
+in a column of INF_OK (the report's largest relaxation time of ICE, infinite where ICE has no drag).
 --floor RUN,...: <run-A> against each RUN (the one-rank run against its twins, the step that binds raised by a few ulps,
 at least three) gives the round-off floor of the outputs: per column D, its largest e over the runs, and S. A column
 whose D exceeds ROUNDOFF = 1e-3 of S in any run holds round-off (the y momentum of a flow along x; a balance's closure
@@ -225,11 +226,16 @@ def unit(t):
     return 10.0 ** (int(m.group(2) or 0) - len(m.group(1) or ''))
 
 
+# the columns where an infinity printed alike on both sides passes: the report's largest relaxation time of ICE, infinite
+# where ICE has no drag (its least is then the largest double)
+INF_OK = {'[MI2-report] ice-to-gas #7'}
+
+
 def stats(la, lb):
     """None when the texts differ apart from numbers; else ({key: [S, e, pairs]}, nonfinite): per column the largest
     |number| over both texts, the largest difference beyond the last printed digit, (d, u) of each value that differs;
-    nonfinite the place of every NaN, and of every infinity but one printed alike on both sides (the report's range of
-    ICE's relaxation time is infinite where ICE has no drag)."""
+    nonfinite the place of every NaN, and of every infinity but one printed alike on both sides in a column of
+    INF_OK."""
     if len(la) != len(lb):
         return None
     ka = column_keys(la)
@@ -250,7 +256,7 @@ def stats(la, lb):
                     return None
                 continue
             if not (math.isfinite(va) and math.isfinite(vb)):
-                if not (a == b and math.isinf(va)):
+                if not (a == b and math.isinf(va) and colname(key) in INF_OK):
                     nonfinite.append('line %d: %s, %s' % (i + 1, a, b))
                 continue
             s = st.setdefault(key, [0.0, 0.0, []])
