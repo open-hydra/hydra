@@ -17,9 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   re-read of `input.ini` during the run is rank 0's text on every rank. Test cases `mpi-ice`, `mpi-shared`,
   `mpi-channel`, `mpi-levels` and `mpi-stops`. See [MPI ranks](docs/user/mi2.md#mpi-ranks).
 - `hydra-MI2` with `--use-mpi`: a time-accurate IGLOO runs on the ranks too (IGLOO 2.4), on MOSE's partition. Each
-  rank integrates the parcels in the cells of its blocks and hands a parcel on to the rank of the block it enters; the
-  gas behind a face between ranks reaches IGLOO from MOSE's ghost cells, and each rank gets the inlet records of its
-  own blocks. A coupled run on ranks is not bit-identical to one rank when parcels share cells. Test cases
+  rank integrates the parcels in the cells of its blocks and hands a parcel on to the rank of the block it enters; each
+  rank hands IGLOO the gas and the inlet records of its own blocks, and any partition of the blocks is allowed. A coupled run on ranks is not bit-identical to one rank when parcels share cells. Test cases
   `mpi-igloo`, `mpi-three` and `mpi-injection`. See [MPI ranks](docs/user/mi2.md#mpi-ranks).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
