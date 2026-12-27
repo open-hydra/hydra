@@ -53,11 +53,14 @@ another by 0.17; six runs give the largest e of three; the runs on ranks move th
 --roundoff LIST --leg NAME (required with --floor): the closed list of the columns that may hold round-off in leg NAME
 (read_roundoff gives the format; the case's roundoff.txt). A round-off column the list does not name fails, and so does
 a column whose floor sets its bound with that ratio above 10 (or a floor run that leaves it unmoved) where the list does
-not allow a spread: each needs its line and its reason. A line `resolved R` instead gives one resolved column its own
-bound: a floor run may move it by up to R of its scale (above --resolved), its bound is tol times its own floor
-difference, it does not enter F, and it fails above R (mpi-births: the parcels' number density of IGLOO's Eulerian
-field, which a twin's flipped adaptive steps move by 5.138e-6 of its scale, against 1e-6 for every other column). A LIST
-line counts the columns named and found.
+not allow a spread: each needs its line and its reason. A named column that a floor run moves beyond RESOLVED is bounded
+by tol times its largest floor move, however large: a floor run that moved mpi-births gen's gas x velocity by 5e-4 of
+its scale would let a run on ranks move it by 5e-3 (a reason for few lines, and twins run as the tests run). A line
+`resolved R` instead gives one resolved column its own bound: a floor run may move it by up to R of its scale (above
+--resolved or not), its bound is tol times its own floor difference at any move, it does not enter F, and it fails above
+R (mpi-births, leg steady: three columns of material 1's Eulerian field, its parcels per volume, bulk density and y
+velocity, which the twins move by up to 1.799e-6, 1.191e-6 and 9.769e-7 of their scale at the leg's ODE tolerance 1e-14,
+against 1e-6 for every other column). A LIST line counts the columns named and found.
 --measure: judge nothing, print the floor of the pair <run-A>, <run-B> instead: F over the resolved columns (the worst
 line) and a ROUNDOFF line with the count of round-off columns.
 
@@ -316,13 +319,14 @@ def part_of(name):
     return m.group(1) if m else name
 
 
-def classify(fl):
-    """(F, where, {column: 'resolved' | 'roundoff' | 'ambiguous'}, {part: (F_p, where_p)}): F the largest D/S of the
-    resolved columns, F_p that of the resolved columns of part p (part_of)."""
+def classify(fl, own=frozenset()):
+    """(F, where, {column: 'resolved' | 'roundoff' | 'ambiguous' | 'own'}, {part: (F_p, where_p)}): F the largest D/S of
+    the resolved columns, F_p that of the resolved columns of part p (part_of); a column of own (its own bound in the
+    leg's list) is 'own' at any move and enters neither."""
     F, where, cls, Fp = 0.0, None, {}, {}
     for c, (S, D, _) in sorted(fl.items(), key=str):
         r = D / S if S > 0 else 0.0
-        cls[c] = 'roundoff' if r > ROUNDOFF else 'ambiguous' if r > RESOLVED else 'resolved'
+        cls[c] = 'own' if c in own else 'roundoff' if r > ROUNDOFF else 'ambiguous' if r > RESOLVED else 'resolved'
         if cls[c] == 'resolved':
             if r > F:
                 F, where = r, c
@@ -389,8 +393,8 @@ def judge(name, la, lb, K, Fp, fl, cls, rule):
 
 def own_lines(name, la, lb, K, fl, cls, listed, Fp):
     """For each column of name the list gives its own bound: OWNCOL <name> <column>: the twins' largest move, the
-    distance of the pair and the bound that applies, each over the column's scale in the pair: tol times the twins'
-    move where it took its own bound (class 'own'), tol F_p S of its part where it stayed resolved. Identical files
+    distance of the pair and the bound, each over the column's scale in the pair: tol times the twins' move (such a
+    column takes its own bound at any move; above the list's R the floor fails, class 'over'). Identical files
     (lb None): distance 0."""
     r = stats(la, la if lb is None else lb)
     if r is None:
@@ -399,11 +403,9 @@ def own_lines(name, la, lb, K, fl, cls, listed, Fp):
         if listed_get(listed, name, colname(key))[2] is None or S <= 0 or (name, key) not in fl:
             continue
         D = fl[(name, key)][1]
-        own = cls.get((name, key)) == 'own'
-        b = K * D / S if own else K * Fp.get(part_of(name), (0.0, None))[0]
-        print('OWNCOL %s %s: the twins move it by %.3e of its scale, the pair by %.3e; bound %.3e (%s)'
-              % (name, key, D / S, 0.0 if lb is None else e / S, b,
-                 '%g times the twins\'' % K if own else 'resolved: %g times its part\'s F' % K))
+        print('OWNCOL %s %s: the twins move it by %.3e of its scale, the pair by %.3e; bound %.3e '
+              '(%g times the twins\'%s)' % (name, key, D / S, 0.0 if lb is None else e / S, K * D / S, K,
+                 '' if cls.get((name, key)) == 'own' else '; above the list\'s R: the floor fails'))
 
 
 STEPS_FROM = 1
@@ -554,17 +556,16 @@ def main():
         for x in problems:
             print('FAIL  the floor: %s' % x)
         bad += len(problems)
-        F, fwhere, cls, Fp = classify(fl)
         # a column the leg's list names, moved by more than RESOLVED, holds round-off; one it names with its own bound R
-        # is resolved under R (bound tol times its own floor difference) and fails above R, whatever its class
+        # takes that bound at any move (tol times its own floor difference), stays out of F and fails above R
         listed = read_roundoff(rlist, leg)
         for (p, cn), (_, own) in sorted(listed.items(), key=str):
             if own is not None and own <= RESOLVED:
                 print('FAIL  the list: %s | %s: its own bound %g is not above the leg\'s %g' % (p, cn, own, RESOLVED))
                 bad += 1
-        for c in sorted((c for c, v in cls.items() if v != 'resolved' and listed_get(listed, c[0], colname(c[1]))[2]
-                         is not None), key=str):
-            own, r = listed_get(listed, c[0], colname(c[1]))[2], fl[c][1] / fl[c][0]
+        F, fwhere, cls, Fp = classify(fl, {c for c in fl if listed_get(listed, c[0], colname(c[1]))[2] is not None})
+        for c in sorted((c for c, v in cls.items() if v == 'own'), key=str):
+            own, r = listed_get(listed, c[0], colname(c[1]))[2], fl[c][1] / fl[c][0] if fl[c][0] > 0 else 0.0
             if r <= own:
                 cls[c] = 'own'
                 print('OWN   %s %s moves by %.3e of its scale, within the %g the list of leg %s gives it: bound %g times '
