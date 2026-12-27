@@ -21,7 +21,8 @@
   walls <run>                IGLOO's inlet records of face 1 made walls (301, no payload line)
   same <run> <run> <file>... every byte of the files equal
   same-tree <run> <run>      the same files in both OUTPUT/, every byte equal
-  version <file> <n>         the population file's version is n
+  version <file> sites|plain the population file holds the sites' state (layout 3, or 4 with its injection section)
+                             or nothing after the slots (layout 1, or 4 without a section)
 The files: OUTPUT/part-injection-A.bin (release record: X Y Z U V W T d_p m_p M N ID time), OUTPUT/part-outloc-A.bin
 (exit record: X Y Z T |u_p| alpha M Af ID time bc d_p), binary ([IGLOO-IO] particle-format = binary): the columns
 by the names and types of the IGLOOPRT header, by position where the header names none of them."""
@@ -355,10 +356,17 @@ if mode == 'same-tree':
     m.done('igloo-injection')
 
 if mode == 'version':
-    path, want = args[0], int(args[1])
+    # layouts 1 and 3 (IGLOO 2.3): 3 the sites' state; 4 (IGLOO 2.4: 64-bit IDs): its parts word after the material
+    # count, bit 1 the injection section, bit 2 the wall window
+    path, want = args[0], args[1]
+    if want not in ('sites', 'plain'):
+        m.die('version <file> sites|plain')
     b = open(path, 'rb').read()
     v = struct.unpack_from('<i', b, 8)[0] if b[:8] == b'IGLOOPOP' else None
-    m.claim(v == want, '%s: population file version %s (%d expected)' % (os.path.basename(path), v, want))
+    parts = struct.unpack_from('<i', b, 24)[0] if v == 4 else None
+    ok = v in (3, 4) and (v == 3 or parts & 1) if want == 'sites' else v in (1, 4) and (v == 1 or parts == 0)
+    m.claim(ok, '%s: population layout %s, sections %s (%s expected: %s)' % (os.path.basename(path), v, parts, want,
+            'the sites\' state' if want == 'sites' else 'nothing after the slots'))
     m.done('igloo-injection')
 
 if mode == 'continued':
