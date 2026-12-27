@@ -1,0 +1,3 @@
+# the columns that may hold round-off in each leg of check.sh (rank_compare.py --roundoff, --leg): <legs> | <part> |
+# <column> | spread or - | <reason>
+o1 | part-source*.tec | Fx | spread | the tolerance knob moves IGLOO's step sequence by whole steps: its twins' differences do not grow with the ulps added

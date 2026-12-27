@@ -2,25 +2,34 @@
 """make_blocks.py: a one-block box case of test/MI2/cases cut into n blocks along i, for the rank gates.
 
     make_blocks.py mesh <src-mesh.tec> <n> <dst-mesh.tec> [j]
-        the single BLOCK zone of src cut into n zones Block1..Blockn of equal cell count along i (along j with j);
-        every node line is copied from src as it is, so the faces between the blocks match node for node (ATLAS BCB
-        connection)
+        the single BLOCK zone of src cut into n zones Block1..Blockn of equal cell count along i (along j with j), or,
+        n a comma-separated list of cell counts (48,47,48,47), into blocks of those counts; every node line is copied
+        from src as it is, so the faces between the blocks match node for node (ATLAS BCB connection)
     make_blocks.py ini <src-input.ini> <n> <dst-input.ini> [T1,...,Tn] [j]
-        [BCB-Block1] and [ICB-Block1] repeated for blocks 1..n: faces 1 and 2 (3 and 4 with j) between blocks are
-        connections, the first block's lower face and the last block's upper one keep their kind (a periodic pair on
+        [BCB-Block1] and [ICB-Block1] repeated for blocks 1..n (the faces [BCB-Block1] names): faces 1 and 2 (3 and 4
+        with j) between blocks are connections, the first block's lower face and the last block's upper one keep their
+        kind (a periodic pair on
         those faces gets blocks = 1 n; one on other faces pairs each block with itself); with T1..Tn, [ICB-Block<b>]
         T = Tb (equal pressure). Every other line is copied
     make_blocks.py ic-columns <case-dir> <src-case-dir>
         <src-case-dir>/make_case.py on every zone of <case-dir>/INPUT/part-ic.tec (ICE's velocity and number density)
     make_blocks.py population <src-population.txt> <u> <dst-population.txt> [--alternate] [--v V] [--dy F] [--dx F]
-                          [--n A,K,NB]
+                          [--n A,K,NB] [--speed A,K,NB]
         the population with velocity u along x for every parcel (column u); the parcels lie on rows (y) and columns (x)
         evenly spaced, j the row and c the column from 0, the faces y = const of the box half a row beyond the first and
         the last row. --alternate: u on the rows of even j, -u on the others; --v V: v = V toward the nearer face
         y = const; --dy F: y moved by F dy toward that face; --dx F: x moved by F dx along the parcel's own motion (dy,
         dx the spacings: off the cells' centre lines, the lines of the nodes of gas order 2's dual cells); --n A,K,NB:
         N times 1 + A sin(K j + b), b = 1 + c // (columns / NB) the block of the column, NB blocks of equal columns
-        along x. One parcel per line as in src, in its order; every other column copied as text
+        along x; --speed A,K,NB: u times 1 + A sin(K j + b) (the same blocks). One parcel per line as in src, in its
+        order; every other column copied as text
+    make_blocks.py streams <population.txt> <input.ini> <mdot>
+        in place: [IGLOO-BC] of input.ini made the parcels of the population as injection streams of a steady IGLOO
+        (x y z up vp wp temp0 diam, one value per parcel, single spaces), stream s carrying mdot N_s / mean(N) kg/s;
+        the section's other keys dropped, the section added at the end when absent
+    make_blocks.py rowgas <case-dir> <A,K>
+        in place, INPUT/gas-ic.tec: in cell row j (from 0) of zone b every density (a variable named rho...) divided
+        by 1 + A sin(K j + b): the temperature times that factor at the same pressure (an ideal gas)
     make_blocks.py bump <file> <k> <section>:<key>
         in place: the value of key in [section] of an INI file raised to the k-th double above it (a perturbation of
         round-off size for the floor of a rank gate); every other line as it is
@@ -60,21 +69,26 @@ def mesh(src, n, dst, axis='i'):
         sys.exit('[make_blocks] %s: one zone expected' % src)
     I, J, K = zone_dims(L[1])
     C = I - 1 if axis == 'i' else J - 1
-    if C % n:
-        sys.exit('[make_blocks] %s: %d cells along %s do not split into %d blocks' % (src, C, axis, n))
+    if isinstance(n, int):
+        if C % n:
+            sys.exit('[make_blocks] %s: %d cells along %s do not split into %d blocks' % (src, C, axis, n))
+        n = [C // n] * n
+    if sum(n) != C or min(n) < 1:
+        sys.exit('[make_blocks] %s: %d cells along %s, not %s' % (src, C, axis, '+'.join(map(str, n))))
     nn = I * J * K
     vals = [l for l in L[2:] if l.strip()]
     if len(vals) != 3 * nn:
         sys.exit('[make_blocks] %s: %d value lines, %d expected (one per line, BLOCK)' % (src, len(vals), 3 * nn))
-    w = C // n
-    out = [L[0]]
-    for b in range(n):
+    out, s, sizes = [L[0]], 0, []
+    for b, w in enumerate(n):
         if axis == 'i':
-            ri, rj = range(b * w, b * w + w + 1), range(J)
+            ri, rj = range(s, s + w + 1), range(J)
             head = re.sub(r'\bI\s*=\s*\d+', 'I=%d' % (w + 1), L[1])
         else:
-            ri, rj = range(I), range(b * w, b * w + w + 1)
+            ri, rj = range(I), range(s, s + w + 1)
             head = re.sub(r'\bJ\s*=\s*\d+', 'J=%d' % (w + 1), L[1])
+        s += w
+        sizes.append('%dx%dx%d' % (len(ri), len(rj), K))
         out.append(re.sub(r'T\s*=\s*\S+?,', 'T = Block%d,' % (b + 1), head, 1))
         for q in range(3):
             for k in range(K):
@@ -82,7 +96,7 @@ def mesh(src, n, dst, axis='i'):
                     for i in ri:
                         out.append(vals[q * nn + i + j * I + k * I * J])
     open(dst, 'w').write('\n'.join(out) + '\n')
-    print('[make_blocks] %s: %d blocks of %dx%dx%d nodes' % (dst, n, len(ri), len(rj), K))
+    print('[make_blocks] %s: %d blocks of %s nodes' % (dst, len(n), ' '.join(sizes) if len(set(sizes)) > 1 else sizes[0]))
 
 
 def sections(text):
@@ -111,8 +125,10 @@ def ini(src, n, dst, temps, axis='i'):
         m = re.match(r'^face([1-6])\s*=\s*(\S+)', l)
         if m:
             face[int(m.group(1))] = m.group(2)
-    periodic = [s for s, body in S if s and any(re.match(r'^type\s*=\s*periodic\b', x) for x in body)]
     lo, hi = (1, 2) if axis == 'i' else (3, 4)
+    if lo not in face or hi not in face:
+        sys.exit('[make_blocks] %s: [BCB-Block1] names no face%d or face%d' % (src, lo, hi))
+    periodic = [s for s, body in S if s and any(re.match(r'^type\s*=\s*periodic\b', x) for x in body)]
     out = []
     for s, body in S:
         # the comment and blank lines that end a section belong to the next one: written once, after the copies
@@ -123,7 +139,7 @@ def ini(src, n, dst, temps, axis='i'):
         if s == 'BCB-Block1':
             for b in range(1, n + 1):
                 out.append('[BCB-Block%d]' % b)
-                for f in range(1, 7):
+                for f in sorted(face):
                     v = face[f]
                     if (f == hi and b < n) or (f == lo and b > 1):
                         v = 'connection'
@@ -221,17 +237,25 @@ def population(src, u, dst, opt):
             A, K, nb = opt['n']
             b = 1 + c // (len(xs) // int(nb))
             t[cn] = repr(float(t[cn]) * (1.0 + A * math.sin(K * j + b)))
+        if opt['speed'] is not None:
+            A, K, nb = opt['speed']
+            if len(xs) % int(nb):
+                sys.exit('[make_blocks] %s: %d columns do not split into %d blocks' % (src, len(xs), int(nb)))
+            b = 1 + c // (len(xs) // int(nb))
+            t[cu] = repr(float(t[cu]) * (1.0 + A * math.sin(K * j + b)))
         out.append(' '.join(t))
     open(dst, 'w').write('\n'.join(out) + '\n')
-    print('[make_blocks] %s: %d parcels (%d rows, %d columns), u = %s%s%s, y %+g dy toward the nearer face, x %+g dx '
+    print('[make_blocks] %s: %d parcels (%d rows, %d columns), u = %s%s%s%s, y %+g dy toward the nearer face, x %+g dx '
           'along the motion, N %s' % (dst, len(out) - 1, len(ys), len(xs), u, ' alternate' if opt['alternate'] else '',
+                                      ' times 1 + %g sin(%g j + b), %d blocks' % tuple(opt['speed'])
+                                      if opt['speed'] is not None else '',
                                       ', v = %g toward the nearer face' % opt['v'] if opt['v'] else '', opt['dy'],
                                       opt['dx'], 'times 1 + %g sin(%g j + b), %d blocks' % tuple(opt['n'])
                                       if opt['n'] is not None else 'as src'))
 
 
 def population_options(a):
-    opt, k = {'alternate': False, 'v': 0.0, 'dy': 0.0, 'dx': 0.0, 'n': None}, 0
+    opt, k = {'alternate': False, 'v': 0.0, 'dy': 0.0, 'dx': 0.0, 'n': None, 'speed': None}, 0
     while k < len(a):
         if a[k] == '--alternate':
             opt['alternate'] = True
@@ -239,8 +263,8 @@ def population_options(a):
         elif a[k] in ('--v', '--dy', '--dx') and k + 1 < len(a):
             opt[a[k][2:]] = float(a[k + 1])
             k += 2
-        elif a[k] == '--n' and k + 1 < len(a) and len(a[k + 1].split(',')) == 3:
-            opt['n'] = [float(x) for x in a[k + 1].split(',')]
+        elif a[k] in ('--n', '--speed') and k + 1 < len(a) and len(a[k + 1].split(',')) == 3:
+            opt[a[k][2:]] = [float(x) for x in a[k + 1].split(',')]
             k += 2
         else:
             sys.exit('[make_blocks] population: option %s not understood\n%s' % (a[k], __doc__))
@@ -434,12 +458,72 @@ def tee(case, js):
     print('[make_blocks] %s: INPUT/gas-bc.txt and part-bc.txt, %d lines' % (case, len(rec)))
 
 
+def streams(src, ini, mdot):
+    L = [l.split() for l in open(src).read().split('\n') if l.strip()]
+    head, rows = L[0], L[1:]
+    need = ('x', 'y', 'z', 'u', 'v', 'w', 'T', 'd', 'N')
+    if any(k not in head for k in need) or not rows:
+        sys.exit('[make_blocks] %s: columns %s and at least one parcel expected' % (src, ' '.join(need)))
+    col = {k: [r[head.index(k)] for r in rows] for k in need}
+    n = [float(x) for x in col['N']]
+    mean = sum(n) / len(n)
+    keys = [('x', 'x'), ('y', 'y'), ('z', 'z'), ('up', 'u'), ('vp', 'v'), ('wp', 'w'), ('temp0', 'T'), ('diam', 'd')]
+    sec = ['[IGLOO-BC]'] + ['%-5s = %s' % (k, ' '.join(repr(float(x)) for x in col[c])) for k, c in keys]
+    sec.append('mdot  = %s' % ' '.join(repr(float(mdot) * x / mean) for x in n))
+    out, skip, done = [], False, False
+    for l in open(ini).read().split('\n'):
+        m = re.match(r'^\[([^\]]+)\]', l)
+        if m:
+            skip = m.group(1) == 'IGLOO-BC'
+            if skip:
+                out += sec
+                done = True
+                continue
+        if not skip:
+            out.append(l)
+    if not done:
+        out += [''] + sec
+    open(ini, 'w').write('\n'.join(out).rstrip('\n') + '\n')
+    print('[make_blocks] %s: [IGLOO-BC] %d streams from %s, mdot %g kg/s times N / mean(N)' % (ini, len(rows), src,
+                                                                                              float(mdot)))
+
+
+def rowgas(case, A, K):
+    import math
+    p = os.path.join(case, 'INPUT', 'gas-ic.tec')
+    L = open(p).read().split('\n')
+    names = re.sub(r'^\s*VARIABLES\s*=\s*', '', L[0]).replace('"', '').replace(',', ' ').split()
+    rho = [q for q, v in enumerate(names) if v.lower().startswith('rho')]
+    if not rho or not L[0].lstrip().upper().startswith('VARIABLES'):
+        sys.exit('[make_blocks] %s: no density variable (rho...) in %s' % (p, L[0]))
+    zones = [i for i, l in enumerate(L) if l.lstrip().startswith('ZONE')]
+    nodal = 3
+    for b, z in enumerate(zones, 1):
+        I, J, Kz = zone_dims(L[z])
+        if 'CELLCENTERED' not in L[z]:
+            sys.exit('[make_blocks] %s: zone %d is not cell-centred past the coordinates' % (p, b))
+        nn, nc = I * J * Kz, (I - 1) * (J - 1) * max(Kz - 1, 1)
+        at = [i for i in range(z + 1, zones[b] if b < len(zones) else len(L)) if L[i].strip()]
+        if len(at) != nodal * nn + (len(names) - nodal) * nc:
+            sys.exit('[make_blocks] %s: zone %d holds %d value lines, %d expected' % (
+                p, b, len(at), nodal * nn + (len(names) - nodal) * nc))
+        for q in rho:
+            q0 = nodal * nn + (q - nodal) * nc
+            for c in range(nc):
+                j = (c // (I - 1)) % (J - 1)
+                i = at[q0 + c]
+                L[i] = ' %.17E' % (float(L[i]) / (1.0 + A * math.sin(K * j + b)))
+    open(p, 'w').write('\n'.join(L))
+    print('[make_blocks] %s: %d zones, the densities %s of row j of zone b divided by 1 + %g sin(%g j + b)' % (
+        p, len(zones), ' '.join(names[q] for q in rho), A, K))
+
+
 def main():
     a = sys.argv[1:]
     axis = 'j' if a[-1:] == ['j'] and len(a) > 4 else 'i'
     a = a[:-1] if axis == 'j' else a
-    if a[:1] == ['mesh'] and len(a) == 4:
-        mesh(a[1], int(a[2]), a[3], axis)
+    if a[:1] == ['mesh'] and len(a) == 4 and re.match(r'^\d+(,\d+)*$', a[2]):
+        mesh(a[1], int(a[2]) if ',' not in a[2] else [int(x) for x in a[2].split(',')], a[3], axis)
     elif a[:1] == ['ini'] and len(a) in (4, 5):
         temps = a[4].split(',') if len(a) == 5 else []
         if temps and len(temps) != int(a[2]):
@@ -457,6 +541,10 @@ def main():
         disagree(a[1], a[2])
     elif a[:1] == ['tee'] and len(a) == 3 and a[2].isdigit():
         tee(a[1], int(a[2]))
+    elif a[:1] == ['streams'] and len(a) == 4:
+        streams(a[1], a[2], a[3])
+    elif a[:1] == ['rowgas'] and len(a) == 3 and len(a[2].split(',')) == 2:
+        rowgas(a[1], *[float(x) for x in a[2].split(',')])
     else:
         sys.exit(__doc__)
 

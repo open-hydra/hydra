@@ -1,0 +1,6 @@
+# mpi-steady: blocks 1 to 4 on ranks 0 0 1 1
+# new parent i0 i1 j0 j1 k0 k1 ni nj nk cells rank
+     1     1     1     5       1    20       1     1         5   20    1          100     0
+     2     2     1     5       1    20       1     1         5   20    1          100     0
+     3     3     1     5       1    20       1     1         5   20    1          100     1
+     4     4     1     5       1    20       1     1         5   20    1          100     1

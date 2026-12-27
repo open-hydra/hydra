@@ -75,6 +75,7 @@ directory.
 |---|---|---|
 | `JPL-Lagrangian-20micron`, `JPL-Eulerian-20micron`, `JPL-3solver-20micron` | the JPL nozzle, Chang et al. (`JPL_chang.dat`) | `check_jpl.sh` |
 | `JPL-3solver-hot-2micron`, `JPL-3solver-hot-20micron` | alumina freezing in the hot nozzle, ICE against IGLOO | `JPL-3solver-hot-2micron/check.sh` |
+| `JPL-Lagrangian-20micron-4blocks` | `JPL-Lagrangian-20micron` cut into four blocks, on 1, 2 and 4 ranks of an MPI build: K and the coupling steps to converge, measured (its README) | by hand (README) |
 | `evap-box` | an independent integration of the drop equations (`REFERENCE.md`) | `evap-box/check.sh` |
 | `vortex-cloud` | ICE and IGLOO standalone against the exact solution | `vortex-cloud/compare.py` |
 

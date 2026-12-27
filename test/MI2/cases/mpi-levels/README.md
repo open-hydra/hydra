@@ -1,8 +1,8 @@
 # mpi-levels
 
 MOSE alone starting on its coarse grid on MPI ranks (an MPI build of `hydra-MI2`): the run on 2 ranks, each with one
-block, must be that of one rank byte for byte, with the coupling report and without it. With ICE, grid levels on
-several ranks are refused.
+block, must be that of one rank byte for byte, with the coupling report and without it. With ICE or a steady IGLOO,
+grid levels on several ranks are refused.
 
 | | |
 |---|---|
@@ -17,6 +17,7 @@ several ranks are refused.
 |---|---|
 | run, rank, same | as `mpi-ice` (`rank_legs` of `test/MI2/checklib.sh`) on 1 and 2 ranks, with the coupling report (`rep-`, the files and parts of `rank-files.txt`) and with `[MI2-Coupling] report = false` (`norep-`, those of `rank-files-norep.txt`: no report lines) |
 | ice | with ICE (`N-coupling = 1 4`, `MOSE-iter = 0 200`, `ICE-iter = 1 0`: one ICE step, then MOSE alone on the coarse level) the run on 2 ranks is refused after MOSE's set-up (`levels > 1 with ICE or IGLOO on more than one MPI rank`), and on 1 rank it ends |
+| igloo | the same with a steady IGLOO in place of ICE (the `[ICE-*]` sections removed; `[IGLOO-BC]` two streams of the phase `part` at +10 and -10 m/s; `IGLOO-coupling = sources none`: one sweep, then MOSE alone on the coarse level): refused on 2 ranks, ends on 1 |
 
 `MI2_MPIEXEC` names the launcher (default `mpiexec`); one thread per rank unless `OMP_NUM_THREADS` is set.
 
