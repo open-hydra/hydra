@@ -51,13 +51,16 @@ from one rank's at round-off. Rank 0 writes the log of the run; the other ranks 
 included, to `MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
 
 Refused at set-up on more than one rank: MOSE's grid levels (`[MOSE-Multigrid] levels` above 1) with ICE or IGLOO.
-IGLOO's own set-up stops on more than one rank at a 103 connection between two ranks' blocks. Any partition of the
-blocks is allowed at both gas orders. IGLOO follows its boundary file and MOSE its own, on any number of ranks: where
-IGLOO's file connects a face that the gas file makes a wall, the run on ranks acts as on one rank
-(`test/MI2/cases/mpi-igloo`, measured at gas orders 2 and 1). Every rank reads `input.ini`, `filelist.txt`, the phase
-files and the coupling files at set-up, and the ranks stop when they did not all read the same file, naming it; when
-`input.ini` is read again during the run, rank 0 reads it and every rank takes its text. At an ICE restart the ranks
-read ICE's hand-off back together, or all go without it.
+IGLOO's own set-up stops on more than one rank at a 103 connection between two ranks' blocks, and at a chimera face
+(102) whose donor block another rank holds (`chimera across ranks is not supported`), not at one whose donor block the
+same rank holds. Any other partition of the blocks is allowed, at both gas orders: MOSE's partition balances the cells,
+and a block-to-rank map (`[MOSE-IO] decomposition-map`, a file of `INPUT/`; MOSE's guide) sets another, one that keeps a
+chimera face's blocks on one rank, or one that balances IGLOO's parcels, which each rank integrates in its own blocks.
+IGLOO follows its boundary file and MOSE its own, on any number of ranks: where IGLOO's file connects a face that the
+gas file makes a wall, the run on ranks acts as on one rank (`test/MI2/cases/mpi-igloo`, measured at gas orders 2 and
+1). Every rank reads `input.ini`, `filelist.txt`, the phase files and the coupling files at set-up, and the ranks stop
+when they did not all read the same file, naming it; when `input.ini` is read again during the run, rank 0 reads it and
+every rank takes its text. At an ICE restart the ranks read ICE's hand-off back together, or all go without it.
 
 #### A steady IGLOO on ranks
 
