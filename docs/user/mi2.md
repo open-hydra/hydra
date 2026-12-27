@@ -59,6 +59,43 @@ files and the coupling files at set-up, and the ranks stop when they did not all
 `input.ini` is read again during the run, rank 0 reads it and every rank takes its text. At an ICE restart the ranks
 read ICE's hand-off back together, or all go without it.
 
+#### A steady IGLOO on ranks
+
+A steady sweep integrates each parcel from its injection to its end. On ranks a rank stops a parcel where it enters a
+block of another rank and hands it over at the end of the sweep: the parcel goes on from there in the next sweep, one
+face between ranks per sweep. K, the most hand-overs of one parcel, is the lag of a ranked sweep: on a gas that does not
+change, the particle files and the sources a sweep gives are one rank's from the (K + 1)-th sweep on (the files bit for
+bit, the sources and the Eulerian field to the round-off of their sums). A parcel of an inlet starts on the rank of its
+inlet cell's block; a stream of `[IGLOO-BC]` (`x`, `y`, `z` lists) starts on rank 0, so it counts one hand-over more when
+it starts in another rank's block. On a nozzle cut along its axis into r blocks, one per rank, K is r - 1. IGLOO prints
+the hand-overs at the end of each sweep, on rank 0:
+
+```text
+ [IGLOO] block mode: parcels handed over <h> (stages <a>, events <b>, sweeps <c>)
+```
+
+`<h>` counts every hand-over since the set-up, `<c>` those of the sweeps' ends. The largest `segment <s>` of the zone
+titles of the last sweep's trajectory file (a parcel's piece after its s-th face between ranks) is C, the most faces
+between ranks one path crosses; a hand-over at time 0 opens no segment, so K is C, plus one when a stream of
+`[IGLOO-BC]` starts in another rank's block.
+
+While the gas changes from sweep to sweep the ranked sweeps lag: the part of a path beyond its j-th face between ranks
+starts from a state computed j sweeps before, on the gas of then. A ranked steady run is therefore not one rank's run
+step by step; it reaches the same converged state, and its fields equal one rank's once the gas has held for K + 1
+sweeps (after a change of the gas, C + 1 sweeps are enough: C, the most faces between ranks one path crosses, is K
+without a stream's hand-over at time 0, whose parcel goes on from its injection state). hydra switches IGLOO's Eulerian
+field on at the start of the last cycle that runs IGLOO (the moments enter the step control of IGLOO's integration):
+that cycle's first sweeps lag the same way. On ranks give the last cycle that runs IGLOO at least K + 1 coupling steps;
+a short closing cycle (`N-coupling = ... 1` with IGLOO) writes the fields of a lagging sweep. A law channel with an IGLOO
+end makes the sweeps a fixed-point iteration even on a frozen gas (the books of one sweep set IGLOO's rates in the
+next): on ranks the parcels handed over run that iteration behind by their hand-overs, and the runs meet as the books
+converge.
+
+The under-relaxation store goes with MOSE's field as on one rank: each rank keeps its blocks' cells, rank 0 gathers
+them and writes the file, and a restart reads it back on any number of ranks. IGLOO's refusals on ranks hold for a
+steady IGLOO too; its sweep also stops on more than 1023 groups in one material and on a parcel that crosses more than
+1023 faces between ranks.
+
 ---
 
 ## Run

@@ -20,6 +20,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   rank integrates the parcels in the cells of its blocks and hands a parcel on to the rank of the block it enters; each
   rank hands IGLOO the gas and the inlet records of its own blocks, and any partition of the blocks is allowed. A coupled run on ranks is not bit-identical to one rank when parcels share cells. Test cases
   `mpi-igloo`, `mpi-three` and `mpi-injection`. See [MPI ranks](docs/user/mi2.md#mpi-ranks).
+- `hydra-MI2` with `--use-mpi`: a steady IGLOO runs on the ranks too (IGLOO 2.4). A rank stops a parcel where it
+  enters another rank's block and hands it over at the end of the sweep; on a gas that does not change, the sweeps
+  equal one rank's from the (K + 1)-th on, K the most hand-overs of one parcel. IGLOO's generated mass, its law
+  channels and its births work on the blocks of each rank; the under-relaxation store is gathered on rank 0 with
+  MOSE's field and read back on any number of ranks. Give the last cycle that runs IGLOO at least K + 1 coupling steps.
+  Test cases `mpi-steady` and `mpi-births`. See [A steady IGLOO on ranks](docs/user/mi2.md#a-steady-igloo-on-ranks).
+- Tests: in an MPI build ctest registers the rank cases (label `mpi`), each leg of a case with legs as its own test,
+  with the ranks it starts as its `PROCESSORS`; `test/MI2/run.sh -l <legs>` runs some legs of a case.
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
   in which the others took mass: none, as the first are served first.
