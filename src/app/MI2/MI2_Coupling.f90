@@ -2085,6 +2085,7 @@ contains
     endif
 
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
       do i = 1, MOSE_domain%blk(b)%dim(1)
@@ -2124,10 +2125,11 @@ contains
     logical,                intent(in)    :: srcOn
     type(gen_t),            intent(out)   :: sm
     integer  :: b, g, i, j, k, c
-    real(R8) :: vol, ac(6), sr(6), pk(6), dhg
+    real(R8) :: vol, ac(6), sr(6), pk(6), dhg, q(11)
     logical  :: asRate
 
     sm%nNoState = nGenNoState
+    call Global_Sum_I( sm%nNoState )
     nGenNoState = 0
     asRate = gen(1)%asRate
     do g = 1, ngroups
@@ -2137,6 +2139,10 @@ contains
         if (gen(c)%to == g) dhg = gen(c)%dh
       enddo
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
+        q = [sm%rate, sm%amount]
+        call Chain_Take( b, q )
+        sm%rate = q(1:6); sm%amount = q(7:11)
         do k = 1, MOSE_domain%blk(b)%dim(3)
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
@@ -2167,7 +2173,11 @@ contains
             if (gen(c)%to == g) gen(c)%blk(b)%a(:,i,j,k) = 0._R8
           enddo
         enddo; enddo; enddo
+        call Chain_Pass( b, [sm%rate, sm%amount] )
       enddo
+      q = [sm%rate, sm%amount]
+      call Chain_End( q )
+      sm%rate = q(1:6); sm%amount = q(7:11)
     enddo
 
   end subroutine IGLOO_Gen_Deliver
