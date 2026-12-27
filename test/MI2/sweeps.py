@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""sweeps.py tags|depth <run> | faces <field.tec> | store <a> <b>: a steady IGLOO's sweeps in a hydra-MI2 run, from its
-run.log and OUTPUT/, the cells beside the faces between blocks of a field, and two relaxation stores.
+"""sweeps.py tags|depth <run> | faces <field.tec> | store <a> <b> | pmove <OUTPUT-A> <OUTPUT-B> <regex> <tools>: a steady
+IGLOO's sweeps in a hydra-MI2 run, from its run.log and OUTPUT/, the cells beside the faces between blocks of a field,
+two relaxation stores, and the largest move between two runs' particle files.
 
   tags  : one line per sweep that wrote its files, in order: `<ordinal> <tag>` (the line ` [IGLOO] this sweep writes its
           files, tag "<tag>"`; `-` for the untagged last sweep), its ordinal the coupling step that ran it (the count of
@@ -17,12 +18,61 @@ run.log and OUTPUT/, the cells beside the faces between blocks of a field, and t
           per block, one logical per variable, each held variable's values block by block, 'MI2RELXE'), of one layout
           (exit 1 otherwise): w the largest difference of a value over the largest magnitude of its variable in <a>,
           n_b the values of block b other than 0 in <a>.
+  pmove : PMOVE <m> <file> <column>: over the particle files of <OUTPUT-A> whose names match <regex> (re.search) and
+          the files of those names in <OUTPUT-B>, read and keyed by IGLOO's own tool (<tools>/rank_compare.py, its
+          rows keyed by parcel), the largest |a - b| / S of a float column, S the largest finite |value| of that column
+          over both files (the scale of IGLOO's --tol); m = inf when the keys, the row counts, an integer or a
+          non-finite value differ, or a file is missing; 0 when every value is equal. --tol 10 m then holds by
+          construction: m is the move a bound is made from.
 """
 import os
 import re
 import sys
 
 mode, run = sys.argv[1:3]
+if mode == 'pmove':
+    import importlib.util
+    import math
+    a, b, rx, tools = sys.argv[2:6]
+    sys.path.insert(0, tools)
+    spec = importlib.util.spec_from_file_location('igloo_rank_compare', os.path.join(tools, 'rank_compare.py'))
+    irc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(irc)
+    names = sorted(f for f in os.listdir(a) if re.search(rx, f))
+    worst, at = (0.0, ('-', '-')) if names else (math.inf, ('no file', '-'))
+    for f in names:
+        if not os.path.isfile(os.path.join(b, f)):
+            worst, at = math.inf, (f, 'missing')
+            break
+        ua, ub = irc.units_of(os.path.join(a, f), f), irc.units_of(os.path.join(b, f), f)
+        if [k for k, _ in ua] != [k for k, _ in ub] or any(len(x) != len(y) for (_, x), (_, y) in zip(ua, ub)):
+            worst, at = math.inf, (f, 'keys')
+            break
+        S = {}
+        for u in (ua, ub):
+            for _, rows in u:
+                for r in rows:
+                    for c, v in r.items():
+                        if isinstance(v, float) and math.isfinite(v):
+                            S[c] = max(S.get(c, 0.0), abs(v))
+        for (_, ra), (_, rb) in zip(ua, ub):
+            for x, y in zip(ra, rb):
+                if set(x) != set(y):
+                    worst, at = math.inf, (f, 'columns')
+                for c in x:
+                    va, vb = x[c], y.get(c)
+                    if c in irc.INTCOLS or isinstance(va, int) or isinstance(vb, int):
+                        m = 0.0 if va == vb and type(va) is type(vb) else math.inf
+                    elif va == vb or irc.bits(va) == irc.bits(vb):
+                        m = 0.0
+                    elif not (math.isfinite(va) and math.isfinite(vb)) or S.get(c, 0.0) == 0.0:
+                        m = math.inf
+                    else:
+                        m = abs(va - vb) / S[c]
+                    if m > worst:
+                        worst, at = m, (f, c)
+    print('PMOVE %.6e %s %s' % (worst, at[0], at[1]))
+    sys.exit(0)
 if mode == 'store':
     import struct
 

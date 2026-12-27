@@ -121,30 +121,20 @@ want() {  # want <run> <file>: the files of OUTPUT/ but IGLOO's particle files, 
 }
 on() { case "$LEGS" in *",$1,"*) return 0;; esac; return 1; }
 # a floor run moves a resolved column of IGLOO's grid files and of the report by at most RES of its scale
-# (rank_compare.py --resolved): on the gas MOSE moved, a twin flips accepts and rejects of IGLOO's adaptive steps,
-# which moved them by up to 5.2e-6 of their scale in the steady leg (the default 1e-8 is MOSE's and ICE's)
-RES=1e-5
+# (rank_compare.py --resolved): on the gas MOSE moved, a twin flips accepts and rejects of IGLOO's adaptive steps; one
+# column moves by more, the parcels' number density of material 1's Eulerian field (5.138e-6 of its scale), which
+# roundoff.txt gives its own bound of 1e-5 (the default 1e-8 is MOSE's and ICE's)
+RES=1e-6
 # the 7th sweep's particle files: the channels' books, a fixed-point iteration over the sweeps (a sweep's books set the
 # rates of the next), contract on the frozen gas (x1's moved mass on one rank: its change from the books of sweep 3 to
 # those of sweep 4 is 9.3e-5 of its change from sweep 2 to 3), and a rank's streams handed over at time 0 run one
 # iteration behind: at the 7th sweep the runs part by far less than TOL7
 TOL7=1e-10
-# half decades from 1e-12: the values pfloor tries
-LADDER="1e-12 3.162e-12 1e-11 3.162e-11 1e-10 3.162e-10 1e-9 3.162e-9 1e-8 3.162e-8 1e-7 3.162e-7 1e-6 3.162e-6 1e-5
-3.162e-5 1e-4"
 pfiles() { echo "-(trajectories|outloc|scatter|snapshot)-[A-Za-z0-9()]+$([ "$1" = - ] || echo "$1")\\.dat\$"; }
-# pfloor <one> <twin,twin,...> <tag>: the smallest value of LADDER under which IGLOO's rule (--tol) holds every twin's
-# particle files of the sweep of that tag against the one-rank run's ('' when none)
-pfloor() {
-  local one=$1 tw=$2 n=$3 i=1 x
-  set -- $LADDER
-  for x in ${tw//,/ }; do
-    while [ $i -le $# ]; do
-      python3 "$IGLOO_RC" "$one/OUTPUT" "$x/OUTPUT" --files "$(pfiles "$n")" --tol "${!i}" > /dev/null && break
-      i=$((i + 1))
-    done
-  done
-  [ $i -le $# ] && echo "${!i}"
+# pmove <one> <run> <tag>: the largest move of <run>'s particle files of the sweep of that tag against <one>'s,
+# |a - b| over the column's scale, the scale of IGLOO's --tol (test/MI2/sweeps.py pmove; inf when the keys differ)
+pmove() {
+  python3 "$M2/sweeps.py" pmove "$1/OUTPUT" "$2/OUTPUT" "$(pfiles "$3")" "$(dirname "$IGLOO_RC")" | awk '/^PMOVE/ {print $2}'
 }
 if on births; then
   for r in 1 2 4; do
@@ -197,8 +187,7 @@ if on steady; then
       '$(pfiles "${n7:--}")' --tol $TOL7"
     echo "      measured, not gated: steady r$r's particle files of the 7th sweep bit for bit: $(python3 "$IGLOO_RC" \
 "$run/steady-r1/OUTPUT" "$run/steady-r$r/OUTPUT" --files "$(pfiles "${n7:--}")" > /dev/null && echo yes || echo no); \
-of the last ($n): within $(pfloor "$run/steady-r1" "$run/steady-r$r" "${n:--}" | sed 's/^$/none of the half decades \
-to 1e-4/') (a column of round-off, the z velocity, defeats a scale per column)"
+of the last ($n): the largest move $(pmove "$run/steady-r1" "$run/steady-r$r" "${n:--}")"
   done
 fi
 finish

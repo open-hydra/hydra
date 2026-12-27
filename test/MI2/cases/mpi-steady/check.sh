@@ -49,8 +49,9 @@
 #           bit), the C-th sweep of the cycle that switches the Eulerian field on (sw's second) too, and the C-th sweep
 #           of a cycle after MOSE moved the gas (hold's last) differs beyond 10 FP; the first K sweeps of any other
 #           cycle (none here) are printed, equal or not, and not judged;
-#  floorp : after MOSE iterated (hold), FP > 0: the smallest of the half decades from 1e-12 under which IGLOO's rule
-#           holds the three twins' particle files of those sweeps against the one-rank run's;
+#  floorp : after MOSE iterated (hold), FP > 0: the largest move of the three twins' particle files of those sweeps
+#           against the one-rank run's, |a - b| over the column's scale (the scale of IGLOO's --tol; sweeps.py pmove),
+#           at most 1e-4;
 #  same   : from the sweep after the lag on, IGLOO's particle files equal one rank's by IGLOO's rule
 #           (tests/tools/rank_compare.py: rows keyed by parcel ID; segments joined): bit for bit while MOSE has not
 #           iterated, within 10 FP of each column's scale after (hold's last cycle);
@@ -118,24 +119,20 @@ tags() { python3 "$M2/sweeps.py" tags "$1"; }
 # a twin flips accepts and rejects of IGLOO's adaptive steps, which moved its sources and its Eulerian field by up to
 # 2.7e-8 of their scale on this deck (the default 1e-8 is MOSE's and ICE's)
 RES=1e-6
-# half decades from 1e-12: the values pfloor tries
-LADDER="1e-12 3.162e-12 1e-11 3.162e-11 1e-10 3.162e-10 1e-9 3.162e-9 1e-8 3.162e-8 1e-7 3.162e-7 1e-6 3.162e-6 1e-5
-3.162e-5 1e-4"
-# pfloor <one> <twin,twin,...> <first step>: the smallest value of LADDER under which IGLOO's rule (--tol) holds every
-# twin's particle files of the sweeps written from that coupling step on against the one-rank run's ('' when none)
+# pfloor <one> <twin,twin,...> <first step>: FP, the largest move of a twin's particle files against the one-rank run's
+# over the sweeps written from that coupling step on (test/MI2/sweeps.py pmove: |a - b| over the column's scale, the
+# scale of IGLOO's --tol); '' when the keys differ or the move exceeds 1e-4 (the paths apart: no bound then)
 pfloor() {
-  local one=$1 tw=$2 s0=$3 i=1 s n x
-  set -- $LADDER
+  local one=$1 tw=$2 s0=$3 s n x m M=0
   for x in ${tw//,/ }; do
     while read -r s n; do
       [ "$s" -ge "$s0" ] || continue
-      while [ $i -le $# ]; do
-        python3 "$IGLOO_RC" "$one/OUTPUT" "$x/OUTPUT" --files "$(pfiles "$n")" --tol "${!i}" > /dev/null && break
-        i=$((i + 1))
-      done
+      m=$(python3 "$M2/sweeps.py" pmove "$one/OUTPUT" "$x/OUTPUT" "$(pfiles "$n")" "$(dirname "$IGLOO_RC")" |
+          awk '/^PMOVE/ {print $2}')
+      M=$(awk -v a="$M" -v b="${m:-inf}" 'BEGIN {print (a == "inf" ? a : (b == "inf" || b + 0 > a + 0 ? b : a))}')
     done <<< "$(tags "$one")"
   done
-  [ $i -le $# ] && echo "${!i}"
+  awk -v m="$M" 'BEGIN {exit !(m != "inf" && m + 0 <= 1e-4)}' && echo "$M"
 }
 pfiles() { echo "-(trajectories|outloc|scatter)-[A-Za-z0-9]+$([ "$1" = - ] || echo "$1")\\.dat\$"; }
 # legs <label> <order> <knob> <N-coupling> <MOSE-iter> <IGLOO-coupling> [ranks...]: one rank, its floor (three
@@ -169,7 +166,7 @@ legs() {
   if [ "$mf" -lt 1000000000 ]; then
     tol=$(pfloor "$run/$L-r1" "$floors" "$mf")
     expect "floorp $L: IGLOO's particle files of the sweeps from coupling step $mf on, the three twins against the \
-one-rank run: within ${tol:-none} (FP, the first of the half decades from 1e-12 that holds them all)" eval "[ -n '$tol' ]"
+one-rank run: the largest move ${tol:-above 1e-4} (FP)" eval "[ -n '$tol' ]"
     tol=$(awk -v f="${tol:-0}" 'BEGIN {printf "%.3e", 10 * f}')  # no FP: 0, the particle files bit for bit
   fi
   for r in "$@"; do
@@ -298,11 +295,11 @@ conv() {
   floors="$run/$L-r1p$k,$run/$L-r1p$((2 * k)),$run/$L-r1p$((3 * k))"
   expect "floor  $L: [MOSE-Numerics] cfl + $k, $((2 * k)), $((3 * k)) ulps reach a resolved output (F = $F)" \
     awk -v f="$F" 'BEGIN {exit !(f + 0 > 0)}'
-  # FP measured, not claimed: MOSE's 2000 iterations leave the twins' paths apart by more than every half decade in
-  # some column; with no FP, same asks the particle files bit for bit (tol 0)
+  # FP measured, not claimed: MOSE's 2000 iterations can leave the twins' paths apart by more than 1e-4 in some column;
+  # with no FP, same asks the particle files bit for bit (tol 0)
   tol=$(pfloor "$run/$L-r1" "$floors" $c)
   echo "      measured: $L's particle files of the sweeps from coupling step $c on, the three twins against the one-rank \
-run, within ${tol:-none of the half decades from 1e-12 to 1e-4} (FP)"
+run, the largest move ${tol:-above 1e-4: none} (FP)"
   tol=$(awk -v f="${tol:-0}" 'BEGIN {printf "%.3e", 10 * f}')  # no FP: 0, the particle files bit for bit
   t=$(tags "$run/$L-r1")
   for r in 2 4; do

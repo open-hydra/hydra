@@ -43,7 +43,11 @@ another by 0.17; six runs give the largest e of three; the runs on ranks move th
 --roundoff LIST --leg NAME (required with --floor): the closed list of the columns that may hold round-off in leg NAME
 (read_roundoff gives the format; the case's roundoff.txt). A round-off column the list does not name fails, and so does
 a column whose floor sets its bound with that ratio above 10 (or a floor run that leaves it unmoved) where the list does
-not allow a spread: each needs its line and its reason. A LIST line counts the columns named and found.
+not allow a spread: each needs its line and its reason. A line `resolved R` instead gives one resolved column its own
+bound: a floor run may move it by up to R of its scale (above --resolved), its bound is tol times its own floor
+difference, it does not enter F, and it fails above R (mpi-births: the parcels' number density of IGLOO's Eulerian
+field, which a twin's flipped adaptive steps move by 5.138e-6 of its scale, against 1e-6 for every other column). A LIST
+line counts the columns named and found.
 --measure: judge nothing, print the floor of the pair <run-A>, <run-B> instead: F over the resolved columns (the worst
 line) and a ROUNDOFF line with the count of round-off columns.
 
@@ -158,31 +162,42 @@ def colname(key):
 
 
 def read_roundoff(path, leg):
-    """The columns that may hold round-off in leg `leg`: {(part, column): spread allowed}. A line of the list is
-    <legs> | <part> | <column> | spread or - | <reason>: legs a comma-separated list or *, part an OUTPUT/ file (a shell
-    pattern with * and ? names every file it matches) or a part of run.log ([MI2-report], [balances], [counts];
-    injection.py: report, population or a record file), column as
-    colname gives it; spread: the largest over the smallest floor difference may exceed 10 there; the reason, one line,
-    is required. Lines starting with # are comments."""
+    """The columns that may hold round-off in leg `leg`: {(part, column): (spread allowed, own bound or None)}. A line
+    of the list is <legs> | <part> | <column> | <mode> | <reason>: legs a comma-separated list or *, part an OUTPUT/ file
+    (a shell pattern with * and ? names every file it matches) or a part of run.log ([MI2-report], [balances], [counts];
+    injection.py: report, population or a record file), column as colname gives it; mode `-`, `spread` (the largest
+    over the smallest floor difference may exceed 10 there) or `resolved R[ spread]`: a resolved column a floor run
+    moves by more than the leg's --resolved, at most R of its scale (RESOLVED < R < ROUNDOFF), its bound tol times its
+    own floor difference and F left to the other resolved columns; the reason, one line, is required. Lines starting
+    with # are comments."""
     out = {}
     for n, line in enumerate(open(path), 1):
         if not line.strip() or line.lstrip().startswith('#'):
             continue
         f = [x.strip() for x in line.rstrip('\n').split('|')]
-        if len(f) != 5 or not f[0] or not f[1] or not f[2] or f[3] not in ('spread', '-') or not f[4]:
-            sys.exit('%s:%d: <legs> | <part> | <column> | spread or - | <reason> expected' % (path, n))
+        m = re.match(r'^resolved\s+(\S+)(\s+spread)?$', f[3]) if len(f) == 5 else None
+        own = None
+        if m:
+            try:
+                own = float(m.group(1))
+            except ValueError:
+                own = -1.0
+        if len(f) != 5 or not f[0] or not f[1] or not f[2] or not f[4] or \
+                (f[3] not in ('spread', '-') and not (own is not None and 0.0 < own < ROUNDOFF)):
+            sys.exit('%s:%d: <legs> | <part> | <column> | spread, - or resolved R[ spread] (0 < R < %g) | <reason> '
+                     'expected' % (path, n, ROUNDOFF))
         if leg in [x.strip() for x in f[0].split(',')] or f[0] == '*':
-            out[(f[1], f[2])] = f[3] == 'spread'
+            out[(f[1], f[2])] = (f[3] == 'spread' or bool(m and m.group(2)), own)
     return out
 
 
 def listed_get(listed, part, col):
-    """(named, spread allowed) of a column in the list read_roundoff gives: its part the file's name, or a pattern that
-    matches it."""
-    for (p, c), s in listed.items():
+    """(named, spread allowed, own bound or None) of a column in the list read_roundoff gives: its part the file's name,
+    or a pattern that matches it."""
+    for (p, c), (s, own) in listed.items():
         if c == col and (p == part or fnmatch.fnmatchcase(part, p)):
-            return True, s
-    return False, False
+            return True, s, own
+    return False, False, None
 
 
 def ulp(x):
@@ -292,7 +307,7 @@ def bounds(c, S, K, F, fl, cls):
     """The bounds of a column of scale S: (column rule, leg rule). Column: K max(D, ULPS ulp(S)), D its largest floor
     difference; leg: K D in a round-off column, K F S in a resolved one."""
     D = fl.get(c, (0.0, 0.0, 0.0))[1]
-    return K * max(D, ULPS * ulp(S)), (K * D if cls.get(c) == 'roundoff' else K * F * S)
+    return K * max(D, ULPS * ulp(S)), (K * D if cls.get(c) in ('roundoff', 'own') else K * F * S)
 
 
 def draw_spread(fl, cls, where, rule):
@@ -301,7 +316,7 @@ def draw_spread(fl, cls, where, rule):
     floor runs: (worst finite spread, where, the count above 10, the count a floor run leaves unmoved, the count, the
     columns above 10 or left unmoved by a floor run with their spread)."""
     if rule == 'leg':
-        cols = [c for c, v in cls.items() if v == 'roundoff'] + ([where] if where is not None else [])
+        cols = [c for c, v in cls.items() if v in ('roundoff', 'own')] + ([where] if where is not None else [])
     else:
         cols = [c for c, (S, D, _) in fl.items() if D > ULPS * ulp(S) and cls.get(c) != 'ambiguous']
     worst, at, n10, n0, wide = 0.0, None, 0, 0, []
@@ -491,8 +506,25 @@ def main():
             print('FAIL  the floor: %s' % x)
         bad += len(problems)
         F, fwhere, cls = classify(fl)
-        # a column the leg's list names, moved by more than RESOLVED, holds round-off
+        # a column the leg's list names, moved by more than RESOLVED, holds round-off; one it names with its own bound R
+        # is resolved under R (bound tol times its own floor difference) and fails above R, whatever its class
         listed = read_roundoff(rlist, leg)
+        for (p, cn), (_, own) in sorted(listed.items(), key=str):
+            if own is not None and own <= RESOLVED:
+                print('FAIL  the list: %s | %s: its own bound %g is not above the leg\'s %g' % (p, cn, own, RESOLVED))
+                bad += 1
+        for c in sorted((c for c, v in cls.items() if v != 'resolved' and listed_get(listed, c[0], colname(c[1]))[2]
+                         is not None), key=str):
+            own, r = listed_get(listed, c[0], colname(c[1]))[2], fl[c][1] / fl[c][0]
+            if r <= own:
+                cls[c] = 'own'
+                print('OWN   %s %s moves by %.3e of its scale, within the %g the list of leg %s gives it: bound %g times '
+                      'its own floor difference' % (c[0], c[1], r, own, leg, tol))
+            else:
+                cls[c] = 'over'
+                print('FAIL  the floor: %s %s moves by %.3e of its scale, above the %g the list of leg %s gives it'
+                      % (c[0], c[1], r, own, leg))
+                bad += 1
         for c in sorted((c for c, v in cls.items() if v == 'ambiguous' and listed_get(listed, c[0], colname(c[1]))[0]),
                         key=str):
             cls[c] = 'roundoff'
