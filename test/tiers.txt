@@ -12,6 +12,10 @@
 # scratch on a local disk, the host at a load of about 4 on its 24 cores.
 # pyrolysis-wall-inlet on sprop2 (ifx 2023.1, RELEASE), 2026-12-17, one run of its three legs at a load of about 67 on
 # 48 cores.
+# The rank cases (an MPI build: gfortran 12.2, Open MPI 4.1.4, Release; one thread per rank), 2026-12-27: two runs of
+# ctest -L mpi -j 16 on 16 cores of shared nodes (load 54 and 52 of 80 at their start) and, but for the legs of
+# mpi-steady and mpi-births, each case's check run beside three others on 16 cores; the tier the slowest of these
+# timings gives, the seconds where every one of them gives the same one digit, '-' where they do not.
 # fpe: its -fpe0 build (about 90 s) and one run. The validation scripts set their own threads (jpl: three runs of 8
 # at once); evap-box and the hot nozzle at one thread.
 MI2.igloo-evap                 medium 11.5
@@ -54,6 +58,31 @@ MI2.relax-restart              medium 8.6
 MI2.output-cadence             medium 45.3
 MI2.igloo-outputs              medium 8.4
 MI2.igloo-injection            medium 5.3
+# the rank cases (an MPI build only; seconds of the whole test, its ranks at one thread each)
+MI2.mpi-ice                    medium 10
+MI2.mpi-shared                 medium -
+MI2.mpi-channel                medium -
+MI2.mpi-levels                 medium -
+MI2.mpi-stops                  medium 30
+MI2.mpi-igloo                  heavy  -
+MI2.mpi-three                  medium 60
+MI2.mpi-injection.train        heavy  -
+MI2.mpi-injection.slip         heavy  -
+MI2.mpi-injection.zero         light  -
+MI2.mpi-injection.across       heavy  100
+MI2.mpi-injection.curve        medium -
+MI2.mpi-injection.atrain       medium -
+MI2.mpi-steady.o1              heavy  -
+MI2.mpi-steady.o2              heavy  400
+MI2.mpi-steady.eu2             heavy  400
+MI2.mpi-steady.sw              heavy  600
+MI2.mpi-steady.hold            heavy  500
+MI2.mpi-steady.cs2             heavy  200
+MI2.mpi-steady.ce2             heavy  200
+MI2.mpi-steady.relax           heavy  -
+MI2.mpi-births.births          medium -
+MI2.mpi-births.gen             medium -
+MI2.mpi-births.steady          medium 60
 MI2.fpe                        heavy  160
 MI2.validation.jpl             heavy  583
 MI2.validation.evap-box        heavy  633

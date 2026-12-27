@@ -23,7 +23,10 @@ own pace (2154 releases and 1130 exits on one rank, measured); its parcels slow 
 so its crossings have no closed form: `injection.py crossings` counts them from the records (4990 on one rank,
 measured).
 
-## Claims (`check.sh <run-dir> <exe>`)
+## Claims (`check.sh <run-dir> <exe> [legs]`)
+
+The legs, each independent of the others (the third argument, a comma-separated list; default all): `train` (the train
+and its restart), `slip`, `zero`, `across` (the y cut and its restarts), `curve`, `atrain` (the train on the y cut).
 
 | claim | what |
 |---|---|

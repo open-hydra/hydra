@@ -5,8 +5,9 @@
 header and prints one PASS/FAIL line per claim. `validation/` holds the cases compared against references.
 
 ```bash
-test/MI2/run.sh [-x exe] [-s scratch] [-t threads] [case ...]   # all of cases/ but fpe
+test/MI2/run.sh [-x exe] [-s scratch] [-t threads] [case ...]   # all of cases/ but fpe and the rank cases
 test/MI2/run.sh fpe                                              # builds an -fpe0 binary first (FPE_EXE: use one)
+test/MI2/run.sh [-l legs] mpi-<case>                             # a rank case (an MPI build), or some of its legs
 ```
 
 The executable defaults to `bin/hydra_MI2`, the scratch directory to `/tmp/mi2-tests-$USER`; the scratch directory must
@@ -68,6 +69,26 @@ from other cases with the helpers of `checklib.sh`. A channel case is judged
 against its base's run (with the channel minus without), so the base runs first. The checks share the readers of
 `mi2check.py`. ATLAS writes the inputs: `regen_case.sh` regenerates them; `run_case.sh` runs one case in a scratch
 directory.
+
+## The rank cases (an MPI build)
+
+Each `mpi-*` case runs its decks on several MPI ranks and compares them with one rank (`MI2_MPIEXEC` names the
+launcher, `IGLOO_TOOLS` IGLOO's `tests/tools`). In an MPI build ctest registers them with label `mpi`, a case with legs
+as one test per leg (`MI2.mpi-steady.hold`), so that legs run side by side; each test's `PROCESSORS` are the most ranks
+it starts at once (`ctest -j <cores>` keeps to them).
+
+| Case | Legs | Judged |
+|---|---|---|
+| `mpi-ice` | | MOSE and ICE on 1, 2, 4 and 5 ranks: every output byte for byte |
+| `mpi-shared` | | MOSE and ICE sharing each time step, as `mpi-ice` |
+| `mpi-channel` | | a law channel on ranks, its limit and shortfall, byte for byte |
+| `mpi-levels` | | MOSE alone on its coarse grid on 2 ranks byte for byte; grid levels with ICE or a steady IGLOO refused on ranks |
+| `mpi-stops` | | the refusals and stops every rank takes together, and the files they read together |
+| `mpi-igloo` | | a time-accurate IGLOO on 1, 2, 4 and 5 ranks: its parcels handed between ranks, the fields under the round-off floor |
+| `mpi-three` | | MOSE, ICE and a time-accurate IGLOO sharing each step on 1, 2 and 4 ranks |
+| `mpi-injection` | `train`, `slip`, `zero`, `across`, `curve`, `atrain` | a time-accurate IGLOO's inlet faces on ranks: release times, IDs, books, restarts |
+| `mpi-steady` | `o1`, `o2`, `eu2`, `sw`, `hold`, `cs2`, `ce2`, `relax` | a steady IGLOO on 1, 2 and 4 ranks: its lag K against the closed form, the sweeps after it against one rank, gas orders 1 and 2, the Eulerian coupling, the last cycle, a channel, the relaxation store |
+| `mpi-births` | `births`, `gen`, `steady` | births into IGLOO in passes, IGLOO's generated mass and law channels on ranks |
 
 ## validation/
 
