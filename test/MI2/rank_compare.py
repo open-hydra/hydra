@@ -25,9 +25,18 @@ whose D exceeds ROUNDOFF = 1e-3 of S in any run holds round-off (the y momentum 
 on an isothermal box: a change of the step at 1e-16 moves it by its whole size, where a resolved value moves by 1e-15 to
 1e-10); one whose D is at most RESOLVED = 1e-8 of S is resolved (--resolved R sets it, R below ROUNDOFF: a steady
 IGLOO's adaptive steps, whose accept or reject a change of a few ulps can flip, move its fields by more); one in
-between is neither and fails, unless the leg's list (--roundoff) names it: it then holds round-off. F is the largest
-D / S of the resolved columns. Then, against <run-B>, with K = tol, the bound of a value is (--rule):
-  leg (the default): K D in a round-off column, K F S in a resolved one;
+between is neither and fails, unless the leg's list (--roundoff) names it: it then holds round-off. F_p is the largest
+D / S of the resolved columns of part p: the solver prefix of an OUTPUT/ file's name (gas, partE, partL, part), or
+run.log for the report, the counts and the balances; so a leg whose IGLOO moves at 1e-6 in a twin bounds MOSE's
+columns by MOSE's own floor (a gas density raised by 1.5e-7 in one block of a kept run passed at 0.015 of one F for all
+parts and fails at 1.40 of the gas part's). The PARTS line prints each F_p; the spread rule below reads the column
+of the largest F only, and each other part's F column prints its spread (SPREAD, not judged: a small largest draw
+there makes that part's bound tighter). A part whose twins move no resolved column has F_p = 0: its resolved
+columns must then be equal on ranks, as IGLOO's grid files of sweeps on a frozen gas are (each cell's value from the
+parcels of its own block; no sum over ranks lands in them); the sums over ranks sit in run.log, whose part keeps F > 0
+where the twins move it. Then, against <run-B>, with K = tol, the
+bound of a value is (--rule):
+  leg (the default): K D in a round-off column, K F_p S in a resolved one of part p;
   column: K max(D, ULPS ulp(S)), ULPS = 4, in every column.
 The leg rule is the default because the column rule fails on correct code: the mass of IGLOO's parcels in flight
 (igloo-parcels, positions 2 and 7) does not move under a change of the step (no parcel changes mass, none leaves the
@@ -292,31 +301,46 @@ def floor_of(draws):
     return fl, bad
 
 
+def part_of(name):
+    """The part a column's floor is taken over: the solver prefix of an OUTPUT/ file's name (gas, partE, partL, part:
+    the letters before its first '-'), run.log for the report, the counts and the balances."""
+    if name.startswith('['):
+        return 'run.log'
+    m = re.match(r'^([A-Za-z]+)', name)
+    return m.group(1) if m else name
+
+
 def classify(fl):
-    """(F, where, {column: 'resolved' | 'roundoff' | 'ambiguous'}): F the largest D/S of the resolved columns."""
-    F, where, cls = 0.0, None, {}
-    for c, (S, D, _) in fl.items():
+    """(F, where, {column: 'resolved' | 'roundoff' | 'ambiguous'}, {part: (F_p, where_p)}): F the largest D/S of the
+    resolved columns, F_p that of the resolved columns of part p (part_of)."""
+    F, where, cls, Fp = 0.0, None, {}, {}
+    for c, (S, D, _) in sorted(fl.items(), key=str):
         r = D / S if S > 0 else 0.0
         cls[c] = 'roundoff' if r > ROUNDOFF else 'ambiguous' if r > RESOLVED else 'resolved'
-        if cls[c] == 'resolved' and r > F:
-            F, where = r, c
-    return F, where, cls
+        if cls[c] == 'resolved':
+            if r > F:
+                F, where = r, c
+            p = part_of(c[0])
+            if p not in Fp or r > Fp[p][0]:
+                Fp[p] = (r, c)
+    return F, where, cls, Fp
 
 
-def bounds(c, S, K, F, fl, cls):
+def bounds(c, S, K, Fp, fl, cls):
     """The bounds of a column of scale S: (column rule, leg rule). Column: K max(D, ULPS ulp(S)), D its largest floor
-    difference; leg: K D in a round-off column, K F S in a resolved one."""
+    difference; leg: K D in a round-off column, K F_p S in a resolved one, F_p the floor of its part (part_of)."""
     D = fl.get(c, (0.0, 0.0, 0.0))[1]
-    return K * max(D, ULPS * ulp(S)), (K * D if cls.get(c) in ('roundoff', 'own') else K * F * S)
+    return K * max(D, ULPS * ulp(S)), (K * D if cls.get(c) in ('roundoff', 'own') else
+                                       K * Fp.get(part_of(c[0]), (0.0, None))[0] * S)
 
 
 def draw_spread(fl, cls, where, rule):
-    """Over the columns whose floor difference sets their bound under the rule (leg: the column of F and the round-off
-    columns; column: those whose D exceeds ULPS ulp of their scale), the largest over the smallest difference over the
+    """Over the columns whose floor difference sets their bound under the rule (leg: the column of the largest F,
+    where, and the round-off columns; column: those whose D exceeds ULPS ulp of their scale), the largest over the smallest difference over the
     floor runs: (worst finite spread, where, the count above 10, the count a floor run leaves unmoved, the count, the
     columns above 10 or left unmoved by a floor run with their spread)."""
     if rule == 'leg':
-        cols = [c for c, v in cls.items() if v in ('roundoff', 'own')] + ([where] if where is not None else [])
+        cols = [c for c, v in cls.items() if v in ('roundoff', 'own')] + [w for w in where if w is not None]
     else:
         cols = [c for c, (S, D, _) in fl.items() if D > ULPS * ulp(S) and cls.get(c) != 'ambiguous']
     worst, at, n10, n0, wide = 0.0, None, 0, 0, []
@@ -334,7 +358,7 @@ def draw_spread(fl, cls, where, rule):
     return worst, at, n10, n0, len(cols), wide
 
 
-def judge(name, la, lb, K, F, fl, cls, rule):
+def judge(name, la, lb, K, Fp, fl, cls, rule):
     """Under a floor: None when the texts differ; else (worst e over the bound of the rule, its column, worst under the
     other rule, the values that pass by the last printed digit alone, round-off columns of the file, non-finite places)."""
     r = stats(la, lb)
@@ -343,7 +367,7 @@ def judge(name, la, lb, K, F, fl, cls, rule):
     st, nonfinite = r
     worst, at, digit = {'column': 0.0, 'leg': 0.0}, '-', 0
     for key, (S, e, pairs) in st.items():
-        b = dict(zip(('column', 'leg'), bounds((name, key), S, K, F, fl, cls)))
+        b = dict(zip(('column', 'leg'), bounds((name, key), S, K, Fp, fl, cls)))
         for d, u in pairs:
             for rl in worst:
                 x = 0.0 if d - u <= 0 else (d - u) / b[rl] if b[rl] > 0 else INF
@@ -488,7 +512,7 @@ def main():
     fa, fb = [f for f in fa_all if keep(f)], [f for f in fb_all if keep(f)]
     bad, worst, where = 0, 0.0, '-'
     logs = (('[MI2-report]', report_lines), ('[counts]', count_lines), ('[balances]', balance_lines))
-    F, fl, cls = 0.0, {}, {}
+    F, fl, cls, Fp = 0.0, {}, {}, {}
     if flo is not None:
         draws = []
         for P in flo.split(','):
@@ -505,7 +529,7 @@ def main():
         for x in problems:
             print('FAIL  the floor: %s' % x)
         bad += len(problems)
-        F, fwhere, cls = classify(fl)
+        F, fwhere, cls, Fp = classify(fl)
         # a column the leg's list names, moved by more than RESOLVED, holds round-off; one it names with its own bound R
         # is resolved under R (bound tol times its own floor difference) and fails above R, whatever its class
         listed = read_roundoff(rlist, leg)
@@ -539,7 +563,16 @@ def main():
         nr = sum(1 for v in cls.values() if v == 'roundoff')
         print('FLOOR %d runs; F %.3e at %s; %d round-off columns, %d resolved; rule %s, factor %g'
               % (len(draws), F, '%s %s' % fwhere if fwhere else '-', nr, len(cls) - nr - len(amb), rule, tol))
-        sp, sat, n10, n0, ns, wide = draw_spread(fl, cls, fwhere, rule)
+        print('PARTS F of each part, the bound of its resolved columns: %s' % '; '.join(
+            '%s %.3e at %s %s' % (p, f, w[0], w[1]) for p, (f, w) in sorted(Fp.items())))
+        sp, sat, n10, n0, ns, wide = draw_spread(fl, cls, [fwhere], rule)
+        # each part's F column, measured and printed: a small largest draw there tightens that part's bound
+        for p, (f, w) in sorted(Fp.items()):
+            if w is None or f <= 0 or w == fwhere:
+                continue
+            S, D, dmin = fl[w]
+            print('SPREAD part %s: its F column %s %s, largest/smallest floor difference %s (not judged)'
+                  % (p, w[0], w[1], 'inf' if dmin <= 0 else '%.3g' % (D / dmin)))
         print('DRAWS largest/smallest floor difference over the %d runs, over the %d columns whose floor sets their bound '
               '(%s rule): worst %.3g at %s; %d above 10; %d left unmoved by a floor run'
               % (len(draws), ns, rule, sp, '%s %s' % sat if sat else '-', n10, n0))
@@ -588,7 +621,7 @@ def main():
                 print('PASS  %s: identical' % f)
             pairs.append((f, None, None))
             continue
-        r = None if la is None or lb is None else (judge(f, la, lb, tol, F, fl, cls, rule) if flo else ratio(la, lb))
+        r = None if la is None or lb is None else (judge(f, la, lb, tol, Fp, fl, cls, rule) if flo else ratio(la, lb))
         if r is None:
             print('FAIL  %s: differs apart from numbers (or not text)' % f)
             bad += 1
@@ -618,7 +651,7 @@ def main():
             continue
         pairs.append((name, la, lb))
         if flo:
-            r = judge(name, la, lb, tol, F, fl, cls, rule)
+            r = judge(name, la, lb, tol, Fp, fl, cls, rule)
         else:
             r = ratio(la, lb)
         if r is None:
@@ -647,7 +680,7 @@ def main():
         fl, problems = floor_of([[(n, la, lb) for n, la, lb in pairs if la is not None]])
         for x in problems:
             print('FAIL  the floor: %s' % x)
-        F, fwhere, cls = classify(fl)
+        F, fwhere, cls, _ = classify(fl)
         nr = sorted((c for c, v in cls.items() if v == 'roundoff'), key=str)
         na = sum(1 for v in cls.values() if v == 'ambiguous')
         print('ROUNDOFF %d columns, %d between the classes: %s' % (len(nr), na, ' '.join('%s%s' % c for c in nr[:8])
