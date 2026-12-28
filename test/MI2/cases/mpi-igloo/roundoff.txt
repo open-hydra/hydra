@@ -1,0 +1,9 @@
+# the columns that may hold round-off in each leg of check.sh (rank_compare.py --roundoff, --leg): <legs> | <part> |
+# <column> | spread or - | <reason>. A column the floor runs move by more than 1e-3 of its scale and this list does not
+# name fails; so does a largest over smallest floor difference above 10 where this list says -.
+# The rows move at +40 and -40 m/s along x, their numbers varied by row and block: the gas moves along y too, so no
+# momentum is zero but for round-off.
+# the closure: a difference of totals that agree to round-off, divided by one of them; at gas order 2 one floor run
+# leaves it unmoved
+o2,tee | [balances] | Rel. error #2 | spread | the closure's relative error, a ratio of two round-off values
+o1,wave | [balances] | Rel. error #2 | - | the closure's relative error, a ratio of two round-off values

@@ -362,10 +362,14 @@ contains
     character(len=:), allocatable, intent(inout) :: lost
     character(len=:), allocatable :: why
     character(len=128) :: at
-    logical  :: there
+    logical  :: there, gone
     real(R8) :: tPop
 
     inquire( file=Population_File(), exist=there )
+    ! every rank or none goes on to read_population (collective on several ranks)
+    gone = .not. there
+    call Global_Any( gone )
+    there = .not. gone
     if ( .not. there ) then
       lost = Population_File()//' is missing (MI2 writes it with every field of MOSE a restart reads once IGLOO has '// &
              'shared a step, and at the end of a run: a field written before IGLOO''s first shared step has none)'
@@ -620,6 +624,8 @@ contains
     if ( .not. (time_accurate(IGLOO) .and. iglooClock) ) return
     f = Population_File()
     call IGLOO_write_population( IGLOO, f//'.part', run_time(IGLOO) )
+    ! every rank calls write_population (it gathers the parcels); rank 0 wrote the file
+    if ( .not. mpi_is_root ) return
     err = c_rename( f//'.part'//c_null_char, f//c_null_char )
     if ( err /= 0 ) then
       write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'

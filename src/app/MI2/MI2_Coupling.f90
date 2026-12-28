@@ -21,7 +21,8 @@
 !  (Fill_Finest_Grid), and that level takes what they hand the gas restricted to it: the cell kernels' rates summed over
 !  each coarse cell's sub-cells (Before_MOSE_Iteration).
 module hydraMI2_Mod_Coupling
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block, mpi_size_, Global_Max, Chain_Take, Chain_Pass, Chain_End
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block, mpi_size_, Global_Max, Global_Sum_I, Chain_Take, &
+                          Chain_Pass, Chain_End, Mesh_Carrier
   use iso_fortran_env,   only: R8 => real64
   use hydraMI2_Channels, only: channel_t
   use IGLOO_data_block,  only: obj_eulerblock
@@ -605,7 +606,7 @@ contains
   subroutine Gas_Field_For_IGLOO ( MOSE_domain, MOSE_IOfield, gas_for_igloo )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: nsc
-    use Lib_ORION_data,        only: orion_data, copyORION
+    use Lib_ORION_data,        only: orion_data
     implicit none
     type(MOSE_domain_type), intent(in)  :: MOSE_domain
     type(orion_data),       intent(in)  :: MOSE_IOfield
@@ -613,8 +614,8 @@ contains
     integer  :: b, i, j, k, v, nv
     real(R8) :: rhoi(nsc), vel(3), rho, R, gam, T, mu, kappa
 
-    ! start from MOSE's field: mesh, block names and format options
-    call copyORION ( MOSE_IOfield, gas_for_igloo )
+    ! MOSE's blocks with the mesh of every block (rank 0's: Mesh_Carrier), names and format options
+    call Mesh_Carrier ( MOSE_IOfield, gas_for_igloo )
 
     nv = nsc + 8   ! rho(1..nsc), u, v, w, T, mil, kl, gam, R
 
@@ -629,7 +630,9 @@ contains
     do b = 1, size(MOSE_domain%blk)
       if (allocated(gas_for_igloo%block(b)%vars)) deallocate(gas_for_igloo%block(b)%vars)
       allocate(gas_for_igloo%block(b)%vars(1:nv, 1:MOSE_domain%blk(b)%dim(1), 1:MOSE_domain%blk(b)%dim(2), &
-                                                 1:MOSE_domain%blk(b)%dim(3)))
+                                                 1:MOSE_domain%blk(b)%dim(3)), source=0._R8)
+      ! the gas of the blocks of another rank is zero (never NaN: a zero weight times it must stay zero)
+      if (.not. is_local_block(b)) cycle
 
       !$OMP PARALLEL DO COLLAPSE(3) DEFAULT(SHARED) PRIVATE(rhoi,vel,rho,kappa,mu,R,gam,T,i,j,k)
       do k = 1, MOSE_domain%blk(b)%dim(3)
@@ -667,10 +670,10 @@ contains
   end subroutine ICE_Gas_Carrier
 
 
-  !> Push the MOSE gas state (interior only: IGLOO rebuilds its own ghost ring in solve) into IGLOO's gasblock and
-  !  re-impose the gas inflow mass flow mdotGas [kg/s] and the gas velocity of the face uGasFace [m/s] on the inlet
-  !  faces, every sweep; mdotHanded and nHanded say how much and on how many face records. Opens its own parallel
-  !  regions.
+  !> Push the MOSE gas state of this rank's blocks (interior only: IGLOO fills its own ghost ring, across ranks too)
+  !  into IGLOO's gasblock and re-impose the gas inflow mass flow mdotGas [kg/s] and the gas velocity of the face
+  !  uGasFace [m/s] on the inlet faces, every sweep; mdotHanded and nHanded say how much and on how many face records.
+  !  Opens its own parallel regions.
   subroutine MOSExIGLOO ( MOSE_domain, IGLOO )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: nsc, gc, MOSE_phase_prefix
@@ -681,11 +684,14 @@ contains
     integer  :: b, i, j, k, f, m, n, lower, upper, nSum, noFlow, noFace
     real(R8) :: rhoi(nsc), vel(3), rho, R, gam, T, mu, kappa
     real(R8) :: mSum, mdot
+    logical  :: owned
 
     upper = 0
     mdotHanded = 0._R8
     nHanded    = 0
     do b = 1, size(MOSE_domain%blk)
+      owned = is_local_block(b)
+      if ( owned ) call Chain_Take( b, mdotHanded )
 
       associate ( gb => IGLOO%gasblock(b) )
       ! the gasblock, ghost ring included under gas-order = 2, lies within MOSE's ghosted extent
@@ -694,6 +700,7 @@ contains
         call MI2_Abort ()
       endif
 
+      if ( owned ) then
       !$OMP PARALLEL DO COLLAPSE(3) DEFAULT(SHARED) PRIVATE(rhoi,vel,rho,kappa,mu,R,gam,T,i,j,k)
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
@@ -708,6 +715,7 @@ contains
         gb%kl         (      i,j,k) = kappa
       enddo ; enddo ; enddo
       !$OMP END PARALLEL DO
+      endif
       end associate
 
       ! the gas inflow mass flow on the inlet faces (MOSE_domain%bc is flat over blocks and faces, in the order of
@@ -753,16 +761,17 @@ contains
             if (any(IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == [401, 411])) noFlow = max(noFlow, i)
             cycle
           end select
-          IGLOO%geoblock(b)%face(f)%cell(m,n)%mdotGas = mdot
+          if (owned) IGLOO%geoblock(b)%face(f)%cell(m,n)%mdotGas = mdot
           ! the gas velocity of the face, the reference of a 401/411 particle inlet (IGLOO initializePart): that of the
           ! face state MOSE's inflow flux last took (bc%u_face; 0 while MOSE holds the face closed, a slip wall). A
           ! 405-407 or 420 record has no such state (a Riemann or characteristic face): a 401/411 there is refused below
           select case (MOSE_domain%bc(i)%type)
           case (401:404, 504)              ! 504: the blowing velocity g_gsi/rho_wall along the normal, into the gas
-            IGLOO%geoblock(b)%face(f)%cell(m,n)%uGasFace = MOSE_domain%bc(i)%u_face
+            if (owned) IGLOO%geoblock(b)%face(f)%cell(m,n)%uGasFace = MOSE_domain%bc(i)%u_face
           case default
             if (any(IGLOO%geoblock(b)%face(f)%cell(m,n)%bcdef == [401, 411])) noFace = max(noFace, i)
           end select
+          if (.not. owned) cycle
           mSum = mSum + mdot
           nSum = nSum + 1
         enddo
@@ -782,8 +791,11 @@ contains
         mdotHanded = mdotHanded + mSum
         nHanded    = nHanded + nSum
       enddo
+      if ( owned ) call Chain_Pass( b, mdotHanded )
 
     enddo
+    call Chain_End( mdotHanded )
+    call Global_Sum_I( nHanded )
 
   end subroutine MOSExIGLOO
 
@@ -855,6 +867,7 @@ contains
     if (chemIGLOO%active) nCons = max(1, count([(IGLOO_Consumes(m), m = 1, size(chemIGLOO%mat))]))
 
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
 
       !$OMP DO COLLAPSE(3) PRIVATE(res,sources,datum,rhoi,rho,u,T,R,gam,kappa,mu,i,j,k,m,vE)
       do k = 1, MOSE_domain%blk(b)%dim(3)
@@ -1401,6 +1414,7 @@ contains
     integer :: b, m, i, j, k, n(3)
 
     do b = 1, size(MOSE_domain%blk)
+      if (.not. is_local_block(b)) cycle
       n = MOSE_domain%blk(b)%dim(1:3)
       if (eulerian) then
         do m = 1, nfam
@@ -1549,7 +1563,12 @@ contains
 
     if (chemIGLOO%active) allocate(h%mass(nsc), source=0._R8)
     do b = 1, size(MOSE_domain%blk)
-      if (.not. allocated(IGLOO%source(b)%sourceMom)) cycle
+      if (.not. is_local_block(b)) cycle
+      call Take_Handed( b, h )
+      if (.not. allocated(IGLOO%source(b)%sourceMom)) then
+        call Pass_Handed( b, h )
+        cycle
+      endif
       call Cells( MOSE_domain%blk(b)%dim, w )
       do k = 1, MOSE_domain%blk(b)%dim(3)
       do j = 1, MOSE_domain%blk(b)%dim(2)
@@ -1559,7 +1578,9 @@ contains
         w(1:np,i,j,k) = r(1:np)
       enddo; enddo; enddo
       call Add_Cells( h, w )
+      call Pass_Handed( b, h )
     enddo
+    call End_Handed( h )
 
   end function IGLOO_Handed
 

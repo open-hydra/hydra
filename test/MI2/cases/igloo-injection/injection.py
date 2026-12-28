@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """injection.py <mode> ...: the deck and the claims of check.sh. A check prints one PASS or FAIL line per claim.
 
-  deck <run>                 igloo-exchange's box made a channel ([igloo-injection] of <run>/input.ini): the gas
+  deck <run> [A,K]           igloo-exchange's box made a channel ([igloo-injection] of <run>/input.ini): the gas
                              uniform at u along x; gas face 1 a 403 inlet of mass flux g = rho u and the stagnation
                              temperature T0 = T + u^2/(2 cp) of the tables (constant cp: shared.py perfect-gas first),
                              face 2 a 400 outlet; IGLOO's face 1 a 401 inlet (krho, kV, kT, rp, Dirac, G = Gg g), face 2
-                             a 400 outlet
+                             a 400 outlet. With A,K the record of block b, row j (from 0) of face 1 carries the mass flux
+                             g (1 + A sin(K j + b)): each site's inflow krho (g_s + G) A_s its own
   train <run>                the releases against the rule replayed on the run's clock (cadence tau/(N+1) with tau the
                              chord ahead of the point over kV u, the own-born count <= N (never binding here: N at
                              every release), MOSE's step from the deck, the first ID 1, the parcel mass the site's
@@ -15,6 +16,10 @@
   zero <run>                 parcels-per-cell = 0, no sites: igloo-injected zero at every step, nothing in flight, no
                              release record
   slip <run>                 kV /= 1: the books of every step, releases and exits, the gas no longer uniform
+  crossings <run> [n]        the crossings of faces between blocks (cut along x) of the run's parcels, counted from its
+                             records: a released parcel's X at its release against its X at its exit or in the snapshot
+                             (each parcel moves along +x: every face between the two crossed once); printed as
+                             'CROSSINGS <count>', with n the claim that the count is n (a closed form)
   continued <one> <two>      the report lines igloo-injected and igloo-parcels of the restart's run (run2.log) are those
                              of the same steps of the run in one go; released + pending = the inflow since the first
                              run's start at every step of the restart; no release at the restart's first step
@@ -23,8 +28,36 @@
   same-tree <run> <run>      the same files in both OUTPUT/, every byte equal
   version <file> sites|plain the population file holds the sites' state (layout 3, or 4 with its injection section)
                              or nothing after the slots (layout 1, or 4 without a section)
+  twin <one> <run> <K> --floor <twin>,... --roundoff <list> --leg <name> [--rule leg|column] [--log <name>] [--pop]
+                             |  twin <one> <twin> --measure [--pop]
+                             <run> (several MPI ranks) against <one> (one rank): the release and exit records and the
+                             snapshot, rows matched by (group, ID), the IDs, none held twice, X Y Z d_p m_p of a release
+                             and an exit's bc exactly; the report's steps (t0, t1,
+                             igloo-injected, igloo-parcels), with --log those of <run>/<name> against the same last steps
+                             of <one>/<name>, or of <one>/run.log where <one> has no such file (a restart against a run
+                             in one go; the floor runs alike); with --pop the live slots of OUTPUT/part-population.bin by
+                             (group, ID), none held twice, their IDs, cells and random states exactly. Every other column against the floor
+                             of <one> and its twins (<one> with the step that binds raised by a few ulps, at least three):
+                             per column D, the largest |a - b| over the twins, and S its largest |value|; D above 1e-3 of S
+                             in any twin: round-off; at most 1e-8 of S: resolved; in between: neither, a failure. F the
+                             largest D/S of the resolved columns. Bound of a value, --rule leg (the default): K D in a
+                             round-off column, K F S in a resolved one; column: K max(D, 4 ulp of S) (it fails on correct
+                             code: IGLOO sums its parcels' totals per rank, then over the ranks, an association a change
+                             of the step does not reproduce: the parcels' energy of the report moves 69 ulp on 2 ranks,
+                             at most 6 ulp in three twins, train leg of mpi-injection). A NaN or an infinity on either
+                             side, in a twin
+                             too, fails; so does a report line with a value missing. The lines print the worst ratio
+                             under both rules and, over the columns whose floor sets their bound, the largest ratio of
+                             the largest to the smallest difference over the twins. The closed list (--roundoff, the
+                             format of rank_compare.py's read_roundoff; parts: a record file, report, population): a
+                             round-off column it does not name fails, and so does that ratio above 10 (or a twin that
+                             leaves the column unmoved) where it does not allow a spread.
+                             --measure prints F and the counts of round-off and in-between columns of <one>, <twin>
+The box may be cut into blocks along x (zones of MESH/mesh.tec in order, block 1 at the inlet, the last at the outlet)
+or along y (every block from inlet to outlet: the sites block by block).
 The files: OUTPUT/part-injection-A.bin (release record: X Y Z U V W T d_p m_p M N ID time), OUTPUT/part-outloc-A.bin
-(exit record: X Y Z T |u_p| alpha M Af ID time bc d_p), binary ([IGLOO-IO] particle-format = binary): the columns
+(exit record: X Y Z T |u_p| alpha M Af ID time bc d_p), OUTPUT/part-snapshot-A.bin (the parcels in flight at the end, the
+columns its header names), binary ([IGLOO-IO] particle-format = binary): the columns
 by the names and types of the IGLOOPRT header, by position where the header names none of them."""
 import bisect
 import math
@@ -35,6 +68,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 import mi2check as m
+from rank_compare import read_roundoff
 
 RUNIV = 8314.46261815324   # FLINT's universal gas constant [J/(kmol K)]
 EPS = 1.0e-8               # the pinned point lies EPS inside the inlet face, along its normal (pin_particles_bc_center)
@@ -62,41 +96,52 @@ def params(run):
     return p
 
 
-def nodes(run):
-    """The nodal x, y, z of MESH/mesh.tec (BLOCK) and its I, J, K."""
+def nodes(run, zone=0):
+    """The nodal x, y, z of zone `zone` of MESH/mesh.tec (BLOCK; -1 the last) and its I, J, K."""
     L = open(os.path.join(run, 'MESH', 'mesh.tec')).read().split('\n')
-    I, J, K = [int(re.search(r'\b%s=(\d+)' % c, L[1]).group(1)) for c in 'IJK']
-    v = [float(x) for l in L[2:] for x in l.split()]
+    heads = [n for n, l in enumerate(L) if l.lstrip().startswith('ZONE')] + [len(L)]
+    h = heads[:-1][zone]
+    I, J, K = [int(re.search(r'\b%s=(\d+)' % c, L[h]).group(1)) for c in 'IJK']
+    v = [float(x) for l in L[h + 1:heads[heads.index(h) + 1]] for x in l.split()]
     nn = I * J * K
     return [v[q * nn:(q + 1) * nn] for q in range(3)], (I, J, K)
 
 
 def inlet(run):
-    """The sites of the inlet face 1 (one per face cell, j = 1 .. J-1, k = 1): their pinned points (the face centre, EPS
-    inside along x) and areas, the widths of the first cell along x and y and the channel's length."""
-    X, (I, J, K) = nodes(run)
-    at = lambda i, j, k: i + j * I + k * I * J
-    if K != 2:
-        m.die('%s: a mesh of one cell layer expected (K = %d)' % (run, K))
-    sites = []
-    for j in range(J - 1):
-        y0, y1 = X[1][at(0, j, 0)], X[1][at(0, j + 1, 0)]
-        z0, z1 = X[2][at(0, j, 0)], X[2][at(0, j, 1)]
-        xc = 0.25 * sum(X[0][at(0, j + a, b)] for a in (0, 1) for b in (0, 1))
-        sites.append({'p': (xc + EPS, 0.5 * (y0 + y1), 0.5 * (z0 + z1)), 'A': (y1 - y0) * (z1 - z0)})
-    return sites, X[0][at(1, 0, 0)] - X[0][at(0, 0, 0)], X[0][at(I - 1, 0, 0)] - X[0][at(0, 0, 0)], \
-        X[1][at(0, 1, 0)] - X[1][at(0, 0, 0)]
+    """The sites of the inlet, face 1 of every block whose face 1 lies at block 1's (one per face cell, j = 1 .. J-1,
+    k = 1, block by block): their pinned points (the face centre, EPS inside along x) and areas, the widths of block
+    1's first cell along x and y and the channel's length (to the last block's face 2)."""
+    nz = sum(1 for l in open(os.path.join(run, 'MESH', 'mesh.tec')) if l.lstrip().startswith('ZONE'))
+    sites, x0 = [], None
+    for z in range(nz):
+        X, (I, J, K) = nodes(run, z)
+        at = lambda i, j, k: i + j * I + k * I * J
+        if K != 2:
+            m.die('%s: a mesh of one cell layer expected (K = %d)' % (run, K))
+        if z == 0:
+            x0, dx, dy = X[0][at(0, 0, 0)], X[0][at(1, 0, 0)] - X[0][at(0, 0, 0)], X[1][at(0, 1, 0)] - X[1][at(0, 0, 0)]
+        elif abs(X[0][at(0, 0, 0)] - x0) > 1e-9 * dx:
+            continue
+        for j in range(J - 1):
+            y0, y1 = X[1][at(0, j, 0)], X[1][at(0, j + 1, 0)]
+            z0, z1 = X[2][at(0, j, 0)], X[2][at(0, j, 1)]
+            xc = 0.25 * sum(X[0][at(0, j + a, b)] for a in (0, 1) for b in (0, 1))
+            sites.append({'p': (xc + EPS, 0.5 * (y0 + y1), 0.5 * (z0 + z1)), 'A': (y1 - y0) * (z1 - z0), 'b': z + 1,
+                          'j': j + 1})
+    XL, (IL, _, _) = nodes(run, -1)
+    return sites, dx, XL[0][IL - 1] - x0, dy
 
 
-def records(path, face):
-    """The records of a boundary file on face `face`: [(code, payload line or None)] in file order."""
+def records(path, face, block=None):
+    """The records of a boundary file on face `face` (of block `block`, else of every block): [(code, payload line or
+    None)] in file order."""
     src, out, k = open(path).read().split('\n'), [], 0
     while k < len(src):
         f = src[k].split()
         if len(f) == 6 and all(re.match(r'^-?\d+$', x) for x in f):
             code = int(f[5])
             pay = src[k + 1] if code in (101, 201, 401, 402, 403, 411, 413) else None
-            if int(f[4]) == face:
+            if int(f[4]) == face and (block is None or int(f[0]) == block):
                 out.append((code, pay))
             k += 2 if pay is not None else 1
             continue
@@ -104,25 +149,37 @@ def records(path, face):
     return out
 
 
-def deck_values(run):
-    """g of the gas 403 records (field 2) and krho, kV, kT, rp, G of IGLOO's 401 records (fields 1, 2, 5, 6, 10) of
-    face 1, every record alike."""
-    gas = records(os.path.join(run, 'INPUT', 'gas-bc.txt'), 1)
-    part = records(os.path.join(run, 'INPUT', 'part-bc.txt'), 1)
-    if not gas or any(c != 403 for c, _ in gas) or not part or any(c != 401 for c, _ in part):
-        m.die('%s: face 1 is not a 403 inlet of the gas and a 401 inlet of IGLOO\'s phase' % run)
-    g = {float(p.replace(',', ' ').split()[1]) for _, p in gas}
+def deck_values(run, sites):
+    """g of the gas 403 record (field 2) of each site's face cell (block b, row j of face 1), and krho, kV, kT, rp, G of
+    IGLOO's 401 records (fields 1, 2, 5, 6, 10) of face 1, every one alike."""
+    gas, part, src, k = {}, [], open(os.path.join(run, 'INPUT', 'gas-bc.txt')).read().split('\n'), 0
+    inl = {s['b'] for s in sites}
+    while k < len(src):
+        f = src[k].split()
+        if len(f) == 6 and all(re.match(r'^-?\d+$', x) for x in f) and f[4] == '1' and int(f[0]) in inl:
+            if f[5] != '403':
+                m.die('%s: face 1 of block %s holds a gas record %s, not a 403 inlet' % (run, f[0], f[5]))
+            gas[(int(f[0]), int(f[2]))] = float(src[k + 1].replace(',', ' ').split()[1])
+            k += 2
+            continue
+        k += 1
+    for b in sorted({s['b'] for s in sites}):
+        part += records(os.path.join(run, 'INPUT', 'part-bc.txt'), 1, b)
+    if not part or any(c != 401 for c, _ in part):
+        m.die('%s: face 1 is not a 401 inlet of IGLOO\'s phase' % run)
+    if any((s['b'], s['j']) not in gas for s in sites):
+        m.die('%s: a site without its gas record' % run)
     f = {tuple(p.split()) for _, p in part}
-    if len(g) != 1 or len(f) != 1:
-        m.die('%s: the inlet records of face 1 differ from one another' % run)
+    if len(f) != 1:
+        m.die('%s: IGLOO\'s inlet records of face 1 differ from one another' % run)
     t = next(iter(f))
-    return next(iter(g)), {'krho': float(t[0]), 'kV': float(t[1]), 'kT': float(t[4]), 'rp': float(t[5]),
-                           'G': float(t[9])}
+    return [gas[(s['b'], s['j'])] for s in sites], {'krho': float(t[0]), 'kV': float(t[1]), 'kT': float(t[4]),
+                                                    'rp': float(t[5]), 'G': float(t[9])}
 
 
-def particles(path):
+def particles(path, group=False):
     """The column names and rows of an IGLOO binary particle file (IGLOOPRT): each column by the type its header gives
-    (<i8 or <f8); the group column, which leads every row, dropped."""
+    (<i8 or <f8); the group column, which leads every row, dropped unless group."""
     b = open(path, 'rb').read()
     if b[:8] != b'IGLOOPRT':
         m.die('%s: no IGLOOPRT header' % path)
@@ -134,9 +191,28 @@ def particles(path):
         m.die('%s: not whole rows of %d columns' % (path, C))
     rows = [[struct.unpack_from('<q' if kd == '<i8' else '<d', b, o + 8 * i)[0] for i, kd in enumerate(kinds)]
             for o in range(H, len(b), R)]
-    if names and names[0] == 'group':
+    if names and names[0] == 'group' and not group:
         names, rows = names[1:], [r[1:] for r in rows]
     return names, rows
+
+
+def keyed(path, cols=None):
+    """The rows of a particle file by (group, ID) as dicts of cols (every column of the header without cols), the
+    count of rows whose key another row holds too, and the column names: ({key: row}, repeated, names)."""
+    names, rows = particles(path, group=True)
+    if 'group' not in names or 'ID' not in names:
+        m.die('%s: no group or ID column' % path)
+    if cols is not None:
+        t = table(path, cols)
+        rows = [dict(r, group=g[names.index('group')]) for r, g in zip(t, rows)]
+        names = list(cols)
+    else:
+        rows = [dict(zip(names, r)) for r in rows]
+        names = [c for c in names if c != 'group']
+    out = {}
+    for r in rows:
+        out.setdefault((int(r['group']), int(r['ID'])), r)
+    return out, len(rows) - len(out), names
 
 
 def table(path, cols):
@@ -153,6 +229,23 @@ def table(path, cols):
     return [{c: r[k] for c, k in zip(cols, at)} for r in rows]
 
 
+def cells(path):
+    """The cell columns of a Tecplot BLOCK field (nodes, then cell-centred variables), every zone's in zone order."""
+    L = open(path).read().split('\n')
+    names = L[0].split('=')[1].split()
+    heads = [n for n, l in enumerate(L) if l.lstrip().startswith('ZONE')] + [len(L)]
+    cols = {n: [] for n in names[3:]}
+    for z in range(len(heads) - 1):
+        I, J, K = [int(re.search(r'\b%s=(\d+)' % c, L[heads[z]]).group(1)) for c in 'IJK']
+        vals = [float(x) for l in L[heads[z] + 1:heads[z + 1]] if not re.match(r'\s*[A-Za-z]', l) for x in l.split()]
+        nn, nc = I * J * K, (I - 1) * (J - 1) * (K - 1)
+        off = 3 * nn
+        for n in names[3:]:
+            cols[n] += vals[off:off + nc]
+            off += nc
+    return cols
+
+
 def steps(run, log='run.log'):
     """The report's coupling steps (mi2check.report), each with 'inj', the values of its igloo-injected line."""
     txt = m.read_log(os.path.join(run, log))
@@ -164,13 +257,16 @@ def steps(run, log='run.log'):
     for s, v in zip(st, inj):
         if len(v) != 2:
             m.die('%s/%s: igloo-injected holds %d values, 2 expected (one material)' % (run, log, len(v)))
+        if len(s['parcels0']) != 5 or len(s['parcels1']) != 5:
+            m.die('%s/%s: igloo-parcels holds %d values, 10 expected' % (run, log, len(s['parcels0']) +
+                                                                       len(s['parcels1'])))
         s['inj'] = v
     return st, txt
 
 
 def gas_state(run):
     """p, rho, T [K] of the initial gas (uniform) and R [J/(kg K)] of INPUT/gas-phase.txt's species."""
-    g, _ = m.field(os.path.join(run, 'INPUT', 'gas-ic.tec'))
+    g = cells(os.path.join(run, 'INPUT', 'gas-ic.tec'))
     rho = [sum(v) for v in zip(*[x for k, x in g.items() if k.startswith('rho')])]
     if max(rho) != min(rho) or max(g['p']) != min(g['p']):
         m.die('%s: the initial gas is not uniform' % run)
@@ -213,7 +309,7 @@ def site_of(sites, row):
 
 
 def uniform(run, U0):
-    g, _ = m.field(os.path.join(run, 'OUTPUT', 'gas-field.tec'))
+    g = cells(os.path.join(run, 'OUTPUT', 'gas-field.tec'))
     rho = [sum(v) for v in zip(*[x for k, x in g.items() if k.startswith('rho')])]
     spread = max((max(x) - min(x)) / abs(sum(x) / len(x)) for x in (rho, g['u'], g['p'], g['T']))
     return spread, max(abs(u - U0) for u in g['u']) / U0
@@ -269,6 +365,33 @@ def books(st, Rtot, rel, ext, label):
 
 # --- modes -----------------------------------------------------------------------------------------------------------
 
+def slots(path):
+    """The population file's time and its live slots, each (group, ID, the cell's four integers, the random state,
+    the twelve reals); layouts 1 to 4 (igloo-outputs' outputs.py reads the same layouts)."""
+    b = open(path, 'rb').read()
+    ver = struct.unpack_from('<i', b, 8)[0] if b[:8] == b'IGLOOPOP' else None
+    if ver not in (1, 2, 3, 4):
+        m.die('%s: not a population file of layout 1 to 4' % path)
+    size = {1: 124, 2: 124, 3: 144, 4: 148}[ver]
+    t, nmat = struct.unpack_from('<di', b, 12)
+    o = 24 + (4 if ver == 4 else 0)
+    live = []
+    for _ in range(nmat):
+        n, = struct.unpack_from('<i', b, o)
+        o += 4 + n
+        ng, = struct.unpack_from('<i', b, o)
+        o += 4
+        for g in range(1, ng + 1):
+            _, ns = struct.unpack_from('<qi' if ver == 4 else '<ii', b, o)
+            o += 12 if ver == 4 else 8
+            for _ in range(ns):
+                v = struct.unpack_from('<q4iq12d' if ver == 4 else '<5iq12d', b, o)
+                o += size
+                if v[6] >= 0.0:
+                    live.append((g,) + v)
+    return t, live
+
+
 if mode == 'deck':
     run = args[0]
     p = params(run)
@@ -285,17 +408,24 @@ if mode == 'deck':
     # the gas at u along x
     L = open(os.path.join(inp, 'gas-ic.tec')).read().split('\n')
     names = L[0].split('=')[1].split()
-    I, J, K = [int(re.search(r'\b%s=(\d+)' % c, L[1]).group(1)) for c in 'IJK']
-    at = [i for i in range(2, len(L)) if L[i].strip() and not re.match(r'\s*[A-Za-z]', L[i])]
-    nn, nc = I * J * K, (I - 1) * (J - 1) * (K - 1)
-    if len(at) != 3 * nn + (len(names) - 3) * nc:
-        m.die('deck: %s does not hold one value per line for the mesh' % os.path.join(inp, 'gas-ic.tec'))
-    u0 = 3 * nn + (names.index('u') - 3) * nc
-    for c in range(nc):
-        L[at[u0 + c]] = ' %.17E' % U0
+    heads = [i for i, l in enumerate(L) if l.lstrip().startswith('ZONE')] + [len(L)]
+    for z in range(len(heads) - 1):
+        I, J, K = [int(re.search(r'\b%s=(\d+)' % c, L[heads[z]]).group(1)) for c in 'IJK']
+        at = [i for i in range(heads[z] + 1, heads[z + 1]) if L[i].strip() and not re.match(r'\s*[A-Za-z]', L[i])]
+        nn, nc = I * J * K, (I - 1) * (J - 1) * (K - 1)
+        if len(at) != 3 * nn + (len(names) - 3) * nc:
+            m.die('deck: %s zone %d does not hold one value per line for its mesh' % (os.path.join(inp, 'gas-ic.tec'),
+                                                                                    z + 1))
+        u0 = 3 * nn + (names.index('u') - 3) * nc
+        for c in range(nc):
+            L[at[u0 + c]] = ' %.17E' % U0
     open(os.path.join(inp, 'gas-ic.tec'), 'w').write('\n'.join(L))
     # faces 1 and 2: inlet and outlet in place of the periodic pair
-    gas403 = '  %.16E,  %.16E,         normal,         normal,  %.16E,  %.16E,' % (T0, g, 1.0, 1.0)
+    vary = [float(x) for x in args[1].split(',')] if len(args) > 1 else None
+    if vary is not None and len(vary) != 2:
+        m.die('deck: A,K expected, not %s' % args[1])
+    gas403 = lambda b, j: '  %.16E,  %.16E,         normal,         normal,  %.16E,  %.16E,' % (
+        T0, g * (1.0 + vary[0] * math.sin(vary[1] * (j - 1) + b)) if vary else g, 1.0, 1.0)
     part401 = '  %.16E  %.16E         normal         normal  %.16E  %.16E  %.16E Dirac  %.16E  %.16E' % (
         p['krho'], p['kV'], p['kT'], p['rp'], 0.0, 0.0, p['Gg'] * g)
     for name, inl in (('gas-bc.txt', (403, gas403)), ('part-bc.txt', (401, part401))):
@@ -309,7 +439,7 @@ if mode == 'deck':
                 face = int(f[4])
                 out.append(''.join('%8s' % x for x in f[:5] + [str(inl[0] if face == 1 else 400)]))
                 if face == 1:
-                    out.append(inl[1])
+                    out.append(inl[1](int(f[0]), int(f[2])) if callable(inl[1]) else inl[1])
                 k, n[face - 1] = k + 2, n[face - 1] + 1     # a periodic record holds its partner on the next line
                 continue
             out.append(src[k])
@@ -320,8 +450,9 @@ if mode == 'deck':
         print('[deck] %s: %d records of face 1 -> %d, %d of face 2 -> 400' % (name, n[0], inl[0], n[1]))
     print('[deck] gas: u %.17g m/s, T %.17g K, p %.17g Pa, rho %.17g kg/m3, R %.17g J/(kg K), cp %.17g J/(kg K)'
           % (U0, T, P, rho, R, cp))
-    print('[deck] 403: T0 %.17g K, g %.17g kg/(s m2); 401: krho %g, kV %g, kT %g, rp %g m, G %.17g kg/(s m2)'
-          % (T0, g, p['krho'], p['kV'], p['kT'], p['rp'], p['Gg'] * g))
+    print('[deck] 403: T0 %.17g K, g %.17g kg/(s m2)%s; 401: krho %g, kV %g, kT %g, rp %g m, G %.17g kg/(s m2)'
+          % (T0, g, ' times 1 + %g sin(%g j + b) on the record of block b, row j' % tuple(vary) if vary else '',
+             p['krho'], p['kV'], p['kT'], p['rp'], p['Gg'] * g))
     sys.exit(0)
 
 if mode in ('same', 'same-as'):
@@ -380,8 +511,8 @@ if mode == 'continued':
     st1, _ = steps(two)
     st2, _ = steps(two, 'run2.log')
     sites, _, _, _ = inlet(two)
-    g, rec = deck_values(two)
-    Rtot = math.fsum(rec['krho'] * (g + rec['G']) * s['A'] for s in sites)
+    gs, rec = deck_values(two, sites)
+    Rtot = math.fsum(rec['krho'] * (g + rec['G']) * s['A'] for g, s in zip(gs, sites))
     w = max(abs(s['inj'][0] + s['inj'][1] - Rtot * (s['t1'] - st1[0]['t0'])) / (Rtot * (s['t1'] - st1[0]['t0']))
             for s in st2)
     m.claim(w <= TOL_MASS, 'every step of the restart, released + pending vs the inflow since the first run\'s start: '
@@ -394,22 +525,205 @@ if mode == 'continued':
             'evaluates on the restored gas enter no parcel' % (t, len(hit)))
     m.done('igloo-injection')
 
+if mode == 'twin':
+    ROUNDOFF = 1e-3
+
+    RESOLVED, ULPS = 1e-8, 4
+    one, two, opt = args[0], args[1], args[2:]
+    log = opt[opt.index('--log') + 1] if '--log' in opt[:-1] else 'run.log'
+    flo = opt[opt.index('--floor') + 1] if '--floor' in opt[:-1] else None
+    rule = opt[opt.index('--rule') + 1] if '--rule' in opt[:-1] else 'leg'
+    rlist = opt[opt.index('--roundoff') + 1] if '--roundoff' in opt[:-1] else None
+    leg = opt[opt.index('--leg') + 1] if '--leg' in opt[:-1] else None
+    pop = '--pop' in opt
+    rest = [x for x in opt if x not in ('--log', log, '--floor', flo, '--rule', rule, '--pop', '--roundoff', rlist,
+                                        '--leg', leg)]
+    measure = rest == ['--measure'] and flo is None and log == 'run.log' and rlist is None
+    K = float(rest[0]) if len(rest) == 1 and flo is not None and re.match(r'[0-9.eE+-]+$', rest[0]) else None
+    if not measure and (K is None or rlist is None or leg is None) or rule not in ('leg', 'column'):
+        m.die('twin <one> <run> <K> --floor <twin>,... --roundoff <list> --leg <name> [--rule leg|column] [--log <name>] '
+              '[--pop] | twin <one> <twin> --measure [--pop]')
+
+    def collect(a, b, logb):
+        """The exact checks (ok, text) and the compared columns {column: [(x, y)]} of runs a and b."""
+        checks, cols = [], {}
+        for name, names, exact in (('part-injection-A.bin', REC, ('X', 'Y', 'Z', 'd_p', 'm_p')),
+                                   ('part-outloc-A.bin', EXIT, ('bc', 'd_p')), ('part-snapshot-A.bin', None, ())):
+            (A, ra, names), (B, rb, _) = [keyed(os.path.join(d, 'OUTPUT', name), names) for d in (a, b)]
+            checks.append((sorted(A) == sorted(B) and len(A) > 0 and ra == rb == 0, '%s: the same %d IDs (%d in the '
+                           'run on ranks), none held twice (%d, %d rows repeat one)' % (name, len(A), len(B), ra, rb)))
+            both = [i for i in A if i in B]
+            if exact:
+                checks.append((all(A[i][c] == B[i][c] for i in both for c in exact),
+                               '%s: %s equal, row by row' % (name, ' '.join(exact))))
+            for c in names:
+                if c not in exact and c != 'ID':
+                    cols[(name, c)] = [(A[i][c], B[i][c]) for i in both]
+        loga = logb if os.path.exists(os.path.join(a, logb)) else 'run.log'
+        sa, sb = steps(a, loga)[0], steps(b, logb if os.path.exists(os.path.join(b, logb)) else 'run.log')[0]
+        sa = sa[len(sa) - len(sb):] if 0 < len(sb) <= len(sa) else sa
+        checks.append((len(sa) == len(sb) > 0, 'the report: %d steps of %s, the same steps of one rank\'s run (%d)'
+                       % (len(sb), logb, len(sa))))
+        for key, n in (('t0', 1), ('t1', 1), ('inj', 2), ('parcels0', 5), ('parcels1', 5)):
+            for q in range(n):
+                get = (lambda s: s[key]) if n == 1 else (lambda s: s[key][q])
+                cols[('report', key, q)] = [(get(x), get(y)) for x, y in zip(sa, sb)]
+        if pop:
+            (ta, A), (tb, B) = [slots(os.path.join(d, 'OUTPUT', 'part-population.bin')) for d in (a, b)]
+            ra, rb = len(A) - len({(s[0], s[1]) for s in A}), len(B) - len({(s[0], s[1]) for s in B})
+            A, B = {(s[0], s[1]): s for s in A}, {(s[0], s[1]): s for s in B}
+            checks.append((sorted(A) == sorted(B) and len(A) > 0 and ra == rb == 0, 'part-population.bin: the same %d '
+                           'live slots by (group, ID) (%d in the run on ranks), none held twice (%d, %d slots repeat '
+                           'one)' % (len(A), len(B), ra, rb)))
+            both = [k for k in A if k in B]
+            checks.append((all(A[k][2:7] == B[k][2:7] for k in both), 'part-population.bin: each slot\'s cell and '
+                           'random state equal'))
+            cols[('population', 'time')] = [(ta, tb)]
+            for w in range(7, 19):
+                cols[('population', w - 7)] = [(A[k][w], B[k][w]) for k in both]
+        return checks, cols
+
+    def ulp(x):
+        return 2.0 ** (math.frexp(abs(x))[1] - 53) if x else 0.0
+
+    def nonfinite(cols):
+        """The columns holding a NaN or an infinity on either side, and how many such values."""
+        bad = {c: sum(1 for x, y in xy for v in (x, y) if not math.isfinite(v)) for c, xy in cols.items()}
+        return {c: n for c, n in bad.items() if n}
+
+    def floor(draws):
+        """{column: (S, D, dmin)} over the floor runs (S the largest |value|, D and dmin the largest and the smallest
+        over the runs of the largest |a - b|), and {column: 'resolved' | 'roundoff' | 'ambiguous'}."""
+        fl = {}
+        for cols in draws:
+            for c, xy in cols.items():
+                xy = [(x, y) for x, y in xy if math.isfinite(x) and math.isfinite(y)]
+                S = max([abs(v) for x, y in xy for v in (x, y)] + [0.0])
+                D = max([abs(x - y) for x, y in xy] + [0.0])
+                s0, d0, n0 = fl.get(c, (0.0, 0.0, float('inf')))
+                fl[c] = (max(s0, S), max(d0, D), min(n0, D))
+        cls = {c: 'roundoff' if S > 0 and D > ROUNDOFF * S else 'ambiguous' if S > 0 and D > RESOLVED * S else
+               'resolved' for c, (S, D, _) in fl.items()}
+        return fl, cls
+
+    def worst_resolved(fl, cls):
+        F, where = 0.0, None
+        for c, (S, D, _) in fl.items():
+            if cls[c] == 'resolved' and S > 0 and D / S > F:
+                F, where = D / S, c
+        return F, where
+
+    name = lambda c: ' '.join(str(x) for x in c)
+    if measure:
+        cols = collect(one, two, 'run.log')[1]
+        fl, cls = floor([cols])
+        F, where = worst_resolved(fl, cls)
+        print('[measure] worst %.3e (%s); %d round-off columns, %d between the classes, %d with a NaN or an infinity'
+              % (F, name(where) if where else '-', sum(1 for v in cls.values() if v == 'roundoff'),
+                 sum(1 for v in cls.values() if v == 'ambiguous'), len(nonfinite(cols))))
+        sys.exit(0)
+    draws = []
+    for P in flo.split(','):
+        cols = collect(one, P, log)[1]
+        for c, n in sorted(nonfinite(cols).items(), key=str):
+            m.claim(False, 'the floor run %s: %s holds %d NaN or infinite values' % (os.path.basename(P), name(c), n))
+        draws.append(cols)
+    fl, cls = floor(draws)
+    for c in sorted((c for c, v in cls.items() if v == 'ambiguous'), key=str):
+        S, D, _ = fl[c]
+        m.claim(False, 'the floor: %s moves by %.3e of its scale, between %g (resolved) and %g (round-off): neither'
+                % (name(c), D / S, RESOLVED, ROUNDOFF))
+    F, where = worst_resolved(fl, cls)
+    # the closed list: a round-off column, and a spread above 10, only where the leg's list names them
+    listed = read_roundoff(rlist, leg)
+    lname = lambda c: (str(c[0]), ' '.join(str(x) for x in c[1:]))
+    for c in sorted((c for c, v in cls.items() if v == 'roundoff'), key=str):
+        if lname(c) not in listed:
+            m.claim(False, 'the floor: %s | %s holds round-off (a floor run moves it by %.3e of its scale) and the list '
+                    'of leg %s does not name it' % (lname(c) + (fl[c][1] / fl[c][0], leg)))
+    if rule == 'leg':
+        own = [c for c, v in cls.items() if v == 'roundoff'] + ([where] if where else [])
+    else:
+        own = [c for c, (S, D, _) in fl.items() if D > ULPS * ulp(S) and cls[c] != 'ambiguous']
+    spread = [(fl[c][1] / fl[c][2], c) for c in own if fl[c][2] > 0]
+    sp, sat = max(spread) if spread else (0.0, None)
+    for s, c in sorted([(float('inf'), c) for c in own if fl[c][2] <= 0] + [x for x in spread if x[0] > 10.0], key=str):
+        if not listed.get(lname(c), False):
+            m.claim(False, 'the floor: %s | %s: the largest over the smallest floor difference is %.3g, above 10, and the '
+                    'list of leg %s does not allow it (more floor runs, or a reason)' % (lname(c) + (s, leg)))
+    n10, n0 = sum(1 for s, _ in spread if s > 10.0), sum(1 for c in own if fl[c][2] <= 0)
+    print('      floor of %s and %s: F %.3e (%s), %d round-off columns, %d resolved; %s rule' % (
+        os.path.basename(one), ', '.join(os.path.basename(P) for P in flo.split(',')), F, name(where) if where else '-',
+        sum(1 for v in cls.values() if v == 'roundoff'), sum(1 for v in cls.values() if v == 'resolved'), rule))
+    print('      draws: largest/smallest floor difference over the %d floor runs, over the %d columns whose floor sets '
+          'their bound: worst %.3g (%s); %d above 10; %d left unmoved by a floor run; list of leg %s: %d columns named'
+          % (len(draws), len(own), sp, name(sat) if sat else '-', n10, n0, leg, len(listed)))
+    checks, cols = collect(one, two, log)
+    for ok, text in checks:
+        m.claim(ok, text)
+    for c, n in sorted(nonfinite(cols).items(), key=str):
+        m.claim(False, '%s holds %d NaN or infinite values' % (name(c), n))
+    worst, wc, bad = {'leg': 0.0, 'column': 0.0}, '-', 0
+    for c, xy in cols.items():
+        S, D, _ = fl.get(c, (0.0, 0.0, 0.0))
+        S = max([S] + [abs(v) for x, y in xy for v in (x, y) if math.isfinite(v)])
+        b = {'leg': K * D if cls.get(c) == 'roundoff' else K * F * S, 'column': K * max(D, ULPS * ulp(S))}
+        for x, y in xy:
+            if x != y and math.isfinite(x) and math.isfinite(y):
+                for rl in b:
+                    r = abs(x - y) / b[rl] if b[rl] > 0 else float('inf')
+                    if r > worst[rl]:
+                        worst[rl] = r
+                        wc = name(c) if rl == rule else wc
+                bad += abs(x - y) > b[rule]
+    other = 'column' if rule == 'leg' else 'leg'
+    m.claim(bad == 0, 'every other value within its bound (K = %g, %s rule: %s): worst %.3e of the bound (%s), %d values '
+            'off; %.3e under the %s rule' % (K, rule, 'K D in a round-off column, K F S in a resolved one' if rule == 'leg'
+                                             else 'K max(D, %d ulp of S)' % ULPS, worst[rule], wc, bad, worst[other],
+                                             other))
+    m.done('igloo-injection')
+
 run = args[0]
 p = params(run)
 sites, dx, Lx, dy = inlet(run)
-g, rec = deck_values(run)
+gs, rec = deck_values(run, sites)
 P, rho, T, R = gas_state(run)
 st, txt = steps(run)
-Rs = [rec['krho'] * (g + rec['G']) * s['A'] for s in sites]
+Rs = [rec['krho'] * (g + rec['G']) * s['A'] for g, s in zip(gs, sites)]
 Rtot = math.fsum(Rs)
 v = rec['kV'] * p['u']
 cad = (dx - EPS) / (v * (p['N'] + 1)) if p['N'] >= 0 else float('nan')
 ext_path = os.path.join(run, 'OUTPUT', 'part-outloc-A.bin')
 rel_path = os.path.join(run, 'OUTPUT', 'part-injection-A.bin')
 ext = table(ext_path, EXIT) if os.path.exists(ext_path) else []
-print('      deck: %d sites, N %d, u %.6g m/s, g %.12e kg/(s m2), G %.12e, krho %g, kV %g; site rate %.12e kg/s; '
-      'cadence %.12e s; %d steps of %.6e s' % (len(sites), p['N'], p['u'], g, rec['G'], rec['krho'], rec['kV'], Rs[0],
-                                              cad, len(st), st[0]['t1'] - st[0]['t0']))
+print('      deck: %d sites, N %d, u %.6g m/s, g %.12e to %.12e kg/(s m2), G %.12e, krho %g, kV %g; site rate %.12e kg/s '
+      'and more; cadence %.12e s; %d steps of %.6e s' % (len(sites), p['N'], p['u'], min(gs), max(gs), rec['G'],
+                                                         rec['krho'], rec['kV'], Rs[0], cad, len(st),
+                                                         st[0]['t1'] - st[0]['t0']))
+
+if mode == 'crossings':
+    nz = sum(1 for l in open(os.path.join(run, 'MESH', 'mesh.tec')) if l.lstrip().startswith('ZONE'))
+    lo = [min(nodes(run, z)[0][0]) for z in range(nz)]
+    faces = sorted(set(lo) - {min(lo)})
+    start = keyed(rel_path)[0]
+    end, rep_end = {}, 0
+    for f in ('part-outloc-A.bin', 'part-snapshot-A.bin'):
+        q = os.path.join(run, 'OUTPUT', f)
+        rows = keyed(q)[0] if os.path.exists(q) else {}
+        rep_end += sum(1 for k in rows if k in end)
+        end.update({k: r['X'] for k, r in rows.items()})
+    gone = [k for k in start if k not in end]
+    back = [k for k in start if k in end and end[k] < start[k]['X']]
+    n = sum(sum(1 for f in faces if start[k]['X'] < f <= end[k]) for k in start if k in end)
+    m.claim(len(start) > 0 and not gone and not back and rep_end == 0 and len(end) == len(start),
+            'crossings: %d released parcels, each with one end (an exit or the snapshot: %d without, %d in both, %d '
+            'more ends than releases), none moved back along x (%d)' % (len(start), len(gone), rep_end,
+                                                                      len(end) - len(start), len(back)))
+    if len(args) > 1:
+        m.claim(n == int(args[1]), 'crossings: %d of the faces x = %s, the closed form %s' % (n, ', '.join('%g' % f for
+                                                                                                    f in faces), args[1]))
+    print('CROSSINGS %d' % n)
+    m.done('igloo-injection')
 
 if mode == 'zero':
     m.claim(p['N'] == 0, 'the deck: parcels-per-cell = 0 (%d)' % p['N'])
@@ -513,7 +827,7 @@ m.claim(miss == 0 and late == 0 and len(ext) == want_x and want_x >= 100 and mar
         'its release mass (%d off, %d early; %d expected; the closest %.3f steps from its tie)'
         % (len(ext), miss, late, want_x, margin_x))
 books(st, Rtot, rel, ext, 'train')
-m.claim(rec['G'] / (g + rec['G']) >= 0.25 and st[-1]['inj'][1] > 0.0,
-        'non-vacuity: the fixed flux G carries %.3f of each site\'s inflow; the sites hold %.6e kg at the end'
-        % (rec['G'] / (g + rec['G']), st[-1]['inj'][1]))
+m.claim(rec['G'] / (max(gs) + rec['G']) >= 0.25 and st[-1]['inj'][1] > 0.0,
+        'non-vacuity: the fixed flux G carries %.3f of each site\'s inflow at least; the sites hold %.6e kg at the end'
+        % (rec['G'] / (max(gs) + rec['G']), st[-1]['inj'][1]))
 m.done('igloo-injection')
