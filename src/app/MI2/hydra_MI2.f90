@@ -215,12 +215,6 @@ contains
 
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
-    ! MOSE's coarse levels with a condensed solver on more than one rank: refused
-    if ( mpi_size_ > 1 .and. MOSE_obj_multigrid%MGL > 1 .and. (hydra_MI2_obj%run_ICE .or. hydra_MI2_obj%run_IGLOO) ) then
-      write(*,'(A)') ' [ERROR] MI2: [MOSE-Multigrid] levels > 1 with ICE or IGLOO on more than one MPI rank is '// &
-        'refused: run on one rank, or with levels = 1'
-      call MI2_Stop_All()
-    endif
 
     if ( hydra_MI2_obj%run_ICE ) then
       ! ICE's gas carrier, the same at every rank count: MOSE's blocks and mesh (rank 0's), ICE's 10 variables zero

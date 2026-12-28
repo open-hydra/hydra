@@ -22,7 +22,7 @@
 !  each coarse cell's sub-cells (Before_MOSE_Iteration).
 module hydraMI2_Mod_Coupling
   use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block, mpi_size_, Global_Max, Global_Sum_I, Chain_Take, &
-                          Chain_Pass, Chain_End, Mesh_Carrier, Root_Gather
+                          Chain_Pass, Chain_End, Mesh_Carrier, Root_Gather, mpi_is_root
   use iso_fortran_env,   only: R8 => real64
   use hydraMI2_Channels, only: channel_t
   use IGLOO_data_block,  only: obj_eulerblock
@@ -131,7 +131,8 @@ module hydraMI2_Mod_Coupling
   !  the sub-cells' volume, over the coarse cell's (per volume, as ICExMOSE applies it); gen(b, c), generation channel
   !  c's rates (Gen_Packet), and genNoState(b) the sub-cells, once per material, whose generated mass took no parcel's
   !  state; eul(b, m), IGLOO's Eulerian fields weighted as its normalizeEUL defines them. ratio, the sub-cells per
-  !  coarse cell along i, j, k, and vol, their volume, are those of the level they were set up for (level).
+  !  coarse cell along i, j, k, and vol, their volume, are those of the level they were set up for (level). On MPI
+  !  ranks vol, ice and eul exist for the rank's own blocks only.
   type :: coarse_src_t
     integer :: level = 0, held = 0
     integer,              allocatable :: ratio(:,:)
@@ -2069,6 +2070,7 @@ contains
 
     if (MOSE_domain%mg_level > 1) then
       do b = 1, size(MOSE_domain%blk)
+        if (.not. is_local_block(b)) cycle
         do k = 1, MOSE_domain%blk(b)%dim(3)
         do j = 1, MOSE_domain%blk(b)%dim(2)
         do i = 1, MOSE_domain%blk(b)%dim(1)
@@ -2316,6 +2318,7 @@ contains
 
 
   !> One total of a restriction recorded: who, what, block b, the finest grid's f, the coarse level's c, magnitude a.
+  !  On rank 0, which prints them; the block's rank sent them there (Root_Gather).
   subroutine Add_Total ( who, what, b, f, c, a )
     implicit none
     character(len=*), intent(in) :: who, what
@@ -2323,6 +2326,7 @@ contains
     real(R8),         intent(in) :: f, c, a
     type(restricted_t), allocatable :: more(:)
 
+    if (.not. mpi_is_root) return
     if (.not. allocated(totals)) allocate(totals(64))
     if (nTotals == size(totals)) then
       allocate(more(2*size(totals)))
@@ -2356,6 +2360,8 @@ contains
       endif
       r = fine%blk(b)%dim / n
       coarse%ratio(:,b) = r
+      ! another rank's block: MOSE holds no volumes of it here
+      if (.not. is_local_block(b)) cycle
       allocate(coarse%vol(b)%v(n(1), n(2), n(3)))
       do ck = 1, n(3)
       do cj = 1, n(2)
@@ -2384,7 +2390,9 @@ contains
   !> What IGLOO hands the gas, restricted to the coarse level crs. Source mode: IGLOO_Cell's rates and each
   !  generation channel's (Gen_Packet) summed over the sub-cells, which are not linear in IGLOO's fields; the
   !  sub-cells whose generated mass took no parcel's state counted once per material. Eulerian mode: the fields,
-  !  density and number by volume, velocity and temperature by mass. The totals of every row, for the report.
+  !  density and number by volume, velocity and temperature by mass. The totals of every row, for the report. On MPI
+  !  ranks every rank restricts every block's rates (IGLOO's sweep leaves its deposits summed on every rank) and its
+  !  own blocks' fields (it holds their volumes only), whose totals go to rank 0.
   subroutine Restrict_IGLOO ( fine, crs, IGLOO, eulerian )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: np, nprim
@@ -2396,7 +2404,7 @@ contains
     logical,                intent(in) :: eulerian
     character(len=6), parameter :: EUL_NAME(6) = [character(len=6) :: 'mass', 'number', 'rhou', 'rhov', 'rhow', 'rhoT']
     integer  :: b, m, c, q, n(3), i, j, k, p(3), mNoState
-    real(R8) :: r(nprim), datum, sr(6), v, ft(6), at(6), ct(6), rt(nprim), ra(nprim)
+    real(R8) :: r(nprim), datum, sr(6), v, ft(6), at(6), ct(6), rt(nprim), ra(nprim), e(3,6)
     logical  :: nostate
     character(len=32) :: nm
 
@@ -2435,7 +2443,7 @@ contains
             endif
           enddo
         enddo; enddo; enddo
-        call Add_Row_Totals( 'IGLOO', 'igloo-cell', b, rt, ra, coarse%igloo(b)%w, np )
+        call Add_Row_Totals( 'IGLOO', 'igloo-cell', b, Row_Totals( rt, ra, coarse%igloo(b)%w, np ) )
       enddo
       return
     endif
@@ -2447,48 +2455,53 @@ contains
       n = crs%blk(b)%dim
       do m = 1, size(coarse%eul, 2)
         if (.not. allocated(IGLOO%euler(b,m)%density)) cycle
-        allocate(coarse%eul(b,m)%density(n(1), n(2), n(3)), coarse%eul(b,m)%np(n(1), n(2), n(3)), &
-                 coarse%eul(b,m)%velocity(3, n(1), n(2), n(3)), coarse%eul(b,m)%temperature(n(1), n(2), n(3)))
-        coarse%eul(b,m)%density = 0._R8; coarse%eul(b,m)%np = 0._R8
-        coarse%eul(b,m)%velocity = 0._R8; coarse%eul(b,m)%temperature = 0._R8
-        ft = 0._R8; at = 0._R8; ct = 0._R8
-        ! the sub-cells' mass, number, momentum and mass times temperature, summed
-        do k = 1, fine%blk(b)%dim(3)
-        do j = 1, fine%blk(b)%dim(2)
-        do i = 1, fine%blk(b)%dim(1)
-          p = Parent( b, i, j, k )
-          v = fine%blk(b)%vol(i,j,k)
-          associate (fe => IGLOO%euler(b,m), ce => coarse%eul(b,m))
-          ce%density(p(1),p(2),p(3))       = ce%density(p(1),p(2),p(3)) + fe%density(i,j,k)*v
-          ce%np(p(1),p(2),p(3))            = ce%np(p(1),p(2),p(3)) + fe%np(i,j,k)*v
-          ce%velocity(:,p(1),p(2),p(3))    = ce%velocity(:,p(1),p(2),p(3)) + fe%density(i,j,k)*fe%velocity(:,i,j,k)*v
-          ce%temperature(p(1),p(2),p(3))   = ce%temperature(p(1),p(2),p(3)) + fe%density(i,j,k)*fe%temperature(i,j,k)*v
-          ft = ft + [fe%density(i,j,k), fe%np(i,j,k), fe%density(i,j,k)*fe%velocity(:,i,j,k), &
-                     fe%density(i,j,k)*fe%temperature(i,j,k)]*v
-          at = at + abs([fe%density(i,j,k), fe%np(i,j,k), fe%density(i,j,k)*fe%velocity(:,i,j,k), &
-                         fe%density(i,j,k)*fe%temperature(i,j,k)])*v
+        e = 0._R8
+        if (is_local_block(b)) then
+          allocate(coarse%eul(b,m)%density(n(1), n(2), n(3)), coarse%eul(b,m)%np(n(1), n(2), n(3)), &
+                   coarse%eul(b,m)%velocity(3, n(1), n(2), n(3)), coarse%eul(b,m)%temperature(n(1), n(2), n(3)))
+          coarse%eul(b,m)%density = 0._R8; coarse%eul(b,m)%np = 0._R8
+          coarse%eul(b,m)%velocity = 0._R8; coarse%eul(b,m)%temperature = 0._R8
+          ft = 0._R8; at = 0._R8; ct = 0._R8
+          ! the sub-cells' mass, number, momentum and mass times temperature, summed
+          do k = 1, fine%blk(b)%dim(3)
+          do j = 1, fine%blk(b)%dim(2)
+          do i = 1, fine%blk(b)%dim(1)
+            p = Parent( b, i, j, k )
+            v = fine%blk(b)%vol(i,j,k)
+            associate (fe => IGLOO%euler(b,m), ce => coarse%eul(b,m))
+            ce%density(p(1),p(2),p(3))       = ce%density(p(1),p(2),p(3)) + fe%density(i,j,k)*v
+            ce%np(p(1),p(2),p(3))            = ce%np(p(1),p(2),p(3)) + fe%np(i,j,k)*v
+            ce%velocity(:,p(1),p(2),p(3))    = ce%velocity(:,p(1),p(2),p(3)) + fe%density(i,j,k)*fe%velocity(:,i,j,k)*v
+            ce%temperature(p(1),p(2),p(3))   = ce%temperature(p(1),p(2),p(3)) + fe%density(i,j,k)*fe%temperature(i,j,k)*v
+            ft = ft + [fe%density(i,j,k), fe%np(i,j,k), fe%density(i,j,k)*fe%velocity(:,i,j,k), &
+                       fe%density(i,j,k)*fe%temperature(i,j,k)]*v
+            at = at + abs([fe%density(i,j,k), fe%np(i,j,k), fe%density(i,j,k)*fe%velocity(:,i,j,k), &
+                           fe%density(i,j,k)*fe%temperature(i,j,k)])*v
+            end associate
+          enddo; enddo; enddo
+          ! per coarse cell: the sums over its volume, and over its mass
+          associate (ce => coarse%eul(b,m))
+          do k = 1, n(3)
+          do j = 1, n(2)
+          do i = 1, n(1)
+            ct = ct + [ce%density(i,j,k), ce%np(i,j,k), ce%velocity(:,i,j,k), ce%temperature(i,j,k)]
+            if (ce%density(i,j,k)/coarse%vol(b)%v(i,j,k) > toll) then
+              ce%velocity(:,i,j,k) = ce%velocity(:,i,j,k)/ce%density(i,j,k)
+              ce%temperature(i,j,k) = ce%temperature(i,j,k)/ce%density(i,j,k)
+            else
+              ce%velocity(:,i,j,k)  = 0._R8
+              ce%temperature(i,j,k) = 0._R8
+            endif
+            ce%density(i,j,k) = ce%density(i,j,k)/coarse%vol(b)%v(i,j,k)
+            ce%np(i,j,k)      = ce%np(i,j,k)/coarse%vol(b)%v(i,j,k)
+          enddo; enddo; enddo
           end associate
-        enddo; enddo; enddo
-        ! per coarse cell: the sums over its volume, and over its mass
-        associate (ce => coarse%eul(b,m))
-        do k = 1, n(3)
-        do j = 1, n(2)
-        do i = 1, n(1)
-          ct = ct + [ce%density(i,j,k), ce%np(i,j,k), ce%velocity(:,i,j,k), ce%temperature(i,j,k)]
-          if (ce%density(i,j,k)/coarse%vol(b)%v(i,j,k) > toll) then
-            ce%velocity(:,i,j,k) = ce%velocity(:,i,j,k)/ce%density(i,j,k)
-            ce%temperature(i,j,k) = ce%temperature(i,j,k)/ce%density(i,j,k)
-          else
-            ce%velocity(:,i,j,k)  = 0._R8
-            ce%temperature(i,j,k) = 0._R8
-          endif
-          ce%density(i,j,k) = ce%density(i,j,k)/coarse%vol(b)%v(i,j,k)
-          ce%np(i,j,k)      = ce%np(i,j,k)/coarse%vol(b)%v(i,j,k)
-        enddo; enddo; enddo
-        end associate
+          e(1,:) = ft; e(2,:) = ct; e(3,:) = at
+        endif
+        call Root_Gather( b, e, size(e) )
         do q = 1, 6
           write(nm,'(A,I0,2A)') 'igloo-euler(', m, ')-', trim(EUL_NAME(q))
-          call Add_Total( 'IGLOO', nm, b, ft(q), ct(q), at(q) )
+          call Add_Total( 'IGLOO', nm, b, e(1,q), e(2,q), e(3,q) )
         enddo
       enddo
     enddo
@@ -2499,7 +2512,8 @@ contains
   !> What ICE hands the gas, restricted to the coarse level crs: per family, ICE_Cell's rate with its removals' (the
   !  rates in force: a start on the coarse grids steps MOSE in pseudo-time, so they go as rates) times the sub-cells'
   !  volume, summed, over the coarse cell's own volume, which ICExMOSE multiplies back (on a curved mesh it is not the
-  !  sub-cells' sum). The totals of every row, for the report.
+  !  sub-cells' sum). The totals of every row, for the report. On MPI ranks each rank its own blocks, their totals to
+  !  rank 0.
   subroutine Restrict_ICE ( fine, crs, ICE_domain )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: np, nprim
@@ -2511,7 +2525,7 @@ contains
     type(ICE_domain_type),  intent(in) :: ICE_domain
     type(exchange_t) :: x
     integer  :: b, g, n(3), i, j, k, p(3), imat
-    real(R8) :: r(nprim), datum, rt(nprim), ra(nprim)
+    real(R8) :: r(nprim), datum, rt(nprim), ra(nprim), tq(3,nprim)
     logical  :: mapped
     character(len=32) :: nm
 
@@ -2520,31 +2534,36 @@ contains
     do b = 1, size(crs%blk)
       n = crs%blk(b)%dim
       do g = 1, ngroups
-        imat   = mat_of(g)
-        mapped = Converts(imat)
-        allocate(coarse%ice(b,g)%w(nprim, n(1), n(2), n(3)), source=0._R8)
-        rt = 0._R8; ra = 0._R8
-        do k = 1, fine%blk(b)%dim(3)
-        do j = 1, fine%blk(b)%dim(2)
-        do i = 1, fine%blk(b)%dim(1)
-          p = Parent( b, i, j, k )
-          r = 0._R8
-          x = exchange_rate( ICE_domain%blk(b), g, i, j, k )
-          call ICE_Cell ( imat, mapped, x, r, datum )
-          if (mapped) call Removal_Rate ( g, b, i, j, k, imat, 0._R8, r, datum )
-          r = r*fine%blk(b)%vol(i,j,k)
-          coarse%ice(b,g)%w(:,p(1),p(2),p(3)) = coarse%ice(b,g)%w(:,p(1),p(2),p(3)) + r
-          rt = rt + r
-          ra = ra + abs(r)
-        enddo; enddo; enddo
-        ! the totals as amounts per second (times the volumes), then per the coarse cell's volume
+        tq = 0._R8
+        if (is_local_block(b)) then
+          imat   = mat_of(g)
+          mapped = Converts(imat)
+          allocate(coarse%ice(b,g)%w(nprim, n(1), n(2), n(3)), source=0._R8)
+          rt = 0._R8; ra = 0._R8
+          do k = 1, fine%blk(b)%dim(3)
+          do j = 1, fine%blk(b)%dim(2)
+          do i = 1, fine%blk(b)%dim(1)
+            p = Parent( b, i, j, k )
+            r = 0._R8
+            x = exchange_rate( ICE_domain%blk(b), g, i, j, k )
+            call ICE_Cell ( imat, mapped, x, r, datum )
+            if (mapped) call Removal_Rate ( g, b, i, j, k, imat, 0._R8, r, datum )
+            r = r*fine%blk(b)%vol(i,j,k)
+            coarse%ice(b,g)%w(:,p(1),p(2),p(3)) = coarse%ice(b,g)%w(:,p(1),p(2),p(3)) + r
+            rt = rt + r
+            ra = ra + abs(r)
+          enddo; enddo; enddo
+          ! the totals as amounts per second (times the volumes), then per the coarse cell's volume
+          tq(:,1:np) = Row_Totals( rt, ra, coarse%ice(b,g)%w, np )
+          do k = 1, n(3)
+          do j = 1, n(2)
+          do i = 1, n(1)
+            coarse%ice(b,g)%w(:,i,j,k) = coarse%ice(b,g)%w(:,i,j,k)/crs%blk(b)%vol(i,j,k)
+          enddo; enddo; enddo
+        endif
+        call Root_Gather( b, tq, 3*np )
         write(nm,'(A,I0,A)') 'ice(', g, ')'
-        call Add_Row_Totals( 'ICE', trim(nm), b, rt, ra, coarse%ice(b,g)%w, np )
-        do k = 1, n(3)
-        do j = 1, n(2)
-        do i = 1, n(1)
-          coarse%ice(b,g)%w(:,i,j,k) = coarse%ice(b,g)%w(:,i,j,k)/crs%blk(b)%vol(i,j,k)
-        enddo; enddo; enddo
+        call Add_Row_Totals( 'ICE', trim(nm), b, tq(:,1:np) )
       enddo
     enddo
 
@@ -2553,16 +2572,16 @@ contains
 
   !> The totals of rows 1:nq of the coarse sums w of block b against the finest grid's, ft, and its magnitudes, at,
   !  each named by its row: <what>-rho(<species>), <what>-mom(<1..3>), <what>-energy.
-  subroutine Add_Row_Totals ( who, what, b, ft, at, w, nq )
+  subroutine Add_Row_Totals ( who, what, b, t )
     use MOSE_Global_m, only: nsc, nu, np
     implicit none
     character(len=*), intent(in) :: who, what
-    integer,          intent(in) :: b, nq
-    real(R8),         intent(in) :: ft(:), at(:), w(:,:,:,:)
+    integer,          intent(in) :: b
+    real(R8),         intent(in) :: t(:,:)
     integer :: q
     character(len=32) :: nm
 
-    do q = 1, nq
+    do q = 1, size(t, 2)
       if (q <= nsc) then
         write(nm,'(2A,I0,A)') what, '-rho(', q, ')'
       elseif (q < np) then
@@ -2570,9 +2589,25 @@ contains
       else
         nm = what//'-energy'
       endif
-      call Add_Total( who, nm, b, ft(q), sum(w(q,:,:,:)), at(q) )
+      call Add_Total( who, nm, b, t(1,q), t(2,q), t(3,q) )
     enddo
 
   end subroutine Add_Row_Totals
+
+
+  !> The totals of the rows 1 to nq of a block's restriction, on its rank: per row the finest grid's ft, the coarse
+  !  level's (the sum of w over the coarse cells), the finest grid's sum of magnitudes at.
+  pure function Row_Totals ( ft, at, w, nq ) result( t )
+    implicit none
+    real(R8), intent(in) :: ft(:), at(:), w(:,:,:,:)
+    integer,  intent(in) :: nq
+    real(R8) :: t(3,nq)
+    integer  :: q
+
+    do q = 1, nq
+      t(:,q) = [ft(q), sum(w(q,:,:,:)), at(q)]
+    enddo
+
+  end function Row_Totals
 
 end module hydraMI2_Mod_Coupling
