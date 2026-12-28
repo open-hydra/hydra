@@ -21,6 +21,14 @@
 # '[WARNING] OUTPUT/gas-igloo-relaxation.bin was not written (status N)', N > 0, and the run ends:
 #   unwritten: part1 so planted: no store left, neither a file nor the directory renamed over its name;
 #   kept     : the restart so planted: part1's store left as it was, byte for byte (its header iteration M, not 2M).
+# A full disk, imitated by a limit on the size of every file the run writes (RLIMIT_FSIZE at half part1's store; SIGXFSZ
+# blocked, so that a write past it fails instead of ending the run; the log goes through a pipe, out of its reach):
+# gfortran loses the error of the write that empties its buffer (WRITE and CLOSE give 0, the file is cut), ifx reports
+# it at the write. Either way the same warning, and the run ends. MOSE writes no residual row in those runs
+# (res-diter = 1000): built with ifx, it stops at a row it cannot write (forrtl: severe (38)).
+#   full     : part1 so limited: no store left, nor its temporary file;
+#   full-kept: the restart so limited: it reads part1's store, which is left byte for byte.
+# The fields the limit cuts are not judged here (they are MOSE's, written through ORION).
 # Not seen: sol-overwrite = false; a restart killed during the write of the store (the rename is the one of ICE's
 # hand-off, which `restart` kills); threads other than the gate's.
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
@@ -37,11 +45,29 @@ deck() {  # deck <name> <N-coupling> <MOSE-iter> <IGLOO-coupling>: evap-box with
   sed -i -e "s/^N-coupling *=.*/N-coupling    = $2/" -e "s/^MOSE-iter *=.*/MOSE-iter     = $3/" \
          -e "s/^IGLOO-coupling *=.*/IGLOO-coupling = $4/" -e "s/^relaxation *=.*/relaxation    = true/" "$d/input.ini"
   echo "$d"; }
-again() {  # again <name> [command on the store, run in the copy]: part1 restarted for a sweep and M iterations
+capped() {  # capped <bytes> <command...>: the command, every file it writes limited to <bytes> (RLIMIT_FSIZE, SIGXFSZ
+            # blocked: a write past it fails); its output to run.log through a pipe, which the limit does not reach
+  python3 -c '
+import resource, shutil, signal, subprocess, sys
+n = int(sys.argv[1])
+def cap():
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGXFSZ})
+    resource.setrlimit(resource.RLIMIT_FSIZE, (n, n))
+with open("run.log", "wb") as log:
+    p = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=cap)
+    shutil.copyfileobj(p.stdout, log)
+    sys.exit(p.wait())' "$@"; }
+again() {  # again <name> [command on the store, run in the copy]: part1 restarted for a sweep and M iterations;
+           # with CAP set, every file it writes limited to CAP bytes (capped), no residual row (res-diter = 1000)
   local d=$run/$1; rm -rf "$d"; cp -rp "$p1" "$d"
   sed -i -e 's/^IGLOO-coupling *=.*/IGLOO-coupling = sources none/' -e '/^\[MOSE-Parameters\]/a newrun = false' "$d/input.ini"
   [ -n "${2:-}" ] && (cd "$d" && eval "$2")
-  (cd "$d" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" "$exe" > run.log 2>&1); }
+  if [ -n "${CAP:-}" ]; then
+    sed -i '/^\[MOSE-IO\]/a res-diter = 1000' "$d/input.ini"
+    (cd "$d" && ulimit -s unlimited && KMP_STACKSIZE=100M capped "$CAP" timeout "${RUN_TIMEOUT:-3600}" "$exe")
+  else
+    (cd "$d" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "${RUN_TIMEOUT:-3600}" "$exe" > run.log 2>&1)
+  fi; }
 dist() { python3 -B "$here/fields.py" "$one/OUTPUT/gas-field.tec" "$run/$1/OUTPUT/gas-field.tec"; }
 says() { grep -qF -- "$2" "$run/$1/run.log"; }
 
@@ -88,4 +114,16 @@ again kept "mkdir OUTPUT/gas-igloo-relaxation.part.bin"
 n=$(grep -c "$UNW" "$run/kept/run.log")
 expect "kept: the restart reads the store, its write warned ($n warning(s)), part1's store left byte for byte" \
   eval "ended $run/kept/run.log && says kept \"$READ\" && [ $n -ge 1 ] && cmp -s $p1/$F $run/kept/$F"
+
+L=$(( $(stat -c %s "$p1/$F") / 2 ))
+fu=$(deck full "1 1" "0 $M" "sources sources"); sed -i '/^\[MOSE-IO\]/a res-diter = 1000' "$fu/input.ini"
+(cd "$fu" && rm -rf OUTPUT && mkdir OUTPUT && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
+   && KMP_STACKSIZE=100M capped $L timeout "${RUN_TIMEOUT:-3600}" "$exe")
+n=$(grep -c "$UNW" "$fu/run.log"); left=$(stat -c %s "$fu/$F" 2>/dev/null || echo no)
+expect "full: files limited to $L bytes: the run ends, the store's write warned ($n warning(s)), no store left ($left bytes)" \
+  eval "ended $fu/run.log && [ $n -ge 1 ] && [ ! -e $fu/$F ] && [ ! -e $fu/OUTPUT/gas-igloo-relaxation.part.bin ]"
+CAP=$L again full-kept
+n=$(grep -c "$UNW" "$run/full-kept/run.log")
+expect "full-kept: files limited to $L bytes: the restart reads the store, its write warned ($n warning(s)), part1's store kept" \
+  eval "ended $run/full-kept/run.log && says full-kept \"$READ\" && [ $n -ge 1 ] && cmp -s $p1/$F $run/full-kept/$F"
 finish

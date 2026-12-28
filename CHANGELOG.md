@@ -101,6 +101,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `hydra-MI2`: IGLOO's under-relaxation store cut short by a full disk (or a quota, a file-size limit) is a store that
+  was not written, `[WARNING] OUTPUT/<prefix>igloo-relaxation.bin was not written (status 5100)`, and the previous one
+  stays. Built with gfortran, whose writes and close of the store gave no error when the data were still in its
+  buffer, the cut file was taken as the store. The coupler compares the file's size after its close with what it
+  wrote (`relax-restart` legs `full`, `full-kept`).
 - `hydra-MI2`: a cycle in which MOSE and ICE take their steps together stops before its next step when ICE, reading its
   own `input.ini` again during the run (`[ICE-IO] ini-diter`), is no longer time-accurate; the cycle went on, MOSE
   in physical time and ICE in pseudo-time.

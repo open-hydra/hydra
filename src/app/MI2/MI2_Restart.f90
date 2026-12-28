@@ -568,6 +568,7 @@ contains
     use MOSE_Config_Types_m,   only: MOSE_sim => obj_sim_param
     use hydra_Config_Types_m,  only: hydra_obj_io
     use Lib_AtomicFile,        only: atomic_part_name, atomic_commit, atomic_abort
+    use hydra_Mod_Close,       only: Close_Written
     implicit none
     character(len=:), allocatable :: f, part
     integer :: u, err, cerr
@@ -584,7 +585,8 @@ contains
       write(u, iostat=err) RELAX_HEAD, MOSE_sim%iter_general
       if ( err == 0 ) call Write_Relaxation_Store( u, err )
       if ( err == 0 ) write(u, iostat=err) RELAX_TAIL
-      close(u, iostat=cerr)
+      ! a write gfortran lost (full disk) leaves the file shorter than the unit: a failed write too
+      cerr = Close_Written( u, part )
       if ( err == 0 ) err = cerr
     endif
     if ( err == 0 ) then

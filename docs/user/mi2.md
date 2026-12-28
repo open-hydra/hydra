@@ -1008,6 +1008,9 @@ or a full disk find the previous complete file. The value is the coupler's for i
 `[<solver>-IO] atomic-output` is set keeps its own. A file that cannot be written is a warning,
 `[WARNING] <file> was not written (status N)`, and the run goes on with the previous file; the restart that follows
 reads the previous one (a field and the coupler's files of different outputs then follow the restart rules above).
+A full disk is such a write: gfortran does not report it at the write nor at the close when the data were still in
+its buffer, so the coupler compares the size of the under-relaxation store on disk after its close with what it
+wrote, and a store cut short is not written (status 5100).
 Every run removes at its start, a restart included, and at its normal end the temporary files of the coupler's files a
 stopped run left (a line counts them); each solver does the same for its own. On [MPI ranks](#mpi-ranks) rank 0 writes
 the coupler's files (IGLOO's population, which IGLOO gathers on it, and the under-relaxation store, whose blocks it
