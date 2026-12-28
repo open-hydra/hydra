@@ -22,7 +22,7 @@
 !  each coarse cell's sub-cells (Before_MOSE_Iteration).
 module hydraMI2_Mod_Coupling
   use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, is_local_block, mpi_size_, Global_Max, Global_Sum_I, Chain_Take, &
-                          Chain_Pass, Chain_End, Mesh_Carrier
+                          Chain_Pass, Chain_End, Mesh_Carrier, Root_Gather
   use iso_fortran_env,   only: R8 => real64
   use hydraMI2_Channels, only: channel_t
   use IGLOO_data_block,  only: obj_eulerblock
@@ -39,7 +39,7 @@ module hydraMI2_Mod_Coupling
   public :: Open_Removals, Close_Removals, After_ICE_Step, ICE_Block_Mean, Take_ICE_Removals, Add_ICE_Means
   public :: IGLOO_Gen_Accumulate, IGLOO_Gen_Deliver
   public :: Relaxation_Take_Whole, Relaxation_Store_Live
-  public :: Write_Relaxation_Store, Read_Relaxation_Store, Drop_Relaxation_Store
+  public :: Write_Relaxation_Store, Read_Relaxation_Store, Drop_Relaxation_Store, Gather_Relaxation_Store
   public :: Before_MOSE_Iteration, Fill_Finest_Grid, Evaluate_Gas_Once, Restricted_Totals
 
   !> The sources a condensed solver last produced. They stay in force, and MOSE keeps reading them, until that
@@ -1269,6 +1269,20 @@ contains
     enddo
 
   end subroutine Write_Relaxation_Store
+
+
+  !> On MPI ranks the store of each block is filled on the rank that owns it: every block's on rank 0, from its owner
+  !  (Root_Gather), before rank 0 writes the store. Rank 0 does not use the other ranks' blocks in the run. Every rank
+  !  calls it; nothing on one rank.
+  subroutine Gather_Relaxation_Store ()
+    implicit none
+    integer :: b
+
+    do b = 1, size(oldResidual)
+      call Root_Gather( b, oldResidual(b)%res, size(oldResidual(b)%res) )
+    enddo
+
+  end subroutine Gather_Relaxation_Store
 
 
   !> The store read back from unit u, as Write_Relaxation_Store left it. why: empty when read whole and of this

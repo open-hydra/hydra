@@ -149,7 +149,8 @@ contains
   !  first relaxed block blends IGLOO's new source with the one the gas had; without it (missing, not whole, of another
   !  mesh, or written at another MOSE iteration: an older binary, a field restored from a backup) that block takes
   !  IGLOO's source whole. Either way the restored gas keeps the source it had: no ramp from zero. After
-  !  Setup_IGLOO_Coupling, which allocates the store.
+  !  Setup_IGLOO_Coupling, which allocates the store. On MPI ranks every rank reads the file, and they take one outcome:
+  !  the store is used on every rank or on none (Same_Reason).
   subroutine Restore_Relaxation ()
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
     use hydraMI2_Mod_Coupling,   only: Read_Relaxation_Store, Drop_Relaxation_Store, Relaxation_Take_Whole
@@ -190,11 +191,16 @@ contains
         close(u)
       endif
     endif
+    ! one outcome on every rank: a store blended on one rank and taken whole on another would make the gas depend on
+    ! the number of ranks
+    call Same_Reason( why )
 
     if ( why == '' ) then
       write(*,'(A)') ' [MI2] IGLOO''s under-relaxation goes on from the source the gas had at MOSE iteration '// &
         Int_Text(MOSE_sim%iter_general)//', read from '//f
     else
+      ! a store this rank read whole is not kept either (and not live: Write_Relaxation asks every rank)
+      call Drop_Relaxation_Store()
       call Relaxation_Take_Whole()
       write(*,*)
       write(*,'(A)') ' [WARNING] MI2: IGLOO''s under-relaxation store '//f//' is not used: '//why//'. The first relaxed MOSE '// &
@@ -557,17 +563,24 @@ contains
   !> IGLOO's under-relaxation store to Relaxation_File, with MOSE's iteration, when it holds a source the gas received.
   !  Unformatted (exact), under the temporary name of Lib_AtomicFile and renamed when whole ([HYDRA-IO] atomic-output):
   !  a run killed during the write keeps the store it had. A failed write is a warning: the previous store stays.
-  !  A run with IGLOO only, which runs on one MPI rank (refused on more at set-up): that rank holds and writes it whole.
+  !  On MPI ranks each rank holds the store of its own blocks: every rank calls it, rank 0 gathers the store of every
+  !  block (Gather_Relaxation_Store), writes it and warns.
   subroutine Write_Relaxation ()
-    use hydraMI2_Mod_Coupling, only: Write_Relaxation_Store, Relaxation_Store_Live
+    use hydraMI2_Mod_Coupling, only: Write_Relaxation_Store, Relaxation_Store_Live, Gather_Relaxation_Store
     use MOSE_Config_Types_m,   only: MOSE_sim => obj_sim_param
     use hydra_Config_Types_m,  only: hydra_obj_io
     use Lib_AtomicFile,        only: atomic_part_name, atomic_commit, atomic_abort
     implicit none
     character(len=:), allocatable :: f, part
     integer :: u, err, cerr
+    logical :: live
 
-    if ( .not. Relaxation_Store_Live() ) return
+    ! one answer on every rank: the gather below is collective
+    live = Relaxation_Store_Live()
+    call Global_Any( live )
+    if ( .not. live ) return
+    call Gather_Relaxation_Store()
+    if ( .not. mpi_is_root ) return
     f = Relaxation_File()
     part = atomic_part_name( f, hydra_obj_io%atomic_output )
     open( newunit=u, file=part, status='replace', form='unformatted', access='stream', action='write', iostat=err )
@@ -606,7 +619,8 @@ contains
   !  renamed when whole ([HYDRA-IO] atomic-output), so that a run killed during the write keeps the population it had;
   !  a failed write is a warning, the previous population stays. Nothing for a steady IGLOO, nor before the parcels
   !  have a time (IGLOO's first shared step, Align_IGLOO_Clock): the population is then the one IGLOO starts from.
-  !  IGLOO runs on one MPI rank (refused on more at set-up), which writes it.
+  !  On MPI ranks every rank calls it: IGLOO gathers the parcels on rank 0, which writes the file, and hands every rank
+  !  its status; rank 0 renames the file or removes it, and warns.
   subroutine Write_Population ( IGLOO )
     use IGLOO_module,          only: obj_IGLOO
     use IGLOO_Mod_Step,        only: time_accurate, run_time, IGLOO_write_population => write_population

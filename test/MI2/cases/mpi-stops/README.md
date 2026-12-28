@@ -16,8 +16,6 @@ cannot be written stops no rank.
 | cleanup | rank 0 in one folder, rank 1 in another, each `OUTPUT/` holding regular files at temporary names of the hand-off, of MOSE's field and of ICE's field as a stopped run leaves them (`part-coupling-x.part.tec`, `gas-field-x.part.tec`, `part-field-x.part.tec`): the run ends (exit 0, each log ends, one claim each); rank 0's three are removed (the coupler's line counts its one), rank 1's are kept and its log, which ends, has no such line, so rank 0, which writes the files, alone removes their temporary files at the start and at the end, and never one a write of rank 0 has not finished; rank 1's folder gets no hand-off; rank 0's `OUTPUT/` and report equal those of `handoff`'s run |
 | invalid | `[HYDRA-IO] atomic-output = sometimes`: every rank stops at set-up, before any step, naming the value, rank 1 in its `MI2-rank1.log` |
 
-The stop of one rank alone (`MI2_Abort`, which ends every rank through `MPI_ABORT`) has no leg: on ranks ICE's own checks refuse a non-finite state before the coupler's, and IGLOO, whose checks reach it, is refused on more than one rank. It gets a leg when IGLOO runs on ranks.
-
 `check.sh <run-dir> <exe>`; `MI2_MPIEXEC` names the launcher (default `mpiexec`), `RUN_TIMEOUT` the time limit of a
 run (default 300 s); one thread per rank. The runs compared give the files and parts of `run.log` of
 `mpi-ice/rank-files.txt`. Two folders are run as one job with the launcher's colon syntax
