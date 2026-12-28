@@ -29,7 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   restarts included, and at its normal end. On MPI ranks rank 0 writes the coupler's files (IGLOO's population, which
   IGLOO gathers on it, and the under-relaxation store, whose blocks it gathers when a re-read turns relaxation on in a
   cycle IGLOO sits out), warns when one cannot be written and removes their temporary files: no rank stops
-  (`mpi-stops` legs `unwritable`, `cleanup`, `invalid`, `relax`). See
+  (`mpi-stops` legs `unwritable`, `cleanup`, `invalid`, `relax`, `relax-full`). See
   [How the files are written](docs/user/mi2.md#how-the-files-are-written).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
@@ -105,7 +105,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   was not written, `[WARNING] OUTPUT/<prefix>igloo-relaxation.bin was not written (status 5100)`, and the previous one
   stays. Built with gfortran, whose writes and close of the store gave no error when the data were still in its
   buffer, the cut file was taken as the store. The coupler compares the file's size after its close with what it
-  wrote (`relax-restart` legs `full`, `full-kept`).
+  wrote (`relax-restart` legs `full-1024`, `full-half`, `full-last`, `full-kept`; `mpi-stops` leg `relax-full`).
 - `hydra-MI2`: a cycle in which MOSE and ICE take their steps together stops before its next step when ICE, reading its
   own `input.ini` again during the run (`[ICE-IO] ini-diter`), is no longer time-accurate; the cycle went on, MOSE
   in physical time and ICE in pseudo-time.

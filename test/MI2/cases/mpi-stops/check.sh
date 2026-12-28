@@ -40,7 +40,13 @@
 #            IGLOO frozen (IGLOO-coupling = none), input.ini given relaxation = true once cycle 1 has begun and read
 #            at cycle 2's step 120: MOSE blends IGLOO's frozen sources, each rank in its own blocks; the runs on 1
 #            and 2 ranks end, every block of each under-relaxation store holds a value, and rank 0 writes the store
-#            of every block: the store on 2 ranks equals the one-rank store byte for byte.
+#            of every block: the store on 2 ranks equals the one-rank store byte for byte;
+#  relax-full: relax's run on 2 ranks with [HYDRA-IO] atomic-output = nosync and, once cycle 1 has begun, a symbolic
+#            link to /dev/full at the store's temporary name (gas-igloo-relaxation.part.bin; a full disk, which
+#            gfortran does not report at the write nor at the close), MOSE's field written at the end only
+#            (sol-diter = 1000), so that the store's one write is at the end of the run: the runs end, rank 0 warns
+#            that the store was not written, rank 1 warns nothing, and no store is left, neither a file nor the link
+#            renamed over its name.
 # The runs compared give the files and parts of run.log of mpi-ice/rank-files.txt.
 # MI2_MPIEXEC names the launcher (default mpiexec); one thread per rank.
 export LC_ALL=C OMP_NUM_THREADS=1
@@ -225,7 +231,7 @@ expect "invalid: before any step" eval "! grep -q -- '--- Cycle 1' '$d/run.log'"
 # --- relax: IGLOO's under-relaxation store on ranks. relaxation = true is refused wherever a time-accurate IGLOO (the
 # only IGLOO on ranks) couples; a re-read can turn it on in a later cycle where IGLOO is frozen (IGLOO-coupling = none),
 # whose sources MOSE then blends, each rank in its own blocks
-STORE=OUTPUT/gas-igloo-relaxation.bin
+STORE=OUTPUT/gas-igloo-relaxation.bin; PART=OUTPUT/gas-igloo-relaxation.part.bin
 relaxdeck() {  # relaxdeck <label>: rd, mpi-igloo in two cycles, 100 steps with IGLOO and 130 with IGLOO frozen, input.ini
   # read again at step 120 of a cycle (only in cycle 2)
   rd=$(variant "$1" "$cases/mpi-igloo")
@@ -235,8 +241,9 @@ relaxdeck() {  # relaxdeck <label>: rd, mpi-igloo in two cycles, 100 steps with 
     || ko "$1: the deck's keys not set"
   prep "$rd"
 }
-# relaxrun <dir> <ranks>: the run; once cycle 1 has begun, input.ini given relaxation = true (0.5), which the re-read at
-# cycle 2's step 120 takes; rel: the report lines of cycle 2 printed at the edit
+# relaxrun <dir> <ranks> [full]: the run; once cycle 1 has begun, input.ini given relaxation = true (0.5), which the
+# re-read at cycle 2's step 120 takes, and with full a link to /dev/full at the store's temporary name; rel: the report
+# lines of cycle 2 printed at the edit
 relaxrun() {
   local d=$1 n=0 pid
   ( cd "$d" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "$lim" "$mpx" -n "$2" "$exe" > run.log 2>&1 ) &
@@ -244,6 +251,7 @@ relaxrun() {
   until grep -q -- '--- Cycle 1' "$d/run.log" 2> /dev/null || [ $n -ge 2400 ] || ! kill -0 $pid 2> /dev/null; do
     sleep 0.05; n=$((n + 1))
   done
+  [ "${3:-}" = full ] && ln -s /dev/full "$d/$PART"
   sed -i 's/^relaxation *=.*/relaxation    = true\nrelaxation-coeff = 0.5/' "$d/input.ini"
   rel=$(grep -c '\[MI2-report\] cycle 2 step ' "$d/run.log")
   [ "$(grep -cxE 'relaxation += true|relaxation-coeff = 0\.5' "$d/input.ini")" = 2 ] || rel=edit-failed
@@ -287,4 +295,16 @@ v=$(store_cmp "$r1/$STORE" "$r2/$STORE"); rc=$?
 expect "relax: every block of each store holds a value other than zero, the values within ${RELAX_TOL:-0} ($v)" [ $rc = 0 ]
 expect "relax: rank 0 wrote the store of every block: the store on 2 ranks = the one-rank store, byte for byte" \
   cmp -s "$r1/$STORE" "$r2/$STORE"
+
+# --- relax-full
+relaxdeck relax-full; rf=$rd
+sed -i -e '/^\[HYDRA-IO\]/a atomic-output = nosync' -e 's/^sol-diter *=.*/sol-diter     = 1000/' "$rf/input.ini"
+[ "$(grep -cxE 'atomic-output = nosync|sol-diter += 1000' "$rf/input.ini")" = 2 ] || ko "relax-full: the deck's keys not set"
+relaxrun "$rf" 2 full; ef=$rel
+UNW="^ \[WARNING\] $STORE was not written (status [1-9][0-9]*)$"
+w0=$(grep -c "$UNW" "$rf/run.log"); w1=$(grep -c "$UNW" "$rf/MI2-rank1.log")
+expect "relax-full: the runs end (cycle 2's report lines at the edit: $ef), rank 0 warns that the store was not written ($w0 warning(s)), rank 1 warns nothing ($w1)" \
+  eval "[ '$ef' = 0 ] && ended '$rf/run.log' && ended '$rf/MI2-rank1.log' && [ $w0 = 1 ] && [ $w1 = 0 ]"
+expect "relax-full: no store left, neither a file nor the link renamed over its name, nor the link at its temporary name" \
+  eval "[ ! -e '$rf/$STORE' ] && [ ! -L '$rf/$STORE' ] && [ ! -e '$rf/$PART' ] && [ ! -L '$rf/$PART' ]"
 finish

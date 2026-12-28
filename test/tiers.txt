@@ -13,8 +13,8 @@
 # MI2.atomic-output, MF.atomic-output and AF.atomic-output on pcprop4 (ifx 2024.1, Release), 2026-12-23, the shorter
 # of two runs each (1.5 s and 1.6 s; 19.0 s and 19.3 s; 40.8 s and 41.8 s) at a load of 4.0 to 5.5 on 24 cores,
 # scratch on a local disk.
-# relax-restart with its legs full and full-kept (ifx 2023.1, Release), 2026-12-28, 8 cores, the runs on a local disk:
-# 9.88 s and 9.96 s at a load of 2.9 to 3.4, earlier 9.91 s and 10.02 s at 9.7 to 11.0; the case before those two
+# relax-restart with its four full-disk legs (ifx 2023.1, Release), 2026-12-28, 8 cores, the runs on a local disk:
+# 11.69 s and 11.74 s at a load of 0.7 to 0.9, earlier 11.72 s and 12.04 s at 1.7 to 2.0; the case before those
 # legs took 8.34 s and 8.36 s there (9.4 s and 9.5 s on 2026-12-23, 24 cores).
 # pyrolysis-wall-inlet on sprop2 (ifx 2023.1, RELEASE), 2026-12-17, one run of its three legs at a load of about 67 on
 # 48 cores.
@@ -56,7 +56,7 @@ MI2.mass-flux-inlet            heavy  141.5
 MI2.inlet-face-velocity        medium -
 MI2.pyrolysis-wall-inlet       light  1.9
 MI2.restart                    heavy  335.4
-MI2.relax-restart              medium 9.9
+MI2.relax-restart              medium 11.7
 MI2.output-cadence             medium 45.3
 MI2.igloo-outputs              medium 8.4
 MI2.igloo-injection            medium 5.3
