@@ -92,6 +92,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Every application requires ORION 2.3 or a later 2.x release (`cmake/Releases.cmake`): its `Lib_AtomicFile`, through
   which `[HYDRA-IO] atomic-output` writes the coupler's files and the coupled walls (with ORION 2.2 hydra does not
   compile). A `deps.lock` that holds an older ORION selects again.
+- `hydra-MF`, `hydra-AF` and `hydra-MI2` require MOSE 1.3, FUSS 1.3, ARES 1.4 and ICE 3.2 or a later release of the
+  same major version (`cmake/Releases.cmake`): each solver's `[<solver>-IO] atomic-output`, whose default
+  `[HYDRA-IO] atomic-output` sets (with the earlier releases hydra does not compile). A `deps.lock` that holds an
+  older release selects again.
 - `hydra-MI2`: a case directory without `filelist.txt` stops with `[ERROR] MI2: no filelist.txt in the case folder`
   and exit status 1; it printed `Error opening filelist.txt` and exited with status 0.
 
