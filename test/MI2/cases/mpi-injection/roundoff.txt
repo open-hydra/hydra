@@ -1,0 +1,33 @@
+# the columns that may hold round-off in each leg of check.sh (rank_compare.py and injection.py twin --roundoff, --leg):
+# <legs> | <part> | <column> | spread or - | <reason>. A column the floor runs move by more than 1e-3 of its scale and this
+# list does not name fails; so does a largest over smallest floor difference above 10 where this list says -.
+# On the train every parcel moves along x and the gas does: the y momentum is zero but for round-off (with the inflow
+# varied by row and block the gas moves along y too: none of these in the other legs).
+train,restart | gas-field.tec | v | - | the gas's y velocity
+train,restart | gas-residual-history.dat | #4 | - | the residual of the y momentum
+train,restart | part-source.tec | Fy | - | IGLOO's y momentum source
+train,restart | [MI2-report] | [MI2-report] gas-momentum #3 | - | the gas's y momentum, at the step's start
+train,restart | [MI2-report] | [MI2-report] gas-momentum #6 | - | the gas's y momentum, at the step's end
+train,restart | [MI2-report] | [MI2-report] igloo-parcels #4 | - | the parcels' y momentum, at the step's start
+train,restart | [MI2-report] | [MI2-report] igloo-parcels #9 | - | the parcels' y momentum, at the step's end
+train,restart | [MI2-report] | [MI2-report] igloo-to-gas #3 | - | the y momentum IGLOO hands the gas
+train,restart | report | parcels0 2 | - | the parcels' y momentum, at the step's start
+train,restart | report | parcels1 2 | - | the parcels' y momentum, at the step's end
+train,restart | population | 9 | - | a live slot's y velocity
+train,restart | part-snapshot-A.bin | V | - | a parcel's y velocity
+# The train: the parcels leave at the gas's velocity and temperature into a uniform gas, so nothing is exchanged and the
+# flow is steady: the exchanges, the residuals and the balances' closures are zero but for round-off.
+train,restart | gas-residual-history.dat | #2 | - | the residual of the mass of a steady uniform flow
+train,restart | gas-residual-history.dat | #3 | - | the residual of the x momentum of a steady uniform flow
+train,restart | gas-residual-history.dat | #6 | - | the residual of the energy of a steady uniform flow
+train,restart | part-source.tec | Fx | - | IGLOO's x momentum source, no slip
+train,restart | part-source.tec | E | - | IGLOO's energy source, no slip and no temperature difference
+train,restart | [MI2-report] | [MI2-report] igloo-to-gas #2 | - | the x momentum IGLOO hands the gas, no slip
+train,restart | [MI2-report] | [MI2-report] igloo-to-gas #5 | - | the energy IGLOO hands the gas, no exchange
+train,restart | [balances] | Handed #1 | - | what IGLOO hands the gas over the run, no exchange
+# the closures: differences of totals that agree to round-off; one floor run moves a closure by 1e-16 of its scale where
+# another moves it by a tenth, so the bound, from the largest move, is the stable one (six floor runs give the largest
+# of three)
+train,restart | [balances] | Gas gained #2 | spread | the gas's gain over the run, zero but for round-off with no exchange
+train,restart | [balances] | Change #1 | spread | the gas's change over the run, zero but for round-off with no exchange
+train,restart | [balances] | Rel. error #2 | spread | the closure's relative error, a ratio of two round-off values

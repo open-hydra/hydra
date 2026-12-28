@@ -1,0 +1,5 @@
+# the columns that may hold round-off in the leg of check.sh (rank_compare.py --roundoff, --leg): <legs> | <part> |
+# <column> | spread or - | <reason>. A column the floor runs move by more than 1e-3 of its scale and this list does not
+# name fails; so does a largest over smallest floor difference above 10 where this list says -.
+# None: the rows move at +40 and -40 m/s along x, their numbers varied by row and block, so the gas and the drops move
+# along y too and no momentum is zero but for round-off.

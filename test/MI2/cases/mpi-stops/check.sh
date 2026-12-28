@@ -3,7 +3,8 @@
 # The refusals, the stops and the readings that every rank must take together, on 2 MPI ranks (an MPI build of
 # hydra-MI2), on mpi-ice's deck unless said. A refusal or a stop ends every rank with its message and an exit code that
 # is neither 0 nor the time limit's 124 (a rank left waiting for the others would reach the limit). Claims:
-#  igloo   : igloo-exchange (IGLOO) on 2 ranks is refused at set-up;
+#  igloo   : igloo-burn (a steady IGLOO) on 2 ranks is refused after IGLOO's set-up, by the coupler: no rank reaches
+#            IGLOO's own refusal of a steady sweep in block mode (which a run past the coupler's stop meets);
 #  setup   : rank 0 runs in one folder, rank 1 in another whose input.ini differs (an allowed key that MI2 refuses):
 #            both ranks say that they did not read the same input.ini;
 #  start   : the same two folders, rank 1's INPUT/part-phase.txt written otherwise (the same value), its
@@ -62,8 +63,11 @@ restart() {  # restart <run dir> <dir>: a copy of the run, newrun = false for MO
 }
 
 # --- igloo
-d=$(variant igloo "$cases/igloo-exchange"); prep "$d"; go "$d" 2; rc=$?
-stopped "igloo: IGLOO on 2 ranks refused" $rc "$d/run.log" '[ERROR] MI2: IGLOO on more than one MPI rank is not available yet'
+d=$(variant igloo "$cases/igloo-burn"); prep "$d"; go "$d" 2; rc=$?
+stopped "igloo: a steady IGLOO on 2 ranks refused" $rc "$d/run.log" \
+  '[ERROR] MI2: a steady IGLOO ([IGLOO-Numerics] time-accurate = false) on more than one MPI rank is not available yet'
+expect "igloo: stopped by the coupler, before IGLOO's own refusal of a steady sweep on ranks" \
+  eval "! cat '$d/run.log' '$d'/MI2-rank*.log 2> /dev/null | grep -qF 'IGLOO: block mode: solve is not available yet'"
 
 # --- setup
 a=$(variant setup-a "$cases/mpi-ice"); b=$(variant setup-b "$cases/mpi-ice")

@@ -31,19 +31,35 @@ cloned over SSH: the build needs access to it.
 
 ### MPI ranks
 
-`figaro build hydra-MI2 --compilers=intel --use-openmp --use-mpi` builds an executable that runs MOSE and ICE on MPI
-ranks, each rank with its OpenMP threads: in the case directory, after `filelist.txt` (see [Run](#run)),
-`mpirun -n <r> <path>/hydra_MI2`. Both solvers take MOSE's partition of the blocks, a block whole on one rank: ranks
-beyond the number of blocks have no work. The coupler's sums over the blocks run in block order, so the results do
-not depend on the number of ranks. Rank 0 writes the log of the run; the other ranks write their output, their errors
-included, to `MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
+`figaro build hydra-MI2 --compilers=intel --use-openmp --use-mpi` builds an executable that runs MOSE, ICE and a
+time-accurate IGLOO (`[IGLOO-Numerics] time-accurate = true`) on MPI ranks, each rank with its OpenMP threads: in the
+case directory, after `filelist.txt` (see [Run](#run)), `mpirun -n <r> <path>/hydra_MI2`. The three take MOSE's
+partition of the blocks, a block whole on one rank: ranks beyond the number of blocks have no work. Each rank's IGLOO
+integrates the parcels in the cells of its blocks and hands a parcel on to the rank of the block it enters; the coupler
+hands each rank's IGLOO the gas of that rank's blocks only, and at gas order 2 a ghost value whose source block another
+rank owns is computed by that rank and sent. IGLOO's files are written under the names of a run on one rank. The
+coupler's sums over the blocks run in block order, so a run of MOSE and ICE does not depend on the number of ranks;
+IGLOO adds the sums of its ranks in rank order, so with one thread per rank a run on a given number of ranks repeats bit
+for bit (IGLOO's threads add a cell's deposits in no fixed order). A coupled run on ranks is not bit-identical to one
+rank in general: when parcels share cells, the deposits of several parcels in one cell are summed in another order on
+ranks, also where all the parcels of each cell belong to one rank, and from some step on the clock moves by an ulp; at
+gas order 2 on curved faces between ranks, one parcel per cell started on the centre lines of the cells differed at
+round-off too in one population (every row at +40 m/s: 5.5e-13 of the gas velocity's scale, measured on
+`test/MI2/cases/mpi-igloo`) and not in another (that deck's, its rows alternating and their numbers varied by row and
+block), and that deck, one parcel per cell off those lines, is bit-identical (measured, not proven). IGLOO's totals in
+the coupling report (`[MI2-Coupling] report`) are summed on each rank, then over the ranks, and can differ from one
+rank's at round-off. Rank 0 writes the log of the run; the other ranks write their output, their errors included, to
+`MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
 
-Refused at set-up on more than one rank: IGLOO (`IGLOO-coupling` in `[HYDRA-Parameters]`), which tracks each parcel
-through the whole gas field and runs on one rank only; and MOSE's grid levels (`[MOSE-Multigrid] levels` above 1)
-with ICE or IGLOO. Every rank reads `input.ini`, `filelist.txt`, the phase files and the coupling files at set-up,
-and the ranks stop when they did not all read the same file, naming it; when `input.ini` is read again during the
-run, rank 0 reads it and every rank takes its text. At an ICE restart the
-ranks read ICE's hand-off back together, or all go without it.
+Refused at set-up on more than one rank: a steady IGLOO (`[IGLOO-Numerics] time-accurate = false`), which sweeps each
+parcel through the whole gas field; and MOSE's grid levels (`[MOSE-Multigrid] levels` above 1) with ICE or IGLOO.
+IGLOO's own set-up stops on more than one rank at a 103 connection between two ranks' blocks. Any partition of the
+blocks is allowed at both gas orders. IGLOO follows its boundary file and MOSE its own, on any number of ranks: where
+IGLOO's file connects a face that the gas file makes a wall, the run on ranks acts as on one rank
+(`test/MI2/cases/mpi-igloo`, measured at gas orders 2 and 1). Every rank reads `input.ini`, `filelist.txt`, the phase
+files and the coupling files at set-up, and the ranks stop when they did not all read the same file, naming it; when
+`input.ini` is read again during the run, rank 0 reads it and every rank takes its text. At an ICE restart the ranks
+read ICE's hand-off back together, or all go without it.
 
 ---
 
@@ -407,9 +423,12 @@ its stages in that step. A boundary file of IGLOO's phase with an inlet face nee
 the key above 0 the set-up stops on a boundary file of IGLOO's phase that holds a particle code without an inlet
 payload (404 to 410, 412, 414 to 420, 501, 502), or an inlet record that injects (a loading above 0) with a single
 size (no spread) and a radius, field 6, not positive (its size law gives no positive diameter), and otherwise prints
-` IGLOO: time-accurate injection: <n> sites, <p> points, parcels-per-cell = <N>`. Each group numbers the parcels it
-releases on from its last ID (from 1 in a run without a population file); the run stops before an ID would pass
-2147483647, the largest 32-bit integer. IGLOO writes a row per released parcel to
+` IGLOO: time-accurate injection: <n> sites, <p> points, parcels-per-cell = <N>`. Each group numbers its releases from a
+base, its last ID when its sites start (0 in a run without a population file; a restart from IGLOO's own population
+file keeps the base the file records): the k-th release (k from 0) of site s of its S sites takes the ID base + s + S k,
+on any number of ranks. Parcel IDs are 64-bit integers: the run stops before an ID would
+pass 9223372036854775807, or before a site's count of releases, a 32-bit integer of the population file, would pass
+2147483647. IGLOO writes a row per released parcel to
 `OUTPUT/<IGLOO prefix>injection-<material>.dat` (`.bin`) with `[IGLOO-IO] out-injection` (on by default), one file
 for the run as its exit records, and the coupling report's `igloo-injected` line gives the mass released since the
 run's start and the mass the inlet faces hold (`test/MI2/cases/igloo-injection`).
