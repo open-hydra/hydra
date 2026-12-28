@@ -56,6 +56,7 @@
 # executable was built with); MI2_MPIEXEC names the launcher (default mpiexec).
 export LC_ALL=C
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
+case $run in *,*) ko "the run directory $run holds a comma: the floor runs are named comma-separated"; finish;; esac
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); M2=$(cd "$here/../.." && pwd); H=$(cd "$M2/../.." && pwd)
 MPIEXEC=${MI2_MPIEXEC:-mpiexec}
 PFILES='(trajectories|outloc|scatter|snapshot|planes|injection)-[^/]*\.dat$'

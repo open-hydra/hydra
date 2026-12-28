@@ -6,7 +6,6 @@ that is neither 0 nor the time limit's 124: a rank left waiting for the others w
 
 | claim | what |
 |---|---|
-| igloo | `igloo-burn` (a steady IGLOO) on 2 ranks is refused after IGLOO's set-up: a steady IGLOO runs on one rank only (a time-accurate one runs on the blocks of each rank); no rank reaches IGLOO's own refusal of a steady sweep in block mode, the one stop that also rejects this input, later |
 | abort | `OUTPUT/part-coupling.tec.part` made a folder: rank 0 cannot write ICE's hand-off and stops alone (`MI2_Abort`), and `MPI_ABORT` ends the other rank (the launcher's line, Open MPI's or Intel MPI's) |
 | setup | rank 0 runs in one folder, rank 1 in another whose `input.ini` holds an allowed key MI2 refuses (`[HYDRA-Multigrid] cycle = v`): both ranks say that they did not read the same `input.ini`, rank 0 on the console, rank 1 in its `MI2-rank1.log` |
 | start | the same two folders, rank 1's `INPUT/part-phase.txt` written otherwise (`emissivity=0.0` for `emissivity=0`), its `INPUT/part-coupling.txt` removed or given a line its parser refuses (`bogus line`), or its `filelist.txt` in another order: every rank stops, naming the file (`the MPI ranks did not all read the same <file>`). The coupling file is compared before it is parsed: a rank that parsed first would stop alone while the others wait |

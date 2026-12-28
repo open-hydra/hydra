@@ -215,12 +215,6 @@ contains
 
     call MOSE%setup( MOSE_simulation )
     call Check_MOSE_Grid_Levels()
-    ! MOSE's coarse levels with a condensed solver on more than one rank: refused
-    if ( mpi_size_ > 1 .and. MOSE_obj_multigrid%MGL > 1 .and. (hydra_MI2_obj%run_ICE .or. hydra_MI2_obj%run_IGLOO) ) then
-      write(*,'(A)') ' [ERROR] MI2: [MOSE-Multigrid] levels > 1 with ICE or IGLOO on more than one MPI rank is '// &
-        'refused: run on one rank, or with levels = 1'
-      call MI2_Stop_All()
-    endif
 
     if ( hydra_MI2_obj%run_ICE ) then
       ! ICE's gas carrier, the same at every rank count: MOSE's blocks and mesh (rank 0's), ICE's 10 variables zero
@@ -242,13 +236,8 @@ contains
       if ( mpi_size_ > 1 ) call IGLOO%set_block_owner( block_owner )
       call Gas_Field_For_IGLOO( MOSE_simulation%domain(1), MOSE_simulation%IOfield(1), gas_for_igloo )
       call IGLOO%setup( gas_for_igloo )
+      call Check_Owners( 'IGLOO' )
       call Set_IGLOO_Clock( IGLOO_time_accurate(IGLOO) )
-      ! a steady IGLOO on more than one rank: refused (its sweep does not run on the blocks of each rank)
-      if ( mpi_size_ > 1 .and. .not. IGLOO_time_accurate(IGLOO) ) then
-        write(*,'(A)') ' [ERROR] MI2: a steady IGLOO ([IGLOO-Numerics] time-accurate = false) on more than one MPI '// &
-          'rank is not available yet: run this case on one rank'
-        call MI2_Stop_All()
-      endif
       call Take_Phase( 'IGLOO', IGLOO_phase_prefix )
       call Setup_IGLOO_Coupling( MOSE_simulation%domain(1), IGLOO )
       ! a restart: a time-accurate IGLOO's population read back, or IGLOO's restart rule

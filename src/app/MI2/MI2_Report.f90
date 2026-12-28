@@ -391,7 +391,7 @@ contains
     type(MOSE_domain_type) :: crs, fine
 
     if ( .not. hydra_MI2_obj%report ) return
-    ! the probes copy every block's volumes and gas: only for a source or a channel (MOSE alone holds no other rank's)
+    ! nothing to probe without a source or a channel
     if ( .not. (IGLOO_src%ready .or. ICE_src%ready .or. lawsOn) ) return
     t = Restricted_Totals()
     if ( IGLOO_src%ready ) call Lines( 'IGLOO' )
@@ -438,7 +438,7 @@ contains
 
 
   !> probe, a copy of MOSE_domain's cells for the per-stage routines (level, cells, volumes, state) with a zero residual
-  !  and a zero dtlocal (no floor guard), so that its residual is what they subtract.
+  !  and a zero dtlocal (no floor guard), so that its residual is what they subtract. The blocks of this rank only.
   subroutine Residual_Probe ( MOSE_domain, probe )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     implicit none
@@ -450,6 +450,8 @@ contains
     allocate(probe%blk(size(MOSE_domain%blk)))
     do b = 1, size(MOSE_domain%blk)
       probe%blk(b)%dim = MOSE_domain%blk(b)%dim
+      ! another rank's block: MOSE holds no gas of it here
+      if (.not. is_local_block(b)) cycle
       allocate(probe%blk(b)%vol, source=MOSE_domain%blk(b)%vol)
       allocate(probe%blk(b)%P, source=MOSE_domain%blk(b)%P)
       allocate(probe%blk(b)%R, mold=MOSE_domain%blk(b)%R)
@@ -462,18 +464,23 @@ contains
 
 
   !> The [MI2-report] lines 'residual level <m> <what> row <q>': per row of the residual, what a per-stage routine
-  !  subtracted on the probes fine and crs (and the sum of its magnitudes on fine); the probes' residuals zeroed after.
+  !  subtracted on the probes fine and crs (and the sum of its magnitudes on fine), summed cell by cell in block order
+  !  over the ranks (Chain_Take, Chain_Pass, Chain_End: one rank's sums); the probes' residuals zeroed after.
   subroutine Report_Probe ( what, fine, crs )
     use MOSE_Advanced_Types_m, only: MOSE_domain_type
     use MOSE_Global_m,         only: np
     implicit none
     character(len=*),       intent(in)    :: what
     type(MOSE_domain_type), intent(inout) :: fine, crs
-    real(R8) :: ft(np), ct(np), at(np)
+    real(R8) :: ft(np), ct(np), at(np), c(2*np)
     integer  :: b, i, j, k, q
 
     ft = 0._R8; ct = 0._R8; at = 0._R8
     do b = 1, size(fine%blk)
+      if (.not. is_local_block(b)) cycle
+      c = [ft, at]
+      call Chain_Take( b, c )
+      ft = c(1:np); at = c(np+1:2*np)
       do k = 1, fine%blk(b)%dim(3)
       do j = 1, fine%blk(b)%dim(2)
       do i = 1, fine%blk(b)%dim(1)
@@ -481,15 +488,23 @@ contains
         at = at + abs(fine%blk(b)%R(1:np,i,j,k))
       enddo; enddo; enddo
       fine%blk(b)%R = 0._R8
+      call Chain_Pass( b, [ft, at] )
     enddo
+    c = [ft, at]
+    call Chain_End( c )
+    ft = c(1:np); at = c(np+1:2*np)
     do b = 1, size(crs%blk)
+      if (.not. is_local_block(b)) cycle
+      call Chain_Take( b, ct )
       do k = 1, crs%blk(b)%dim(3)
       do j = 1, crs%blk(b)%dim(2)
       do i = 1, crs%blk(b)%dim(1)
         ct = ct - crs%blk(b)%R(1:np,i,j,k)
       enddo; enddo; enddo
       crs%blk(b)%R = 0._R8
+      call Chain_Pass( b, ct )
     enddo
+    call Chain_End( ct )
     do q = 1, np
       write(*,'(A,I0,1X,A,A,I0,3ES24.16)') ' [MI2-report] residual level ', crs%mg_level, what, ' row ', q, &
         ft(q), ct(q), at(q)

@@ -36,12 +36,13 @@ endforeach()
 #      KIND <exact|identity|contract|robustness|reference>
 #      LABELS <labels>
 #      COMMAND <program> <arguments>
-#      [TIMEOUT <s>] [SETUP <fixture>] [REQUIRES <fixture>...] [SERIAL])
+#      [TIMEOUT <s>] [SETUP <fixture>] [REQUIRES <fixture>...] [SERIAL] [PROCESSORS <n>] [ENV <VAR=value>...])
 #  SETUP: the test's run is the base another test reads (ctest runs it first); REQUIRES: the bases it reads;
-#  SERIAL: no other test runs beside it.
+#  SERIAL: no other test runs beside it; PROCESSORS: the cores it takes at once (ctest -j counts them); ENV: more
+#  variables of its environment.
 # ---------------------------------------------------------------------------
 function(hydra_test NAME)
-    cmake_parse_arguments(T "SERIAL" "KIND;DESC;TIMEOUT;SETUP" "LABELS;COMMAND;REQUIRES" ${ARGN})
+    cmake_parse_arguments(T "SERIAL" "KIND;DESC;TIMEOUT;SETUP;PROCESSORS" "LABELS;COMMAND;REQUIRES;ENV" ${ARGN})
     if(NOT T_DESC OR NOT T_KIND OR NOT T_LABELS OR NOT T_COMMAND)
         message(FATAL_ERROR "hydra_test(${NAME}): DESC, KIND, LABELS and COMMAND are required")
     endif()
@@ -63,7 +64,10 @@ function(hydra_test NAME)
     endif()
     add_test(NAME ${NAME} COMMAND ${T_COMMAND})
     set_tests_properties(${NAME} PROPERTIES LABELS "${_tier};${T_KIND};${T_LABELS}" TIMEOUT ${T_TIMEOUT}
-                         ENVIRONMENT "KMP_STACKSIZE=100M")
+                         ENVIRONMENT "KMP_STACKSIZE=100M;${T_ENV}")
+    if(T_PROCESSORS)
+        set_tests_properties(${NAME} PROPERTIES PROCESSORS ${T_PROCESSORS})
+    endif()
     if(T_SETUP)
         set_tests_properties(${NAME} PROPERTIES FIXTURES_SETUP ${T_SETUP})
     endif()
@@ -137,6 +141,45 @@ if(EXE_NAME STREQUAL "MI2")
     # fpe builds its binary in a tree that links bin/hydra_MI2 too (restored after): nothing runs beside it
     mi2_case(fpe                 robustness "igloo-evap at gas-order 2 under -fpe0 (builds its own binary)" SERIAL)
 
+    # the rank cases, an MPI build only: MI2.<case>, or MI2.<case>.<leg> for a leg of a case that takes legs (run.sh
+    # -l), each its own test so that legs run side by side; RANKS, the most ranks it starts at once, are its
+    # PROCESSORS. The launcher is the one FindMPI found (MI2_MPIEXEC), IGLOO's tools those of the IGLOO this build
+    # compiles (IGLOO_TOOLS). A machine with fewer cores than RANKS needs its launcher allowed to oversubscribe
+    # (Open MPI: OMPI_MCA_rmaps_base_oversubscribe=1).
+    if(USE_MPI)
+        # mi2_mpi(<case> <leg or -> <ranks> "<DESC>")
+        function(mi2_mpi CASE LEG RANKS DESC)
+            if(LEG STREQUAL "-")
+                set(_name MI2.${CASE})
+                set(_l "")
+            else()
+                set(_name MI2.${CASE}.${LEG})
+                set(_l -l ${LEG})
+            endif()
+            hydra_test(${_name} KIND identity DESC "${DESC}" LABELS MI2 mpi PROCESSORS ${RANKS}
+                ENV "MI2_MPIEXEC=${MPIEXEC_EXECUTABLE}" "IGLOO_TOOLS=${HYDRA_IGLOO_DIR}/tests/tools"
+                COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/MI2/run.sh" -x "${_exe}" -s "${_runs}" -t 1 ${_l} ${CASE})
+        endfunction()
+
+        mi2_mpi(mpi-ice       -        5 "MOSE and ICE on 1, 2, 4 and 5 ranks: the files of one rank")
+        mi2_mpi(mpi-shared    -        5 "MOSE and ICE sharing each time step on 1, 2, 4 and 5 ranks")
+        mi2_mpi(mpi-channel   -        5 "a law channel on 1, 2, 4 and 5 ranks, its limit and shortfall")
+        mi2_mpi(mpi-levels    -        2 "MOSE's grid levels alone, with ICE, a steady IGLOO and its generated mass on 2 ranks")
+        mi2_mpi(mpi-stops     -        2 "the refusals and the stops every rank takes together")
+        mi2_mpi(mpi-igloo     -        5 "a time-accurate IGLOO on 1, 2, 4 and 5 ranks: its parcels handed between ranks")
+        mi2_mpi(mpi-three     -        4 "MOSE, ICE and a time-accurate IGLOO sharing each step on 1, 2 and 4 ranks")
+        foreach(_leg train slip zero across curve atrain)
+            mi2_mpi(mpi-injection ${_leg} 4 "a time-accurate IGLOO's inlet faces on ranks, leg ${_leg}")
+        endforeach()
+        foreach(_leg o1 o2 eu2 sw hold cs2 ce2 relax)
+            mi2_mpi(mpi-steady ${_leg} 4 "a steady IGLOO on 1, 2 and 4 ranks, leg ${_leg}")
+        endforeach()
+        foreach(_leg births gen steady)
+            mi2_mpi(mpi-births ${_leg} 4 "births, channels and generated mass with a steady IGLOO on ranks, leg ${_leg}")
+        endforeach()
+        mi2_mpi(mpi-births absorb 5 "an absorption into a steady IGLOO with a rank that offers nothing, and 5 ranks on 4 blocks")
+    endif()
+
     foreach(_v check_jpl evap-box/check JPL-3solver-hot-2micron/check)
         string(REGEX REPLACE "/check$" "" _n "${_v}")
         string(REPLACE "check_" "" _n "${_n}")
@@ -156,6 +199,9 @@ endif()
 # ---------------------------------------------------------------------------
 get_property(_hydra_names GLOBAL PROPERTY HYDRA_TEST_NAMES)
 foreach(_n IN LISTS _tier_names)
+    if(_n MATCHES "^MI2\\.mpi-" AND NOT USE_MPI)
+        continue()    # the rank cases: an MPI build only
+    endif()
     if(_n MATCHES "^${EXE_NAME}\\." AND NOT _n IN_LIST _hydra_names)
         message(FATAL_ERROR "test/tiers.txt lists '${_n}', which no hydra_test() registers")
     endif()

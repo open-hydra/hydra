@@ -5,8 +5,9 @@
 header and prints one PASS/FAIL line per claim. `validation/` holds the cases compared against references.
 
 ```bash
-test/MI2/run.sh [-x exe] [-s scratch] [-t threads] [case ...]   # all of cases/ but fpe
+test/MI2/run.sh [-x exe] [-s scratch] [-t threads] [case ...]   # all of cases/ but fpe and the rank cases
 test/MI2/run.sh fpe                                              # builds an -fpe0 binary first (FPE_EXE: use one)
+test/MI2/run.sh [-l legs] mpi-<case>                             # a rank case (an MPI build), or some of its legs
 ```
 
 The executable defaults to `bin/hydra_MI2`, the scratch directory to `/tmp/mi2-tests-$USER`; the scratch directory must
@@ -69,12 +70,33 @@ against its base's run (with the channel minus without), so the base runs first.
 `mi2check.py`. ATLAS writes the inputs: `regen_case.sh` regenerates them; `run_case.sh` runs one case in a scratch
 directory.
 
+## The rank cases (an MPI build)
+
+Each `mpi-*` case runs its decks on several MPI ranks and compares them with one rank (`MI2_MPIEXEC` names the
+launcher, `IGLOO_TOOLS` IGLOO's `tests/tools`). In an MPI build ctest registers them with label `mpi`, a case with legs
+as one test per leg (`MI2.mpi-steady.hold`), so that legs run side by side; each test's `PROCESSORS` are the most ranks
+it starts at once (`ctest -j <cores>` keeps to them).
+
+| Case | Legs | Judged |
+|---|---|---|
+| `mpi-ice` | | MOSE and ICE on 1, 2, 4 and 5 ranks: every output byte for byte |
+| `mpi-shared` | | MOSE and ICE sharing each time step, as `mpi-ice` |
+| `mpi-channel` | | a law channel on ranks, its limit and shortfall, byte for byte |
+| `mpi-levels` | | MOSE's grid levels (a start on levels 3 and 2, a W cycle on the finest grid) alone, with ICE, a steady IGLOO (rates, Eulerian field) and IGLOO's generated mass, on 2 ranks byte for byte against one |
+| `mpi-stops` | | the refusals and stops every rank takes together, and the files they read together |
+| `mpi-igloo` | | a time-accurate IGLOO on 1, 2, 4 and 5 ranks: its parcels handed between ranks, the fields under the round-off floor |
+| `mpi-three` | | MOSE, ICE and a time-accurate IGLOO sharing each step on 1, 2 and 4 ranks |
+| `mpi-injection` | `train`, `slip`, `zero`, `across`, `curve`, `atrain` | a time-accurate IGLOO's inlet faces on ranks: release times, IDs, books, restarts |
+| `mpi-steady` | `o1`, `o2`, `eu2`, `sw`, `hold`, `cs2`, `ce2`, `relax` | a steady IGLOO on 1, 2 and 4 ranks: its lag K against the closed form, the sweeps after it against one rank, gas orders 1 and 2, the Eulerian coupling, the last cycle, a channel, the relaxation store |
+| `mpi-births` | `births`, `gen`, `steady`, `absorb` | births into IGLOO in passes and their IDs, IGLOO's generated mass and law channels on ranks, an absorption into IGLOO with a rank that offers nothing and with a rank that holds no block |
+
 ## validation/
 
 | Case | Against | Run |
 |---|---|---|
 | `JPL-Lagrangian-20micron`, `JPL-Eulerian-20micron`, `JPL-3solver-20micron` | the JPL nozzle, Chang et al. (`JPL_chang.dat`) | `check_jpl.sh` |
 | `JPL-3solver-hot-2micron`, `JPL-3solver-hot-20micron` | alumina freezing in the hot nozzle, ICE against IGLOO | `JPL-3solver-hot-2micron/check.sh` |
+| `JPL-Lagrangian-20micron-4blocks` | `JPL-Lagrangian-20micron` cut into four blocks, on 1, 2 and 4 ranks of an MPI build: K and the coupling steps to converge, measured (its README) | by hand (README) |
 | `evap-box` | an independent integration of the drop equations (`REFERENCE.md`) | `evap-box/check.sh` |
 | `vortex-cloud` | ICE and IGLOO standalone against the exact solution | `vortex-cloud/compare.py` |
 

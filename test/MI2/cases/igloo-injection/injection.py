@@ -648,7 +648,7 @@ if mode == 'twin':
     spread = [(fl[c][1] / fl[c][2], c) for c in own if fl[c][2] > 0]
     sp, sat = max(spread) if spread else (0.0, None)
     for s, c in sorted([(float('inf'), c) for c in own if fl[c][2] <= 0] + [x for x in spread if x[0] > 10.0], key=str):
-        if not listed.get(lname(c), False):
+        if not listed.get(lname(c), (False, None))[0]:
             m.claim(False, 'the floor: %s | %s: the largest over the smallest floor difference is %.3g, above 10, and the '
                     'list of leg %s does not allow it (more floor runs, or a reason)' % (lname(c) + (s, leg)))
     n10, n0 = sum(1 for s, _ in spread if s > 10.0), sum(1 for c in own if fl[c][2] <= 0)

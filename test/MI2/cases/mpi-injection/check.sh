@@ -1,5 +1,5 @@
 #!/bin/bash
-# check.sh <run-dir> <exe>
+# check.sh <run-dir> <exe> [legs]
 # A time-accurate IGLOO's inlet faces on 1, 2 and 4 MPI ranks (an MPI build of hydra-MI2). The deck of this folder is
 # igloo-exchange cut into four blocks of 5 cells along x (test/MI2/make_blocks.py), every block at 400 K; each run takes
 # igloo-injection's input.ini and deck (../igloo-injection/injection.py deck: the gas uniform at 150 m/s, the 403 gas
@@ -10,7 +10,8 @@
 # blocks and 1420 exits in the 500 steps.
 # Claims:
 #  run     : each run ends (GAME OVER, no [ERROR]);
-#  rank    : the runs on 2 and 4 ranks say so (MOSE's partition line and the map it read);
+#  rank    : the runs on 2 and 4 ranks say so (MOSE's partition line and the map it read; across, curve and atrain on
+#            2 ranks: MOSE's partition line, and IGLOO's blocks on ranks for curve and atrain);
 #  train   : on every layout, igloo-injection's claims on the run alone (injection.py train): each site's release
 #            times against IGLOO's rule on the run's clock, each parcel's mass, the IDs, each row, the exits, the books
 #            of every step (igloo-injected, igloo-parcels) -- closed forms, no other run;
@@ -182,6 +183,11 @@ layouts() {
       python3 "$M2/rank_compare.py" "$one" "$d" 10 --floor "$flo" --expect "$WANT" --roundoff "$LIST" --leg "$L"
   done
 }
+# the legs (the third argument: a comma-separated list, default all), each independent of the others: train (the
+# train and its restart), slip, zero, across (the y cut and its restarts), curve, atrain (the train on the y cut)
+LEGS=,${3:-train,slip,zero,across,curve,atrain},
+on() { case "$LEGS" in *",$1,"*) return 0;; esac; return 1; }
+if on train; then
 layouts train 1.0 500 train 5860
 # --- restart: 249 steps on 2 ranks, 251 more on 4; on one rank, and its six twins at the train's k to 6k ------------
 for x in 2:4: 1:1: 1:1:$kk 1:1:$((2 * kk)) 1:1:$((3 * kk)) 1:1:$((4 * kk)) 1:1:$((5 * kk)) 1:1:$((6 * kk)); do
@@ -198,9 +204,11 @@ rflo=$(for f in 1 2 3 4 5 6; do printf '%s,' "$run/restart-1-1p$((f * kk))"; don
 expect "near    restart ~ restart on 1 rank: OUTPUT/, the first run's [MI2-report] and balances under their floor" \
   python3 "$M2/rank_compare.py" "$run/restart-1-1" "$run/restart-2-4" 10 \
     --floor "$rflo" --expect "$WANT" --roundoff "$LIST" --leg restart
+fi
 # --- slip: kV = 2, the face state MOSE hands moves with the gas ------------------------------------------------------
-layouts slip 2.0 250 slip
+on slip && layouts slip 2.0 250 slip
 # --- zero: no parcel at all, on 1 and 2 ranks ---------------------------------------------------------------------
+if on zero; then
 for r in 1 2; do
   d=$(deck zero-r$r); build "$d" 1.0 20; key "$d" IGLOO-BC parcels-per-cell 0; go "$d" $r
   judge "zero    r$r" zero "$d"
@@ -209,6 +217,7 @@ judge "zero    r2 = r1" same-tree "$run/zero-r1" "$run/zero-r2"
 zreport() { grep '^ \[MI2-report\]' "$1/run.log"; }
 expect "zero    r2 = r1: the report's lines equal as text" \
   eval "[ -n \"\$(zreport '$run/zero-r1')\" ] && cmp -s <(zreport '$run/zero-r1') <(zreport '$run/zero-r2')"
+fi
 # --- across: the channel cut along y (ycut/: two blocks of 20 x 10 x 1 cells), its inlet face on both ranks ----------
 ydeck() {  # ydeck <name>: ycut/ with igloo-injection's input.ini, no population; no decomposition map (MOSE's own)
   local d; d=$(variant "$1" "$here/ycut"); rm -f "$d/INPUT/part-population.txt"
@@ -220,6 +229,7 @@ inlet() { grep "^ \[MI2-report\] $2 " "$1/run.log" | awk -v f="${3:-0}" '{print 
 same_inlet() {  # same_inlet <label> <tag> [field]: that of r2 equal r1's as text, at every step (none: FAIL)
   expect "$1" eval "[ -n \"\$(inlet '$ya' $2 ${3:-})\" ] && cmp -s <(inlet '$ya' $2 ${3:-}) <(inlet '$yb' $2 ${3:-})"
 }
+if on across; then
 ya=$(ydeck across-r1); build "$ya" 2.0 250; rm -f "$ya"/INPUT/gas-ranks-*.map; go "$ya" 1
 yb=$(ydeck across-r2); build "$yb" 2.0 250; rm -f "$yb"/INPUT/gas-ranks-*.map; go "$yb" 2
 expect "across  : IGLOO's inlet records, 10 on face 1 of each block" eval \
@@ -282,9 +292,11 @@ for x in 2-1 1-2; do
   expect "near    across restart $x ~ 1-1: OUTPUT/, the first run's [MI2-report] and balances under their floor" \
     python3 "$M2/rank_compare.py" "$z" "$d" 10 --floor "$flo" --expect "$WANT" --roundoff "$LIST" --leg across-restart
 done
+fi
 # --- curve: the across deck at gas order 2, the faces y = const of its blocks curved along x ------------------------
 # (make_blocks.py wave ... j: every node's y moved by 0.3 dy sin(0.6 i); the face between the ranks meets the inlet
 # and the outlet, where IGLOO places ghost nodes at its ends from the partner block); one rank, three twins, 2 ranks
+if on curve; then
 ycurve() {  # ycurve <dir>: the across deck made the curve leg (gas order 2, the faces curved)
   key "$1" IGLOO-Numerics gas-order 2
   python3 "$M2/make_blocks.py" wave "$1" 0.3 0.6 j > /dev/null || ko "$(basename "$1"): the faces could not be curved"
@@ -315,9 +327,14 @@ curved face" eval "grep -qF ' [IGLOO] block mode: 2 blocks on 2 ranks' '$d/run.l
 judge "same    curve r2" twin "$one" "$d" 10 --floor "$flo" --pop --roundoff "$LIST" --leg curve
 expect "near    curve r2 ~ r1: OUTPUT/, [MI2-report] and the balances under the floor of r1 and its three twins" \
   python3 "$M2/rank_compare.py" "$one" "$d" 10 --floor "$flo" --expect "$WANT" --roundoff "$LIST" --leg curve
+fi
 # the train on the two blocks (kV 1, 500 steps): igloo-injection's claims, the IDs in site order over both blocks' sites
+if on atrain; then
 for r in 1 2; do
   d=$(ydeck across-train-r$r); build "$d" 1.0 500; rm -f "$d"/INPUT/gas-ranks-*.map; go "$d" $r
+  [ $r = 2 ] && expect "rank    atrain r2: MOSE's partition over 2 ranks, IGLOO's 2 blocks on 2 ranks" eval \
+    "grep -q 'MPI partition: 2 blocks over 2 ranks' '$d/run.log' && grep -qF ' [IGLOO] block mode: 2 blocks on 2 ranks' '$d/run.log'"
   judge "train   across r$r" train "$d"
 done
+fi
 finish
