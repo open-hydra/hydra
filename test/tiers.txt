@@ -18,6 +18,16 @@
 # legs took 8.34 s and 8.36 s there (9.4 s and 9.5 s on 2026-12-23, 24 cores).
 # pyrolysis-wall-inlet on sprop2 (ifx 2023.1, RELEASE), 2026-12-17, one run of its three legs at a load of about 67 on
 # 48 cores.
+# The rank cases (an MPI build: gfortran 12.2, Open MPI 4.1.4, Release; one thread per rank), 2026-12-28, the cases as
+# they are: two runs of ctest -L mpi -j 16 on 16 cores of a shared node (load 59.19 and 59.80 of 80 at the start of
+# their jobs); mpi-levels, whose legs changed after these runs, from two runs of its check alone on 16 cores of the
+# same node (load 60.08 and 60.61 at their start). Each tier is the one both runs give; a case's slower run took up to
+# 1.57 times its faster (mpi-births.absorb). '-' below, the two runs' range in seconds here: mpi-ice 9-10, mpi-shared
+# 32-33, mpi-channel 22-28, mpi-levels 47-48, mpi-stops 26-29, mpi-igloo 114-127, mpi-three 32-33, mpi-injection.train
+# 151-152, mpi-injection.slip 50-52, mpi-injection.zero 2-3, mpi-injection.across 57-64, mpi-injection.curve 28-30,
+# mpi-injection.atrain 14-15, mpi-steady.o1 127-129, mpi-steady.o2 138-141, mpi-steady.eu2 230-232, mpi-steady.sw
+# 224-228, mpi-steady.hold 203-206, mpi-steady.cs2 103-104, mpi-steady.ce2 103-110, mpi-steady.relax 172-173,
+# mpi-births.births 23-24, mpi-births.gen 15-16, mpi-births.steady 63-66, mpi-births.absorb 9-16.
 # fpe: its -fpe0 build (about 90 s) and one run. The validation scripts set their own threads (jpl: three runs of 8
 # at once); evap-box and the hot nozzle at one thread.
 MI2.igloo-evap                 medium 11.5
@@ -61,6 +71,32 @@ MI2.output-cadence             medium 45.3
 MI2.igloo-outputs              medium 8.4
 MI2.igloo-injection            medium 5.3
 MI2.atomic-output              light  1.5
+# the rank cases (an MPI build only; seconds of the whole test, its ranks at one thread each)
+MI2.mpi-ice                    medium -
+MI2.mpi-shared                 medium -
+MI2.mpi-channel                medium -
+MI2.mpi-levels                 medium -
+MI2.mpi-stops                  medium -
+MI2.mpi-igloo                  heavy  -
+MI2.mpi-three                  medium -
+MI2.mpi-injection.train        heavy  -
+MI2.mpi-injection.slip         medium -
+MI2.mpi-injection.zero         light  -
+MI2.mpi-injection.across       medium -
+MI2.mpi-injection.curve        medium -
+MI2.mpi-injection.atrain       medium -
+MI2.mpi-steady.o1              heavy  -
+MI2.mpi-steady.o2              heavy  -
+MI2.mpi-steady.eu2             heavy  -
+MI2.mpi-steady.sw              heavy  -
+MI2.mpi-steady.hold            heavy  -
+MI2.mpi-steady.cs2             heavy  -
+MI2.mpi-steady.ce2             heavy  -
+MI2.mpi-steady.relax           heavy  -
+MI2.mpi-births.births          medium -
+MI2.mpi-births.gen             medium -
+MI2.mpi-births.steady          medium -
+MI2.mpi-births.absorb          medium -
 MI2.fpe                        heavy  160
 MI2.validation.jpl             heavy  583
 MI2.validation.evap-box        heavy  633

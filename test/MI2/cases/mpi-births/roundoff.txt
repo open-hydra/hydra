@@ -1,0 +1,15 @@
+# the columns that may hold round-off in each leg of check.sh (rank_compare.py --roundoff, --leg): <legs> | <part> |
+# <column> | spread, - or resolved R (a resolved column's own bound) | <reason>
+gen,steady | [MI2-report] | [MI2-report] gas-momentum #3 | - | the gas's y momentum at the step's start: no force along y
+gen,steady | [MI2-report] | [MI2-report] gas-momentum #6 | - | the gas's y momentum at the step's end
+gen | [balances] | H2 #4 | spread | the closure's relative error of H2, a ratio of two round-off values
+gen | gas-field.tec | u | spread | the gas's x velocity, which IGLOO's sources alone set: the twins move it unevenly
+steady | partL-source*.tec | Fz | spread | IGLOO's force along z: no force along z, a single layer of cells
+steady | partL-euler*.tec | w<sub>p | spread | the parcels' z velocity: no force along z, a single layer of cells
+steady | partL-euler1*.tec | n<sub>p | resolved 1e-5 | material 1 (AL(L)) is the four streams, one parcel each, burnt out in the cell where it starts: at IGLOO's ODE tolerance of 1e-14 the twins move this column by up to 1.8e-6 of its scale (gfortran), above the resolved 1e-6, most in the cell where block 4's stream ends
+steady | partL-euler1*.tec | rho<sub>p | resolved 1e-5 | material 1's bulk density, the same four parcels' residence as n<sub>p: up to 1.2e-6 of its scale, in the same cell
+steady | partL-euler1*.tec | v<sub>p | resolved 1e-5 | material 1's y velocity, the same four parcels' residence-weighted velocity: up to 9.8e-7 of its scale, in cells where no stream ends (not attributed)
+steady | [MI2-report] | [MI2-report] igloo-to-gas #4 | spread | IGLOO's force on the gas along z: no force along z, a single layer of cells
+steady | [MI2-report] | [MI2-report] channels-to-gas #4 | spread | the momentum the channels hand the gas along z: no force along z
+steady | [MI2-report] | [MI2-report] channels-to-gas #3 | spread | the momentum the channels hand the gas along y, carried at the gas's y velocity, which round-off alone sets
+steady | [MI2-report] | [MI2-report] igloo-gen-rate #5 | spread | the generated mass's momentum along z: no force along z

@@ -31,35 +31,89 @@ cloned over SSH: the build needs access to it.
 
 ### MPI ranks
 
-`figaro build hydra-MI2 --compilers=intel --use-openmp --use-mpi` builds an executable that runs MOSE, ICE and a
-time-accurate IGLOO (`[IGLOO-Numerics] time-accurate = true`) on MPI ranks, each rank with its OpenMP threads: in the
-case directory, after `filelist.txt` (see [Run](#run)), `mpirun -n <r> <path>/hydra_MI2`. The three take MOSE's
-partition of the blocks, a block whole on one rank: ranks beyond the number of blocks have no work. Each rank's IGLOO
-integrates the parcels in the cells of its blocks and hands a parcel on to the rank of the block it enters; the coupler
-hands each rank's IGLOO the gas of that rank's blocks only, and at gas order 2 a ghost value whose source block another
-rank owns is computed by that rank and sent. IGLOO's files are written under the names of a run on one rank. The
-coupler's sums over the blocks run in block order, so a run of MOSE and ICE does not depend on the number of ranks;
-IGLOO adds the sums of its ranks in rank order, so with one thread per rank a run on a given number of ranks repeats bit
-for bit (IGLOO's threads add a cell's deposits in no fixed order). A coupled run on ranks is not bit-identical to one
-rank in general: when parcels share cells, the deposits of several parcels in one cell are summed in another order on
-ranks, also where all the parcels of each cell belong to one rank, and from some step on the clock moves by an ulp; at
-gas order 2 on curved faces between ranks, one parcel per cell started on the centre lines of the cells differed at
-round-off too in one population (every row at +40 m/s: 5.5e-13 of the gas velocity's scale, measured on
-`test/MI2/cases/mpi-igloo`) and not in another (that deck's, its rows alternating and their numbers varied by row and
-block), and that deck, one parcel per cell off those lines, is bit-identical (measured, not proven). IGLOO's totals in
-the coupling report (`[MI2-Coupling] report`) are summed on each rank, then over the ranks, and can differ from one
-rank's at round-off. Rank 0 writes the log of the run; the other ranks write their output, their errors included, to
-`MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
+`figaro build hydra-MI2 --compilers=intel --use-openmp --use-mpi` builds an executable that runs MOSE, ICE and IGLOO on
+MPI ranks, each rank with its OpenMP threads: in the case directory, after `filelist.txt` (see [Run](#run)), `mpirun -n
+<r> <path>/hydra_MI2`. The three take MOSE's partition of the blocks, a block whole on one rank: ranks beyond the number
+of blocks have no work. Each rank's IGLOO integrates the parcels in the cells of its blocks and hands a parcel on to the
+rank of the block it enters; the coupler hands each rank's IGLOO the gas of that rank's blocks only, and at gas order 2
+a ghost value whose source block another rank owns is computed by that rank and sent. IGLOO's files are written under
+the names of a run on one rank. The coupler's sums over the blocks run in block order, so a run of MOSE and ICE does not
+depend on the number of ranks; IGLOO adds the sums of its ranks in rank order, so with one thread per rank a run on a
+given number of ranks repeats bit for bit (IGLOO's threads add a cell's deposits in no fixed order). A coupled run on
+ranks is not bit-identical to one rank in general: when parcels share cells, the deposits of several parcels in one cell
+are summed in another order on ranks, also where all the parcels of each cell belong to one rank, and from some step on
+the clock moves by an ulp; at gas order 2 on curved faces between ranks, one parcel per cell started on the centre lines
+of the cells differed at round-off too in one population (every row at +40 m/s: 5.5e-13 of the gas velocity's scale,
+measured on `test/MI2/cases/mpi-igloo`) and not in another (that deck's, its rows alternating and their numbers varied
+by row and block), and that deck, one parcel per cell off those lines, is bit-identical (measured, not proven). IGLOO's
+totals in the coupling report (`[MI2-Coupling] report`) are summed on each rank, then over the ranks, and can differ
+from one rank's at round-off. Rank 0 writes the log of the run; the other ranks write their output, their errors
+included, to `MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
 
-Refused at set-up on more than one rank: a steady IGLOO (`[IGLOO-Numerics] time-accurate = false`), which sweeps each
-parcel through the whole gas field; and MOSE's grid levels (`[MOSE-Multigrid] levels` above 1) with ICE or IGLOO.
-IGLOO's own set-up stops on more than one rank at a 103 connection between two ranks' blocks. Any partition of the
-blocks is allowed at both gas orders. IGLOO follows its boundary file and MOSE its own, on any number of ranks: where
-IGLOO's file connects a face that the gas file makes a wall, the run on ranks acts as on one rank
-(`test/MI2/cases/mpi-igloo`, measured at gas orders 2 and 1). Every rank reads `input.ini`, `filelist.txt`, the phase
-files and the coupling files at set-up, and the ranks stop when they did not all read the same file, naming it; when
-`input.ini` is read again during the run, rank 0 reads it and every rank takes its text. At an ICE restart the ranks
-read ICE's hand-off back together, or all go without it.
+IGLOO's own set-up stops on more than one rank at a 103 connection between two ranks' blocks, and at a chimera face
+(102) whose donor block another rank holds (`chimera across ranks is not supported`), not at one whose donor block the
+same rank holds. Any other partition of the blocks is allowed, at both gas orders: MOSE's partition balances the cells,
+and a block-to-rank map (`[MOSE-IO] decomposition-map`, a file of `INPUT/`; MOSE's guide) sets another, one that keeps a
+chimera face's blocks on one rank, or one that balances IGLOO's parcels, which each rank integrates in its own blocks.
+IGLOO follows its boundary file and MOSE its own, on any number of ranks: where IGLOO's file connects a face that the
+gas file makes a wall, the run on ranks acts as on one rank (`test/MI2/cases/mpi-igloo`, measured at gas orders 2 and
+1). Every rank reads `input.ini`, `filelist.txt`, the phase files and the coupling files at set-up, and the ranks stop
+when they did not all read the same file, naming it; when `input.ini` is read again during the run, rank 0 reads it and
+every rank takes its text. At an ICE restart the ranks read ICE's hand-off back together, or all go without it.
+
+#### A steady IGLOO on ranks
+
+A steady sweep integrates each parcel from its injection to its end. On ranks a rank stops a parcel where it enters a
+block of another rank and hands it over at the end of the sweep: the parcel goes on from there in the next sweep, one
+face between ranks per sweep. K, the most hand-overs of one parcel, is the lag of a ranked sweep: on a gas that does not
+change, the particle files and the sources a sweep gives are one rank's from the (K + 1)-th sweep on (the files bit for
+bit, the sources and the Eulerian field to the round-off of their sums). A parcel of an inlet starts on the rank of its
+inlet cell's block; a stream of `[IGLOO-BC]` (`x`, `y`, `z` lists) starts on rank 0, so it counts one hand-over more
+when it starts in another rank's block. On a nozzle cut along its axis into r blocks, one per rank, K is r - 1. IGLOO
+prints the hand-overs at the end of each sweep, on rank 0:
+
+```text
+ [IGLOO] block mode: parcels handed over <h> (stages <a>, events <b>, sweeps <c>), the most of one parcel <m>
+```
+
+`<h>` counts every hand-over since the set-up, `<c>` those of the sweeps' ends. `<m>`, printed once a sweep has handed a
+parcel over, is the largest hand-over count of one parcel since the set-up, over the whole run (each parcel's count
+travels with it, the time-0 hand-over included; a burnout residue or a breakup child starts from its parent's): it is K
+once every path has run. Read as the line stands after the sweep judged (m = 0 while there is no line), at least m + 1
+sweeps since the gas, the births, the offers or the switch of IGLOO's Eulerian field last changed is a safe test that
+the sweep is one rank's: it can come late, never early; a material that absorbs from an offer or loses mass to a removal
+is the exception, its sweeps meet one rank's at the converged state of that iteration only: IGLOO shares an offer or a
+removal among a cell's parcels by the mass the material held there in the previous sweep, which reaches a block as many
+sweeps late as its parcels' hand-overs, and the shares then take sweeps of their own to settle. The largest `segment
+<s>` of the zone titles of the last sweep's trajectory file (a parcel's piece after its s-th face between ranks) is C,
+the most faces between ranks one path crosses; a hand-over at time 0 opens no segment, so K is C, plus one when a stream
+of `[IGLOO-BC]` starts in another rank's block.
+
+While the gas changes from sweep to sweep the ranked sweeps lag: the part of a path beyond its j-th face between ranks
+starts from a state computed j sweeps before, on the gas of then. A ranked steady run is therefore not one rank's run
+step by step: a run that converges reaches one rank's converged state, and IGLOO's sources, its Eulerian field and its
+particle files equal one rank's once the gas has held for K + 1 sweeps (after a change of the gas, C + 1 sweeps are
+enough: C, the most faces between ranks one path crosses, is K without a stream's hand-over at time 0, whose parcel goes
+on from its injection state). A solver that integrates IGLOO's sources or its generated mass over the lagging sweeps
+keeps the difference from one rank where nothing carries it out of the domain: on a closed periodic box in pseudo-time
+ICE's field stayed off by a constant, the births the first sweep missed (measured on `test/MI2/cases/mpi-levels`, K = 1:
+half of one step's generated mass, two of its four streams starting in the other rank's block). Where ICE's field is
+wanted equal to one rank's, let ICE step only on sweeps that are one rank's: keep `ICE-iter` at 0 until IGLOO has swept
+K + 1 times on a gas that is held (`MOSE-iter` = 0 in those steps), since a step hands ICE the mass of the sweep before
+it; while the gas moves between IGLOO's sweeps every sweep lags, and the mass handed to ICE is not one rank's. hydra
+switches IGLOO's Eulerian field on at the start of the last cycle that runs IGLOO (the moments enter the step control of
+IGLOO's integration): that cycle's first sweeps lag the same way. On ranks give the last cycle that runs IGLOO at least
+K + 1 coupling steps; a short closing cycle (`N-coupling = ... 1` with IGLOO) writes the fields of a lagging sweep. A
+law channel with an IGLOO end makes the sweeps a fixed-point iteration even on a frozen gas (the books of one sweep set
+IGLOO's rates in the next): on ranks the parcels handed over run that iteration behind by their hand-overs, and the runs
+meet as the books converge. The lag can change whether a strongly coupled run converges at all: the part of a path
+beyond a face between ranks feeds the gas back K sweeps late, so a coupling that settles on one rank may oscillate or
+grow on ranks; under-relaxation (`[HYDRA-Parameters] relaxation`) is the remedy (by reasoning, not measured).
+
+The under-relaxation store goes with MOSE's field as on one rank: each rank keeps its blocks' cells, rank 0 gathers
+them and writes the file, and a restart reads it back on any number of ranks. IGLOO's refusals on ranks hold for a
+steady IGLOO too; its sweep also stops on more than 1023 groups in one material and on a parcel that crosses more than
+1023 faces between ranks.
 
 ---
 
@@ -527,7 +581,10 @@ supported there.
 
 `[MOSE-Multigrid] levels` above 1 needs ATLAS's coarse boundary files (`[ATLAS-Parameters] MG-levels`) and
 `level1-iter`, MOSE's iteration limit of the finest grid when `levels` is above 1 (the value `iter-threshold` would
-have): without it the run stops after MOSE's set-up. IGLOO and ICE always see the finest grid.
+have): without it the run stops after MOSE's set-up. IGLOO and ICE always see the finest grid. On MPI ranks each rank
+restricts the sources of its own blocks (IGLOO's rates on every rank, its sweep leaving its deposits summed on every
+rank) and rank 0 prints the restriction's totals: on `test/MI2/cases/mpi-levels` the run on 2 ranks is one rank's byte
+for byte (with a steady IGLOO, once its hand-overs have run out).
 
 - Start on the coarse grids (`level<m>-iter` > 0 for an m > 1; steady runs): MOSE steps its coarsest level first and
   works down to the finest, as it does alone (a level until its `level<m>-iter`, or until its density residual has
