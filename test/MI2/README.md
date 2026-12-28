@@ -82,7 +82,7 @@ it starts at once (`ctest -j <cores>` keeps to them).
 | `mpi-ice` | | MOSE and ICE on 1, 2, 4 and 5 ranks: every output byte for byte |
 | `mpi-shared` | | MOSE and ICE sharing each time step, as `mpi-ice` |
 | `mpi-channel` | | a law channel on ranks, its limit and shortfall, byte for byte |
-| `mpi-levels` | | MOSE alone on its coarse grid on 2 ranks byte for byte; grid levels with ICE or a steady IGLOO refused on ranks |
+| `mpi-levels` | | MOSE's grid levels (a start on levels 3 and 2, a W cycle on the finest grid) alone, with ICE, a steady IGLOO (rates, Eulerian field) and IGLOO's generated mass, on 2 ranks byte for byte against one |
 | `mpi-stops` | | the refusals and stops every rank takes together, and the files they read together |
 | `mpi-igloo` | | a time-accurate IGLOO on 1, 2, 4 and 5 ranks: its parcels handed between ranks, the fields under the round-off floor |
 | `mpi-three` | | MOSE, ICE and a time-accurate IGLOO sharing each step on 1, 2 and 4 ranks |
