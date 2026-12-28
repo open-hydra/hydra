@@ -81,6 +81,11 @@ contains
               IOwall(level) % block(bb) % mesh(:,i,j,0) = FUSS_domain % blk(b) % node(i,j,FUSS_domain%blk(b)%dim(3)) % c
           enddo; enddo
         end select
+        ! Cells of the face in each direction, 0 across it: the vtk writer of ORION sizes the block
+        ! file with them (the Tecplot writer takes the sizes from the mesh array)
+        IOwall(level)%block(bb)%Ni = size(IOwall(level)%block(bb)%mesh, 2) - 1
+        IOwall(level)%block(bb)%Nj = size(IOwall(level)%block(bb)%mesh, 3) - 1
+        IOwall(level)%block(bb)%Nk = size(IOwall(level)%block(bb)%mesh, 4) - 1
       endif
     enddo; enddo
 
@@ -133,6 +138,11 @@ contains
               IOwall(level) % block(bb) % mesh(:,i,j,0) = ARES_domain % blk(b) % node(i,j,ARES_domain%blk(b)%dim(3)) % c
           enddo; enddo
         end select
+        ! Cells of the face in each direction, 0 across it: the vtk writer of ORION sizes the block
+        ! file with them (the Tecplot writer takes the sizes from the mesh array)
+        IOwall(level)%block(bb)%Ni = size(IOwall(level)%block(bb)%mesh, 2) - 1
+        IOwall(level)%block(bb)%Nj = size(IOwall(level)%block(bb)%mesh, 3) - 1
+        IOwall(level)%block(bb)%Nk = size(IOwall(level)%block(bb)%mesh, 4) - 1
       endif
     enddo; enddo
 

@@ -20,7 +20,8 @@
 #             the log line 'Coupling'): removed at the normal end, the log line after the Coupling section counts it
 #  vtk      : coupling-format = vtk ascii, 20 steps: the wall written twice (step 20 and the end) as hydra-wall.vtm and
 #             its block files under OUTPUT/vtk/; every block file the .vtm names is there and whole (it ends the
-#             VTKFile element), OUTPUT/vtk/ holds those only, no temporary file left
+#             VTKFile element) and spans its wall block (its extent, the cells of the block in each direction, those of
+#             ref's hydra-wall.tec zone of that name), OUTPUT/vtk/ holds those only, no temporary file left
 #  invalid  : atomic-output = sometimes: refused at the start, before any step
 run=${1:?usage: check.sh <run-dir> <exe> <case-dir>}; exe=${2:?}; src=${3:?}
 case $(basename "$exe") in *AF*) GAS=ARES;; *) GAS=MOSE;; esac
@@ -132,6 +133,18 @@ expect "vtk: hydra-wall.vtm names $(echo $named | wc -w) block file(s), each the
   eval "[ -n \"$named\" ] && [ $whole = 1 ]"
 held_files=$(cd "$d/OUTPUT" && find vtk -type f | sort)
 expect "vtk: OUTPUT/vtk/ holds the named files only ($(echo $held_files))" [ "$held_files" = "$named" ]
+# The extent of each block file, from 0 to the cells of its wall block in each direction: the nodes - 1 of the zone of
+# the same name in ref's hydra-wall.tec, which the Tecplot writer sizes by the mesh array (not by the block's Ni, Nj,
+# Nk, by which the vtk writer sizes the file); the block's name is its file's, hydra-wall<name>.vts or .b.vts
+for f in $named; do
+  b=${f##*/}; b=${b#hydra-wall}; b=${b%.vts}; b=${b%.b}
+  want=$(awk -F', *' -v n="$b" '$1 ~ /^ *ZONE/ { t = $1; sub(/^ *ZONE *T *= */, "", t)
+           if (t == n) { for (i = 2; i <= NF; i++) if ($i ~ /^[IJK]=[0-9]+$/) d[substr($i, 1, 1)] = substr($i, 3)
+                         if (("I" in d) && ("J" in d) && ("K" in d)) print 0, d["I"] - 1, 0, d["J"] - 1, 0, d["K"] - 1
+                         exit } }' "$run/ref/OUTPUT/hydra-wall.tec" 2>/dev/null)
+  got=$(sed -n 's/.*WholeExtent="\([^"]*\)".*/\1/p' "$d/OUTPUT/$f" 2>/dev/null | head -1 | tr -d '+' | awk '{$1 = $1; print}')
+  expect "vtk: $f extent [$got], its wall block's [$want]" eval "[ -n \"$want\" ] && [ \"$got\" = \"$want\" ]"
+done
 expect "vtk: no temporary file left" [ -z "$(find "$d/OUTPUT" -name '*.part*')" ]
 expect "vtk: no warning (warned [$(warned "$d/run.log")])" [ -z "$(warned "$d/run.log")" ]
 

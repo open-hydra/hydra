@@ -101,6 +101,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `hydra-MF` and `hydra-AF`: the coupled wall written as vtk (`[HYDRA-IO] coupling-format = vtk ascii` or `vtk raw`)
+  spans its blocks. The sizes of the wall's blocks were never set (since 1.0.0), and ORION's vtk writer sizes a block
+  file by them: built with gfortran the run stopped at the first write of the wall (a segmentation fault), built with
+  ifx every block file was written empty (extent 0 in every direction) without an error. The Tecplot wall, which
+  takes its sizes from the mesh, is unchanged (`atomic-output` leg `vtk`: each block file's extent against the
+  Tecplot wall's zone of the same name).
 - `hydra-MI2`: IGLOO's under-relaxation store cut short by a full disk (or a quota, a file-size limit) is a store that
   was not written, `[WARNING] OUTPUT/<prefix>igloo-relaxation.bin was not written (status 5100)`, and the previous one
   stays. Built with gfortran, whose writes and close of the store gave no error when the data were still in its
