@@ -1,6 +1,7 @@
 #!/bin/bash
 # run_case.sh <src-case-dir> <scratch-dir> <nthreads> <logfile> [exe]
-# Copies INPUT/, MESH/, input.ini (and JPL_chang.dat) into <scratch-dir>, runs hydra_MI2 there.
+# Copies INPUT/, MESH/, input.ini (and JPL_chang.dat) into <scratch-dir>, runs hydra_MI2 there (behind $MI2_LAUNCH,
+# e.g. "mpiexec -n 2", when it is set).
 # The log header records the executable's mtime and the IGLOO / ICE commits currently checked out
 # (read from their git ref files -- what the tree holds, not necessarily what the binary was linked
 # against: rebuild before trusting the stamp).
@@ -35,9 +36,9 @@ export KMP_STACKSIZE=100M
 export OMP_NUM_THREADS=$nt
 echo "# exe=$exe ($(stat -c %y "$exe")) IGLOO-tree=$igloo ICE-tree=$ice threads=$nt start=$(date -Is)" > "$log"
 if [ -x /usr/bin/time ]; then
-  /usr/bin/time -f "# wall=%e s  maxrss=%M kB" "$exe" >> "$log" 2>&1
+  /usr/bin/time -f "# wall=%e s  maxrss=%M kB" ${MI2_LAUNCH:-} "$exe" >> "$log" 2>&1
 else
-  "$exe" >> "$log" 2>&1
+  ${MI2_LAUNCH:-} "$exe" >> "$log" 2>&1
 fi
 rc=$?
 echo "# exit=$rc end=$(date -Is)" >> "$log"

@@ -99,7 +99,7 @@ figaro build hydra-MF --compilers=gnu --use-openmp
 figaro build hydra-MI2 --compilers=intel --use-openmp
 ```
 
-`hydra-MI2` is OpenMP only: it refuses to configure with `--use-mpi` (see [Multiphase Coupling](mi2.md#build)).
+`hydra-MI2` builds with `--use-mpi` too: MOSE and ICE then run on MPI ranks, IGLOO on one rank only (see [Multiphase Coupling](mi2.md#mpi-ranks)).
 
 **Build a solver directly**
 

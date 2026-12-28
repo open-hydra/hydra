@@ -56,9 +56,8 @@ print_usage() {
   echo
 
   echo "figaro build hydra-MI2 --compilers=intel --use-openmp"
-  echo "      Build hydra solver 'MI2' (MOSE + ICE + IGLOO). OpenMP only -- MI2 refuses"
-  echo "      to configure with --use-mpi, because IGLOO needs the full gas field on"
-  echo "      every rank while MOSE partitions over blocks"
+  echo "      Build hydra solver 'MI2' (MOSE + ICE + IGLOO). With --use-mpi MOSE and ICE"
+  echo "      run on MPI ranks; IGLOO runs on one rank only (refused on more)"
   echo
 
   echo "figaro build MOSE --use-openmp"

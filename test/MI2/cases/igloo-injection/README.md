@@ -29,10 +29,11 @@ in 214 steps. IGLOO's step offer never binds: every step is MOSE's CFL step.
 | train | the IDs from 1 (lastID 0 at a time-accurate set-up), consecutive, a step's in site order | exact |
 | train | each row near a pinned point (a quarter of the spacing) and at its point, at kV u along x and kT T; d_p, m_p = rho_p pi d^3/6, N m_p = M | 1e-15 m; 1e-9; 1e-14, 1e-12 |
 | train | the exits through face 2, each at the end of the step its path passes the channel's length, with its mass | exact, 1e-12 in time |
+| train | the population (layout 3 with IGLOO 2.3, 4 after it) read by igloo-outputs' reader: its time the last step's, its live slots the snapshot's parcels in slot order, at their positions and times | 1e-12 |
 | train, slip | every step: released + pending against the inflow since the start; released against the release record; in flight against released - exited; the change in flight | 1e-12 |
 | restart | 250 + 250 steps against 500: the gas field, the population, the exit and release records, byte for byte; the report lines of the same steps; released + pending against the inflow since the first run's start; no release at the restart's first step | exact; 1e-12 |
 | slip | kV = 2: the books above, releases and exits, the gas moved (its spread above a floor of 1e-3) | 1e-12 |
-| zero | `parcels-per-cell = 0`: no notice, nothing released or held, no release record, population version 1; `OUTPUT/` the bytes of the same deck with IGLOO's inlet records made walls (301) | exact |
+| zero | `parcels-per-cell = 0`: no notice, nothing released or held, no release record, nothing after the population's slots (layout 1, or 4 without a section); `OUTPUT/` the bytes of the same deck with IGLOO's inlet records made walls (301) | exact |
 | refuse | the key absent: IGLOO's message at set-up, no step | text |
 
 The slip leg's floor, 1e-3, is a tenth of the spread of its first run (1.61e-2; pcprop4, ifx 2024.1, 2026-12-22).

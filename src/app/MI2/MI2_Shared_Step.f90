@@ -32,6 +32,7 @@
 !
 !  This module holds the rules of such a cycle and the step; the sequence is in hydra_MI2 (Advance_Together).
 module hydraMI2_Shared_Step
+  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, Global_Min
   use iso_fortran_env, only: R8 => real64
 
   implicit none
@@ -175,13 +176,13 @@ contains
         'stage by stage at MOSE''s ', MOSE_time_scheme%n_RK, ' stages, and ICE''s time-scheme has ', ICE_Stages(), &
         ': a step the three share with different time-schemes is not available. Set the same time-scheme in '// &
         '[MOSE-Numerics] and [ICE-Numerics]'
-      error stop 1
+      call MI2_Stop_All ()
     endif
     if ( .not. ICE_time_scheme%tau_factor > 0._R8 ) then
       write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE, ICE and a time-accurate IGLOO together, and '// &
         '[ICE-Numerics] tau-factor = 0: ICE''s step then does not bound the relaxation of its drops, and the step of '// &
         'the three, which adds the two loads, is not available without it. Set tau-factor > 0 (1 by default)'
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
   end subroutine Check_Three_Way
@@ -217,7 +218,7 @@ contains
       trim(merge('MOSE', 'ICE ', MOSE_time_scheme%time_accurate))//' is time-accurate: the two need the same '// &
       'clock. Set time-accurate to the same value in [MOSE-Numerics] and [ICE-Numerics], or advance them in '// &
       'separate cycles'
-    error stop 1
+    call MI2_Stop_All ()
 
   end subroutine Two_Clocks
 
@@ -236,6 +237,8 @@ contains
     ! ICE's constant in the step of the three: its tau-factor (each solver's own); r1 would hold IGLOO's for both
     cE = ICE_time_scheme%tau_factor
     relax = gas_relaxation_step( ICE_domain, cE )
+    ! ICE's function looks at the blocks of this rank only: the least over the ranks
+    call Global_Min( relax )
     if ( relax >= huge(1._R8) ) then
       Both_Step = iglooOffer
     elseif ( iglooOffer >= huge(1._R8) ) then
@@ -316,7 +319,7 @@ contains
       if ( hydra_obj_sim_param%MOSE_iter(c) /= 1 .or. hydra_MI2_obj%ICE_iter(c) /= 1 ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together in physical time: a coupling step '// &
           'is one time step of both. Set MOSE-iter = 1 and ICE-iter = 1 there, and the number of steps in N-coupling'
-        error stop 1
+        call MI2_Stop_All ()
       endif
       if ( hydra_MI2_obj%run_IGLOO ) then
         if ( hydra_MI2_obj%IGLOO_coupling(c) /= IGLOO_NONE .and. .not. IGLOO_Shares(c) ) then
@@ -324,7 +327,7 @@ contains
             'iterates in it too: a step the three share is not available with a steady IGLOO ([IGLOO-Numerics] '// &
             'time-accurate = false). Set IGLOO-coupling = none there, make IGLOO time-accurate, or advance MOSE and '// &
             'ICE in separate cycles'
-          error stop 1
+          call MI2_Stop_All ()
         endif
       endif
       call Check_Three_Way( c )
@@ -339,12 +342,12 @@ contains
           write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together stage by stage, and MOSE''s '// &
             'Strang splitting of the chemistry would split each stage. Use time-scheme = euler, or chemistry '// &
             'without Strang splitting'
-          error stop 1
+          call MI2_Stop_All ()
         endif
         if ( obj_multirate%enabled .or. trim(MOSE_multigrid%cycle) /= 'none' ) then
           write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and ICE together stage by stage: MOSE''s '// &
             'multirate stepping and multigrid cycles are not supported. Switch them off'
-          error stop 1
+          call MI2_Stop_All ()
         endif
       endif
     enddo
@@ -373,32 +376,32 @@ contains
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances a time-accurate IGLOO ([IGLOO-Numerics] time-accurate = '// &
           'true), and MOSE steps in pseudo-time: the two need the same clock. Set time-accurate to the same value in '// &
           '[MOSE-Numerics] and [IGLOO-Numerics]'
-        error stop 1
+        call MI2_Stop_All ()
       endif
       if ( hydra_MI2_obj%IGLOO_coupling(c) /= IGLOO_SOURCES ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances a time-accurate IGLOO in the Eulerian mode (IGLOO-coupling = '// &
           'euler): a time-accurate IGLOO hands the gas the rates of each stage. Set IGLOO-coupling = sources there'
-        error stop 1
+        call MI2_Stop_All ()
       endif
       if ( hydra_obj_sim_param%MOSE_iter(c) /= 1 ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances a time-accurate IGLOO, which takes each time step with MOSE: '// &
           'a coupling step is one time step of both. Set MOSE-iter = 1 there, and the number of steps in N-coupling'
-        error stop 1
+        call MI2_Stop_All ()
       endif
       if ( hydra_MI2_obj%relaxation ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and IGLOO together in physical time, and relaxation = '// &
           'true would blend IGLOO''s rates of each stage with those of the stage before. Set relaxation = false'
-        error stop 1
+        call MI2_Stop_All ()
       endif
       if ( obj_chemistry%N_strang /= 1 ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and IGLOO together stage by stage, and MOSE''s Strang '// &
           'splitting of the chemistry would split each stage. Use chemistry without Strang splitting'
-        error stop 1
+        call MI2_Stop_All ()
       endif
       if ( obj_multirate%enabled .or. trim(MOSE_multigrid%cycle) /= 'none' ) then
         write(*,'(A)') E_//'cycle '//trim(cyc)//' advances MOSE and IGLOO together stage by stage: MOSE''s multirate '// &
           'stepping and multigrid cycles are not supported. Switch them off'
-        error stop 1
+        call MI2_Stop_All ()
       endif
     enddo
 
@@ -427,7 +430,7 @@ contains
           ' s: IGLOO sat out the steps between (a cycle with IGLOO-coupling = none, or one MOSE shares with ICE), '// &
           'and a time-accurate IGLOO resuming after steps it sat out is not available. Let IGLOO share every step '// &
           'from its first shared cycle on, or leave it frozen to the end of the run'
-        error stop 1
+        call MI2_Stop_All ()
       endif
     endif
     if ( iglooTimeGiven ) return
@@ -460,7 +463,7 @@ contains
     endif
     write(*,'(A,I0,2(A,ES23.15),A)') E_//'cycle ', c, ' advances '//Cycle_Solvers(c)//' together in physical time, '// &
       'and MOSE is at ', MOSE_domain%time, ' s while ICE is at ', ICE_domain%time, ' s. Start both from the same time'
-    error stop 1
+    call MI2_Stop_All ()
 
   end subroutine Align_Clocks
 
@@ -493,7 +496,7 @@ contains
 
       write(*,'(A,I0,2(A,ES23.15),A)') E_//'cycle ', c, ': the clocks of '//Step_Group(c)//' differ after the '// &
         'step: MOSE is at ', MOSE_domain%time, ' s and '//solver//' at ', t, ' s'
-      error stop 1
+      call MI2_Stop_All ()
 
     end subroutine Clocks_Differ
 
@@ -543,7 +546,7 @@ contains
     endif
     if ( .not. (dt > 0._R8 .and. ieee_is_finite(dt)) ) then
       write(*,'(A,ES15.7,A)') E_//'the time step of '//Step_Group(c)//' is ', dt, ' s'
-      error stop 1
+      call MI2_Stop_All ()
     endif
 
     last = MOSE_domain%time + dt >= tEnd*(1._R8 - TOL_TIME)
@@ -555,14 +558,14 @@ contains
       call give_step( ICE_simulation%domain(1), dt, why )
       if ( len(why) > 0 ) then
         write(*,'(A)') E_//'ICE does not take the time step of '//Step_Group(c)//': '//why
-        error stop 1
+        call MI2_Stop_All ()
       endif
     endif
     if ( IGLOO_Shares(c) ) then
       call IGLOO_give_step( IGLOO, dt, why )
       if ( len(why) > 0 ) then
         write(*,'(A)') E_//'IGLOO does not take the time step of '//Step_Group(c)//': '//why
-        error stop 1
+        call MI2_Abort ()
       endif
     endif
 

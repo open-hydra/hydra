@@ -1,0 +1,7 @@
+# what test/MI2/rank_compare.py --expect requires of a rank comparison of this deck without the coupling report: the files of OUTPUT/, then the parts of
+# run.log ([MI2-report]: the report lines; [counts]: the counts at the end; [balances]: the balances of the run)
+gas-diagnostic.tec
+gas-field-level2.tec
+gas-field-prolongated.tec
+gas-field.tec
+gas-residual-history.dat

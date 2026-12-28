@@ -9,14 +9,15 @@
 #             tau/(N+1), tau the chord ahead of the point over the parcel's speed; the own-born count), each parcel the
 #             site's inflow krho (g + G) A since its last release, the IDs in site order, each row's state; the exits
 #             at the outlet; every step, released + pending = the inflow and in flight = released - exited (the
-#             coupling report's igloo-injected and igloo-parcels lines against the records); the gas uniform
+#             coupling report's igloo-injected and igloo-parcels lines against the records); the gas uniform; the
+#             population, read by igloo-outputs' reader at its own layout, holds the snapshot's parcels
 #   restart : 250 steps, then 250 more from their files (newrun = false), against train: the gas field, the population
-#             (version 3: the sites' state), the exit and release records byte for byte, the report lines of the same
+#             (with the sites' state), the exit and release records byte for byte, the report lines of the same
 #             steps; the first step after the restart releases nothing (a parcel released there would take the
 #             face velocity of the restored gas, not of the step before)
 #   slip    : kV = 2, 250 steps: the books of every step, the run ends
 #   zero    : parcels-per-cell 0, 20 steps: no sites (igloo-injected zero at every step, no notice), nothing in
-#             flight, no release record, the population of version 1; OUTPUT/ the bytes of the same deck with IGLOO's
+#             flight, no release record, nothing after the population's slots; OUTPUT/ the bytes of the same deck with IGLOO's
 #             inlet records made walls (no output of a time-accurate IGLOO reads a boundary code without parcels)
 #   refuse  : the key absent: the set-up stops with IGLOO's message, before any step
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
@@ -36,6 +37,13 @@ key() {
 judge() {
   local out; out=$(python3 -B "$here/injection.py" "${@:2}" 2>&1)
   echo "$out" | grep -E '^(PASS|FAIL)' | sed "s/^\(PASS\|FAIL\) */\1  $1: /"; echo "$out" | grep '^      '
+  npass=$((npass + $(echo "$out" | grep -c '^PASS'))); nfail=$((nfail + $(echo "$out" | grep -c '^FAIL')))
+  echo "$out" | grep -q '^== ' || ko "$1: the check did not finish: $(echo "$out" | tail -1)"
+}
+# outputs <label> <mode> <args>...: igloo-outputs' outputs.py, its lines counted as judge's
+outputs() {
+  local out; out=$(python3 -B "$cases/igloo-outputs/outputs.py" "${@:2}" 2>&1)
+  echo "$out" | grep -E '^(PASS|FAIL)' | sed "s/^\(PASS\|FAIL\) */\1  $1: /"
   npass=$((npass + $(echo "$out" | grep -c '^PASS'))); nfail=$((nfail + $(echo "$out" | grep -c '^FAIL')))
   echo "$out" | grep -q '^== ' || ko "$1: the check did not finish: $(echo "$out" | tail -1)"
 }
@@ -67,12 +75,13 @@ build() {
 one=$(deck train); build "$one"; go "$one"
 expect "train: IGLOO's notice of its sites, once" eval "[ \"\$(grep -cF -- '$NOTICE' '$one/run.log')\" = 1 ]"
 judge train train "$one"
-judge train version "$one/OUTPUT/part-population.bin" 3
+judge train version "$one/OUTPUT/part-population.bin" sites
+outputs train snapshot "$one" OUTPUT/part-snapshot-A.bin OUTPUT/part-population.bin 500
 
 # --- restart --------------------------------------------------------------------------------------------------------
 two=$(deck restart); key "$two" HYDRA-Parameters N-coupling 250; build "$two"; go "$two"
 cp -p "$two/OUTPUT/part-population.bin" "$two/population-250" 2>/dev/null
-judge restart version "$two/population-250" 3
+judge restart version "$two/population-250" sites
 key "$two" MOSE-Parameters newrun false
 again "$two" run2.log
 expect "restart: IGLOO reads its population back" grep -q 'IGLOO restarts with its population from' "$two/run2.log"
@@ -87,7 +96,7 @@ judge slip slip "$d"
 d=$(deck zero); key "$d" HYDRA-Parameters N-coupling 20; key "$d" IGLOO-BC parcels-per-cell 0; build "$d"; go "$d"
 expect "zero: no notice of sites" eval "! grep -qF -- ' IGLOO: time-accurate injection:' '$d/run.log'"
 judge zero zero "$d"
-judge zero version "$d/OUTPUT/part-population.bin" 1
+judge zero version "$d/OUTPUT/part-population.bin" plain
 w=$(deck zero-walls); key "$w" HYDRA-Parameters N-coupling 20; key "$w" IGLOO-BC parcels-per-cell 0; build "$w"
 python3 -B "$here/injection.py" walls "$w" > "$w/walls.log" 2>&1 || ko "zero-walls: the walls could not be set"
 go "$w"

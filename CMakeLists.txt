@@ -122,21 +122,6 @@ set(MASTER "hydra")
 IF(NOT EXE_NAME MATCHES "^(MF|AF|MI2)$")
     message(FATAL_ERROR "EXE_NAME not set correctly. Choose from: MF, AF, MI2")
 ENDIF()
-IF(EXE_NAME STREQUAL "MI2" AND USE_MPI)
-    # MOSE (Eulerian gas) + ICE (Eulerian condensed) + IGLOO (Lagrangian).
-    #
-    # MPI is refused at CONFIGURE time, deliberately and permanently -- not deferred work.
-    # MOSE decomposes over blocks (is_local_block) while IGLOO requires the FULL gas field
-    # replicated identically on every rank (see IGLOO's src/lib/obj_IGLOO.f90 setup_static),
-    # so a block-partitioned MOSExIGLOO would silently integrate particles through holes.
-    # ICE partitions its own blocks under USE_MPI, but nothing makes its decomposition
-    # match MOSE's, and IGLOO's requirement above stands regardless. Refusing to configure
-    # beats linking a wrong binary.
-    message(FATAL_ERROR
-        "hydra-MI2 does not support MPI. MOSE partitions over blocks but IGLOO requires the "
-        "full gas field on every rank. "
-        "Rebuild without --use-mpi.")
-ENDIF()
 include(${CMAKE_SOURCE_DIR}/cmake/Releases.cmake)
 hydra_releases(OSLO ORION FLINT ${HYDRA_COMPONENTS_${EXE_NAME}})
 add_subdirectory(lib/third_party/FiNeR/)

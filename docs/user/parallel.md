@@ -15,8 +15,8 @@ The most important decision is **socket coverage**. Within the family of layouts
 
 This page explains how to select a configuration, launch `hydra-MF`, verify CPU placement, interpret the scaling results, and measure performance reproducibly.
 
-!!! note "`hydra-MI2` is OpenMP only"
-    `hydra-MI2` refuses to configure with `--use-mpi`: MOSE partitions its blocks over the ranks, while IGLOO needs the full gas field on every rank. Run it on one node with `OMP_NUM_THREADS` threads (`figaro hydra-MI2 -p <n> solve`); see [Multiphase Coupling](mi2.md#build).
+!!! note "`hydra-MI2`: MOSE and ICE on MPI ranks, IGLOO on one"
+    Built with `--use-mpi`, `hydra-MI2` runs MOSE and ICE on MPI ranks, both on MOSE's partition of the blocks (a block is whole on one rank). IGLOO tracks each parcel through the whole gas field and runs on one rank only: a case with IGLOO on more ranks is refused at set-up. See [Multiphase Coupling](mi2.md#mpi-ranks).
 
 ## How one coupling step works
 

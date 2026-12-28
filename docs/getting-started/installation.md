@@ -40,7 +40,8 @@ Example for the coupled executable `hydra-MF`:
 figaro build hydra-MF --compilers=gnu --use-openmp
 ```
 
-For the multiphase executable `hydra-MI2` (MOSE + ICE + IGLOO), OpenMP only:
+For the multiphase executable `hydra-MI2` (MOSE + ICE + IGLOO); with `--use-mpi` MOSE and ICE run on MPI ranks, IGLOO
+on one rank only:
 
 ```bash
 figaro build hydra-MI2 --compilers=intel --use-openmp
