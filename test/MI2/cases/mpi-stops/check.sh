@@ -24,8 +24,8 @@
 #            every rank stops), with rank 1's reason and its number;
 #  unwritable: folders at the temporary names of ICE's hand-off, MOSE's field and ICE's field (part-coupling.part.tec,
 #            gas-field.part.tec, part-field.part.tec): rank 0 cannot write them and warns, '[WARNING] OUTPUT/<file> was
-#            not written (status N)', for the three and for no other file, rank 1 warns nothing; no rank stops (exit 0,
-#            GAME OVER in both logs, no launcher's abort line, within the time limit: no rank waits for another), and
+#            not written (status N)', for the three and for no other file, rank 1 warns nothing; no rank stops (exit 0
+#            within the time limit: no rank waits for another; no launcher's abort line), both logs end, and
 #            the other files of OUTPUT/ and the report equal those of handoff's run on 2 ranks, which leaves no
 #            temporary file;
 #  cleanup : rank 0 in one folder, rank 1 in another, each OUTPUT/ holding regular files at temporary names of the
@@ -172,14 +172,15 @@ expect "unwritable: handoff's run on 2 ranks leaves no temporary file in OUTPUT/
   eval "ended '$w/run.log' && [ -z \"\$(find '$w/OUTPUT' -name '*.part*')\" ]"
 d=$(variant unwritable "$cases/mpi-ice"); prep "$d"
 for f in part-coupling.part.tec gas-field.part.tec part-field.part.tec; do mkdir "$d/OUTPUT/$f"; done; go "$d" 2; rc=$?
-expect "unwritable: no rank stops (exit $rc, GAME OVER in run.log and MI2-rank1.log, no [ERROR])" \
-  eval "[ $rc = 0 ] && ended '$d/run.log' && ended '$d/MI2-rank1.log'"
+expect "unwritable: no rank stops, none waits past the time limit (exit $rc)" [ "$rc" = 0 ]
+expect "unwritable: rank 0's log ends (GAME OVER, no [ERROR])" ended "$d/run.log"
+expect "unwritable: rank 1's log ends" ended "$d/MI2-rank1.log"
 expect "unwritable: no launcher's abort line" eval "! grep -qE 'MPI_ABORT was invoked|MPI_Abort\\(' '$d/run.log'"
 v=$(warned "$d/run.log")
 expect "unwritable: rank 0 warned [$v], expected gas-field.tec part-coupling.tec part-field.tec" \
   [ "$v" = "gas-field.tec part-coupling.tec part-field.tec " ]
 v=$(warned "$d/MI2-rank1.log")
-expect "unwritable: rank 1 warned [$v], expected none" [ -z "$v" ]
+expect "unwritable: rank 1 warned [$v] in a log that ends, expected none" eval "ended '$d/MI2-rank1.log' && [ -z '$v' ]"
 printf '%s\n' gas-residual-history.dat part-residual-history.dat '[MI2-report]' > "$d/expect.txt"
 expect "unwritable: the other files of OUTPUT/ and [MI2-report] equal handoff's run" \
   python3 "$M2/rank_compare.py" "$w" "$d" 0 --expect "$d/expect.txt" --skip '^(gas-field|part-field|part-coupling)\.tec$|\.bin$'
@@ -188,14 +189,16 @@ LEFT=(part-coupling-x.part.tec gas-field-x.part.tec part-field-x.part.tec)
 a=$(variant cleanup-a "$cases/mpi-ice"); b=$(variant cleanup-b "$cases/mpi-ice"); prep "$a"; prep "$b"
 for f in "${LEFT[@]}"; do echo "left by a stopped run" > "$a/OUTPUT/$f"; echo "left by a stopped run" > "$b/OUTPUT/$f"; done
 pair "$a" "$b"; rc=$?
-expect "cleanup: the run ends on both ranks (exit $rc)" eval "[ $rc = 0 ] && ended '$a/run.log' && ended '$b/MI2-rank1.log'"
+expect "cleanup: the run ends (exit $rc)" [ "$rc" = 0 ]
+expect "cleanup: rank 0's log ends" ended "$a/run.log"
+expect "cleanup: rank 1's log ends" ended "$b/MI2-rank1.log"
 v=''; for f in "${LEFT[@]}"; do [ -e "$a/OUTPUT/$f" ] && v="$v $f"; done
 expect "cleanup: rank 0's folder: ${LEFT[*]} removed (left:${v:- none})" [ -z "$v" ]
 expect "cleanup: rank 0 counts the coupler's one" \
   grep -qxF " [MI2] 1 temporary file(s) of the coupler's files a stopped run left in OUTPUT/ removed" "$a/run.log"
 v=''; for f in "${LEFT[@]}"; do [ -f "$b/OUTPUT/$f" ] || v="$v $f"; done
 expect "cleanup: rank 1's folder: ${LEFT[*]} kept (removed:${v:- none})" [ -z "$v" ]
-expect "cleanup: rank 1 counts none in its log" eval "! grep -q 'temporary file(s)' '$b/MI2-rank1.log'"
+expect "cleanup: rank 1 counts none, in a log that ends" eval "ended '$b/MI2-rank1.log' && ! grep -q 'temporary file(s)' '$b/MI2-rank1.log'"
 v=$(cd "$b/OUTPUT" && ls -A | grep -vxF -e "${LEFT[0]}" -e "${LEFT[1]}" -e "${LEFT[2]}" | tr '\n' ' ')
 expect "cleanup: rank 1's folder gets no hand-off (its OUTPUT/ holds besides them: [$v])" \
   eval "[ ! -e '$b/OUTPUT/part-coupling.tec' ] && [ -z \"\$(cd '$b/OUTPUT' && ls -A | grep '^part-coupling' | grep -vxF '${LEFT[0]}')\" ]"
