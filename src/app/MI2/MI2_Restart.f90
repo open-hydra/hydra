@@ -199,7 +199,7 @@ contains
       write(*,'(A)') ' [MI2] IGLOO''s under-relaxation goes on from the source the gas had at MOSE iteration '// &
         Int_Text(MOSE_sim%iter_general)//', read from '//f
     else
-      ! a store this rank read whole is not kept either (and not live: Write_Relaxation asks every rank)
+      ! a store this rank read whole is not kept, nor live: Write_Relaxation's gather needs one answer on every rank
       call Drop_Relaxation_Store()
       call Relaxation_Take_Whole()
       write(*,*)
@@ -573,12 +573,10 @@ contains
     implicit none
     character(len=:), allocatable :: f, part
     integer :: u, err, cerr
-    logical :: live
 
-    ! one answer on every rank: the gather below is collective
-    live = Relaxation_Store_Live()
-    call Global_Any( live )
-    if ( .not. live ) return
+    ! the same on every rank (the gather below is collective): IGLOOxMOSE makes the store live on every rank, and a
+    ! restart's read takes one outcome on every rank (Restore_Relaxation)
+    if ( .not. Relaxation_Store_Live() ) return
     call Gather_Relaxation_Store()
     if ( .not. mpi_is_root ) return
     f = Relaxation_File()
