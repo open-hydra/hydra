@@ -60,16 +60,16 @@ and ICB's (`regen_case.sh ... BCB ICB --install`), the other files links to `igl
 - `rep` and `norep` compare the files `rank-files.txt` and `rank-files-norep.txt` name: MOSE's fields of the three
   levels, its diagnostic field and `gas-residual-history.dat`.
 - ICE's residual field (`part-residuals.tec` in `ice`, whose ICE phase is `part`; `partE-residuals.tec` in `gen`) is
-  compared in both legs, where ICE steps. A version of `gen` in which ICE never stepped wrote it with values that
-  differed between the runs on 1 and 2 ranks (not attributed): ICE's files are compared where ICE steps. MOSE's
+  compared in both legs, where ICE steps. With an ICE that never steps, `gen` wrote it with values that differed
+  between the runs on 1 and 2 ranks (not attributed): ICE's files are compared where ICE steps. MOSE's
   `gas-residual-history.dat` is compared in every leg: MOSE steps in each.
 
 ## A stepping ICE while the first sweeps lag
 
-The first version of `gen` stepped ICE in the first cycle (`ICE-iter = 1 0`) and failed in ICE's field at 0.5 of its
-scale: in the cell of the largest value, the 2-rank run lacked one of the two steps' births. With ICE stepping at every
-coupling step (`ICE-iter = 1 1`, `N-coupling = 24 32`), the largest difference of ICE's alumina density `rho_p1` between
-the runs on 1 and 2 ranks, at ICE's outputs (gfortran + Open MPI):
+With ICE stepping in the first cycle only (`ICE-iter = 1 0`), `gen`'s ICE field on 2 ranks differed from one rank's by
+0.5 of its scale: in the cell of the largest value, the 2-rank run lacked one of the two steps' births. With ICE
+stepping at every coupling step (`ICE-iter = 1 1`, `N-coupling = 24 32`), the largest difference of ICE's alumina
+density `rho_p1` between the runs on 1 and 2 ranks, at ICE's outputs (gfortran + Open MPI):
 
 | ICE output | difference | largest value | ratio |
 |---|---|---|---|
