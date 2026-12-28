@@ -35,7 +35,12 @@
 #            its one), rank 1's three kept and no line in its log: rank 0, which writes the files, alone removes their
 #            temporary files, at the start and at the end; rank 1's folder gets no hand-off; rank 0's OUTPUT/ and report
 #            equal handoff's run;
-#  invalid : [HYDRA-IO] atomic-output = sometimes: every rank stops at set-up, naming the value, before any step.
+#  invalid : [HYDRA-IO] atomic-output = sometimes: every rank stops at set-up, naming the value, before any step;
+#  relax   : mpi-igloo (a time-accurate IGLOO on MOSE's partition) in two cycles, 100 steps with IGLOO and 130 with
+#            IGLOO frozen (IGLOO-coupling = none), input.ini given relaxation = true once cycle 1 has begun and read
+#            at cycle 2's step 120: MOSE blends IGLOO's frozen sources, each rank in its own blocks; the runs on 1
+#            and 2 ranks end, every block of each under-relaxation store holds a value, and rank 0 writes the store
+#            of every block: the store on 2 ranks equals the one-rank store byte for byte.
 # The runs compared give the files and parts of run.log of mpi-ice/rank-files.txt.
 # MI2_MPIEXEC names the launcher (default mpiexec); one thread per rank.
 export LC_ALL=C OMP_NUM_THREADS=1
@@ -216,4 +221,70 @@ BAD='[ERROR] [HYDRA-IO] atomic-output = sometimes is not one of true, nosync, fa
 stopped "invalid: every rank stops at set-up, rank 0 naming the value" $rc "$d/run.log" "$BAD"
 expect "invalid: rank 1 names it in its log" grep -qF -- "$BAD" "$d/MI2-rank1.log"
 expect "invalid: before any step" eval "! grep -q -- '--- Cycle 1' '$d/run.log'"
+
+# --- relax: IGLOO's under-relaxation store on ranks. relaxation = true is refused wherever a time-accurate IGLOO (the
+# only IGLOO on ranks) couples; a re-read can turn it on in a later cycle where IGLOO is frozen (IGLOO-coupling = none),
+# whose sources MOSE then blends, each rank in its own blocks
+STORE=OUTPUT/gas-igloo-relaxation.bin
+relaxdeck() {  # relaxdeck <label>: rd, mpi-igloo in two cycles, 100 steps with IGLOO and 130 with IGLOO frozen, input.ini
+  # read again at step 120 of a cycle (only in cycle 2)
+  rd=$(variant "$1" "$cases/mpi-igloo")
+  sed -i -e 's/^N-coupling *=.*/N-coupling    = 100 130/' -e 's/^MOSE-iter *=.*/MOSE-iter     = 1 1/' \
+         -e 's/^IGLOO-coupling *=.*/IGLOO-coupling = sources none/' -e 's/^ini-diter *=.*/ini-diter = 120/' "$rd/input.ini"
+  [ "$(grep -cxE 'N-coupling += 100 130|MOSE-iter += 1 1|IGLOO-coupling = sources none|ini-diter = 120' "$rd/input.ini")" = 4 ] \
+    || ko "$1: the deck's keys not set"
+  prep "$rd"
+}
+# relaxrun <dir> <ranks>: the run; once cycle 1 has begun, input.ini given relaxation = true (0.5), which the re-read at
+# cycle 2's step 120 takes; rel: the report lines of cycle 2 printed at the edit
+relaxrun() {
+  local d=$1 n=0 pid
+  ( cd "$d" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "$lim" "$mpx" -n "$2" "$exe" > run.log 2>&1 ) &
+  pid=$!
+  until grep -q -- '--- Cycle 1' "$d/run.log" 2> /dev/null || [ $n -ge 2400 ] || ! kill -0 $pid 2> /dev/null; do
+    sleep 0.05; n=$((n + 1))
+  done
+  sed -i 's/^relaxation *=.*/relaxation    = true\nrelaxation-coeff = 0.5/' "$d/input.ini"
+  rel=$(grep -c '\[MI2-report\] cycle 2 step ' "$d/run.log")
+  [ "$(grep -cxE 'relaxation += true|relaxation-coeff = 0\.5' "$d/input.ini")" = 2 ] || rel=edit-failed
+  wait $pid
+}
+# store_cmp <store> <store>: the same blocks and variables, every block of each holding a value other than zero, and
+# the largest difference of a variable, against its largest value, within RELAX_TOL (default 0)
+store_cmp() {
+  python3 - "$1" "$2" "${RELAX_TOL:-0}" << 'EOF'
+import struct, sys
+def load(p):
+    b = open(p, 'rb').read(); o = 0
+    def take(fmt):
+        nonlocal o
+        v = struct.unpack_from(fmt, b, o); o += struct.calcsize(fmt); return v
+    head, it = take('<8si'); nb, nv = take('<ii'); dims = [take('<3i') for _ in range(nb)]
+    has = [x != 0 for x in take('<%di' % nv)]; data = {}
+    for v in range(nv):
+        if not has[v]: continue
+        for k in range(nb):
+            n = dims[k][0] * dims[k][1] * dims[k][2]; data[v, k] = take('<%dd' % n)
+    tail = take('<8s')[0]
+    nz = sum(any(any(x != 0 for x in data[v, k]) for v in range(nv) if (v, k) in data) for k in range(nb))
+    return (head, it, nb, nv, dims, has, tail, o == len(b)), data, nz
+(ha, a, na), (hb, b, nbz), tol = load(sys.argv[1]), load(sys.argv[2]), float(sys.argv[3])
+worst = 0.0
+for (v, k), x in a.items():
+    top = max(abs(y) for (w, kk), z in a.items() if w == v for y in z) or 1.0
+    worst = max(worst, max(abs(p - q) for p, q in zip(x, b.get((v, k), [0.0] * len(x)))) / top)
+same = ha == hb and ha[7] and set(a) == set(b)
+print('%d blocks; holding a value other than zero: %d and %d; layout %s; largest difference %.3e' %
+      (ha[2], na, nbz, 'equal' if same else 'differs', worst))
+sys.exit(0 if same and na == ha[2] and nbz == hb[2] and worst <= tol else 1)
+EOF
+}
+relaxdeck relax-r1; r1=$rd; relaxdeck relax-r2; r2=$rd; relaxrun "$r1" 1; e1=$rel; relaxrun "$r2" 2; e2=$rel
+expect "relax: the runs on 1 and 2 ranks end, each with the store (cycle 2's report lines at the edit: $e1, $e2)" \
+  eval "[ '$e1' = 0 ] && [ '$e2' = 0 ] && ended '$r1/run.log' && ended '$r2/run.log' && ended '$r2/MI2-rank1.log' \
+        && [ -f '$r1/$STORE' ] && [ -f '$r2/$STORE' ]"
+v=$(store_cmp "$r1/$STORE" "$r2/$STORE"); rc=$?
+expect "relax: every block of each store holds a value other than zero, the values within ${RELAX_TOL:-0} ($v)" [ $rc = 0 ]
+expect "relax: rank 0 wrote the store of every block: the store on 2 ranks = the one-rank store, byte for byte" \
+  cmp -s "$r1/$STORE" "$r2/$STORE"
 finish
