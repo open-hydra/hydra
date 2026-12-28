@@ -20,6 +20,13 @@
 #             part-source-late.part.tec (IGLOO's): removed at the normal end, the coupler's line (2) and IGLOO's (1)
 #             after the marker '--- End of run: final output'
 #  invalid  : [HYDRA-IO] atomic-output = sometimes: refused at the start, before any step
+#  empty   *: [HYDRA-IO] atomic-output = (no value): taken as absent, as a key whose value does not parse: the five
+#             files warned, as in default
+#  reread  *: atomic-output = false, input.ini read again at every coupling step (ini-diter = 1), the run held after
+#             its set-up (at '--- Cycle 1') and the key set to true: the coupler's two files warned, the solvers' not
+#             (a re-read sets the coupler's next writes; each solver keeps the default it took at set-up)
+#  reread-empty *: the same, the key left without a value: it keeps its value (false), as at the start a key without
+#             a value is the absent key: no warning, every file ref's byte for byte
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"
 
 PLANT=(gas-field.part.tec drop-field.part.tec part-source.part.tec drop-coupling.part.tec part-population.part.bin)
@@ -124,5 +131,44 @@ d=$(mk invalid '/^\[HYDRA-IO\]/a atomic-output = sometimes'); go "$d" true; rc=$
 if [ $rc -ne 0 ] && grep -qF '[ERROR] [HYDRA-IO] atomic-output = sometimes is not one of true, nosync, false' "$d/run.log" \
    && ! grep -q -- '--- Cycle 1' "$d/run.log"; then ok "invalid: refused at the start (exit $rc)"
 else ko "invalid: exit $rc; expected the refusal before any step (see $d/run.log)"; fi
+
+d=$(mk empty '/^\[HYDRA-IO\]/a atomic-output ='); go "$d" plant; rc=$?
+expect "empty: the deck holds the key without a value" grep -qx 'atomic-output =' "$d/input.ini"
+expect "empty: the run ends (exit $rc)" ended "$d/run.log"
+w=$(warned "$d/run.log")
+expect "empty: warned [$w], expected the five of default" \
+  [ "$w" = "drop-coupling.tec drop-field.tec gas-field.tec part-population.bin part-source.tec " ]
+
+# edited <dir> <marker> <sed script> <planting command...>: the run in <dir> after the planting command (in <dir>, on the
+# fresh OUTPUT/); at the first log line holding <marker> the solver is stopped, input.ini edited by the sed script, the
+# solver continued; <dir>/edited holds the number of lines the edit changed (none when the run was not held)
+edited() {
+  local d=$1 m=$2; printf '%s\n' "$3" > "$1/edit.sed"; shift 3
+  cat > "$d/edit.sh" << 'EOS'
+g=$(cat timeout.pid); kill -STOP -- "-$g" 2>/dev/null || exit 0
+cp input.ini input.before; sed -i -f edit.sed input.ini
+diff input.before input.ini | grep -c '^>' > edited; kill -CONT -- "-$g"
+EOS
+  (cd "$d" && rm -rf OUTPUT && mkdir OUTPUT && rm -f edited && "$@" && ls INPUT/*phase.txt > filelist.txt && ulimit -s unlimited \
+     && { KMP_STACKSIZE=100M timeout 600 "$exe" 2>&1 & echo $! > timeout.pid; wait $!; } \
+     | awk -v m="$m" '{print; fflush()} !h && index($0, m) {h = 1; system("sh ./edit.sh")}' > run.log)
+}
+REREAD='/^\[HYDRA-IO\]/a atomic-output = false
+s/^ini-diter *=.*/ini-diter = 1/'
+d=$(mk reread "$REREAD"); edited "$d" '--- Cycle 1' 's/^atomic-output = false$/atomic-output = true/' plant
+expect "reread: the deck re-reads input.ini at every step" grep -qx 'ini-diter = 1' "$d/input.ini"
+expect "reread: the key set to true while the run was held (lines changed: $(cat "$d/edited" 2>/dev/null))" \
+  [ "$(cat "$d/edited" 2>/dev/null)" = 1 ]
+expect "reread: the run ends" ended "$d/run.log"
+w=$(warned "$d/run.log")
+expect "reread: warned [$w], expected the coupler's drop-coupling.tec part-population.bin" \
+  [ "$w" = "drop-coupling.tec part-population.bin " ]
+d=$(mk reread-empty "$REREAD"); edited "$d" '--- Cycle 1' 's/^atomic-output = false$/atomic-output =/' plant
+expect "reread-empty: the key emptied while the run was held (lines changed: $(cat "$d/edited" 2>/dev/null))" \
+  [ "$(cat "$d/edited" 2>/dev/null)" = 1 ]
+expect "reread-empty: the run ends" ended "$d/run.log"
+w=$(warned "$d/run.log")
+expect "reread-empty: no warning (warned [$w]): false kept" [ -z "$w" ]
+expect "reread-empty: every file ref's byte for byte" same_as_ref "$d" $REF
 
 finish
