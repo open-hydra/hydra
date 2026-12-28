@@ -15,7 +15,7 @@
 # <NAME>  <range>  <repository>  <folder>  [NOSUB: none of its submodules]
 set(HYDRA_RELEASES
   "OSLO   1.1.1  https://github.com/MarcoGrossi92/OSLO.git   lib/OSLO        NOSUB"
-  "ORION  2.2    https://github.com/MarcoGrossi92/ORION.git  lib/ORION"
+  "ORION  2.3    https://github.com/MarcoGrossi92/ORION.git  lib/ORION"
   "FLINT  2.1    https://github.com/MarcoGrossi92/FLINT.git  lib/FLINT       NOSUB"
   "MOSE   1.2    https://github.com/open-hydra/MOSE.git      src/lib/MOSE    NOSUB"
   "FUSS   1.2    https://github.com/open-hydra/FUSS.git      src/lib/FUSS    NOSUB"

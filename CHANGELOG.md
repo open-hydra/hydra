@@ -87,6 +87,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   its time-accurate step and the time of its parcels; the offer and the relaxation time inside a step, taken in the
   cell of each parcel's stage state; the injection at its inlet faces in a time-accurate run and `injected_totals`,
   which the coupling report reads. A `deps.lock` that holds an older IGLOO selects again.
+- Every application requires ORION 2.3 or a later 2.x release (`cmake/Releases.cmake`): its `Lib_AtomicFile`, through
+  which `[HYDRA-IO] atomic-output` writes the coupler's files and the coupled walls (with ORION 2.2 hydra does not
+  compile). A `deps.lock` that holds an older ORION selects again.
 - `hydra-MI2`: a case directory without `filelist.txt` stops with `[ERROR] MI2: no filelist.txt in the case folder`
   and exit status 1; it printed `Error opening filelist.txt` and exited with status 0.
 
