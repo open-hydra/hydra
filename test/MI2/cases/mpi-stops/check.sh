@@ -4,8 +4,6 @@
 # hydra-MI2), on mpi-ice's deck unless said. A refusal or a stop ends every rank with its message and an exit code that
 # is neither 0 nor the time limit's 124 (a rank left waiting for the others would reach the limit). Claims:
 #  igloo   : igloo-exchange (IGLOO) on 2 ranks is refused at set-up;
-#  abort   : OUTPUT/part-coupling.tec.part a folder: rank 0 cannot write ICE's hand-off and stops alone (MI2_Abort):
-#            MPI_ABORT ends the other rank;
 #  setup   : rank 0 runs in one folder, rank 1 in another whose input.ini differs (an allowed key that MI2 refuses):
 #            both ranks say that they did not read the same input.ini;
 #  start   : the same two folders, rank 1's INPUT/part-phase.txt written otherwise (the same value), its
@@ -23,7 +21,20 @@
 #  handoff : mpi-ice on 2 ranks leaves ICE's hand-off; restarted from it (newrun = false for MOSE and ICE) on 2 ranks,
 #            every rank reads it back, and OUTPUT/ and the report equal those of the restart on 1 rank; restarted with
 #            rank 1 in a copy without the hand-off, every rank goes without it (ICE iterates in a time-accurate cycle:
-#            every rank stops), with rank 1's reason and its number.
+#            every rank stops), with rank 1's reason and its number;
+#  unwritable: folders at the temporary names of ICE's hand-off, MOSE's field and ICE's field (part-coupling.part.tec,
+#            gas-field.part.tec, part-field.part.tec): rank 0 cannot write them and warns, '[WARNING] OUTPUT/<file> was
+#            not written (status N)', for the three and for no other file, rank 1 warns nothing; no rank stops (exit 0,
+#            GAME OVER in both logs, no launcher's abort line, within the time limit: no rank waits for another), and
+#            the other files of OUTPUT/ and the report equal those of handoff's run on 2 ranks, which leaves no
+#            temporary file;
+#  cleanup : rank 0 in one folder, rank 1 in another, each OUTPUT/ holding regular files at temporary names of the
+#            hand-off, of MOSE's field and of ICE's field (part-coupling-x.part.tec, gas-field-x.part.tec,
+#            part-field-x.part.tec, as a stopped run leaves them): rank 0's three removed (the coupler's line counts
+#            its one), rank 1's three kept and no line in its log: rank 0, which writes the files, alone removes their
+#            temporary files, at the start and at the end; rank 1's folder gets no hand-off; rank 0's OUTPUT/ and report
+#            equal handoff's run;
+#  invalid : [HYDRA-IO] atomic-output = sometimes: every rank stops at set-up, naming the value, before any step.
 # The runs compared give the files and parts of run.log of mpi-ice/rank-files.txt.
 # MI2_MPIEXEC names the launcher (default mpiexec); one thread per rank.
 export LC_ALL=C OMP_NUM_THREADS=1
@@ -53,13 +64,6 @@ restart() {  # restart <run dir> <dir>: a copy of the run, newrun = false for MO
 # --- igloo
 d=$(variant igloo "$cases/igloo-exchange"); prep "$d"; go "$d" 2; rc=$?
 stopped "igloo: IGLOO on 2 ranks refused" $rc "$d/run.log" '[ERROR] MI2: IGLOO on more than one MPI rank is not available yet'
-
-# --- abort
-d=$(variant abort "$cases/mpi-ice"); prep "$d"; mkdir "$d/OUTPUT/part-coupling.tec.part"; go "$d" 2; rc=$?
-stopped "abort: rank 0 cannot write the hand-off and ends every rank" $rc "$d/run.log" \
-  '[ERROR] MI2: cannot write OUTPUT/part-coupling.tec.part'
-expect "abort: by MPI_ABORT (the launcher's line: Open MPI's or Intel MPI's)" \
-  grep -qE 'MPI_ABORT was invoked on rank 0|MPI_Abort\(MPI_COMM_WORLD, 1\) - process 0' "$d/run.log"
 
 # --- setup
 a=$(variant setup-a "$cases/mpi-ice"); b=$(variant setup-b "$cases/mpi-ice")
@@ -160,4 +164,49 @@ MISS='OUTPUT/part-coupling.tec is missing'; WHO='(on MPI rank 1; another rank ha
 stopped "handoff: rank 1 without it: every rank goes without it and stops, rank 0 with rank 1's reason" $rc \
   "$run/miss-a/run.log" "$MISS" "$WHO"
 expect "handoff: rank 1 says the same in its log" eval "grep -qF -- '$MISS' '$run/miss-b/MI2-rank1.log' && grep -qF -- '$WHO' '$run/miss-b/MI2-rank1.log'"
+
+# --- the coupler's files on ranks ([HYDRA-IO] atomic-output): handoff's run on 2 ranks, $w, is the reference
+# warned <log>: the files the warnings of a failed write name, sorted
+warned() { sed -n 's/^ \[WARNING\] OUTPUT\/\([^ ]*\) was not written (status [1-9][0-9]*)\(: .*\)\{0,1\}$/\1/p' "$1" | sort -u | tr '\n' ' '; }
+expect "unwritable: handoff's run on 2 ranks leaves no temporary file in OUTPUT/" \
+  eval "ended '$w/run.log' && [ -z \"\$(find '$w/OUTPUT' -name '*.part*')\" ]"
+d=$(variant unwritable "$cases/mpi-ice"); prep "$d"
+for f in part-coupling.part.tec gas-field.part.tec part-field.part.tec; do mkdir "$d/OUTPUT/$f"; done; go "$d" 2; rc=$?
+expect "unwritable: no rank stops (exit $rc, GAME OVER in run.log and MI2-rank1.log, no [ERROR])" \
+  eval "[ $rc = 0 ] && ended '$d/run.log' && ended '$d/MI2-rank1.log'"
+expect "unwritable: no launcher's abort line" eval "! grep -qE 'MPI_ABORT was invoked|MPI_Abort\\(' '$d/run.log'"
+v=$(warned "$d/run.log")
+expect "unwritable: rank 0 warned [$v], expected gas-field.tec part-coupling.tec part-field.tec" \
+  [ "$v" = "gas-field.tec part-coupling.tec part-field.tec " ]
+v=$(warned "$d/MI2-rank1.log")
+expect "unwritable: rank 1 warned [$v], expected none" [ -z "$v" ]
+printf '%s\n' gas-residual-history.dat part-residual-history.dat '[MI2-report]' > "$d/expect.txt"
+expect "unwritable: the other files of OUTPUT/ and [MI2-report] equal handoff's run" \
+  python3 "$M2/rank_compare.py" "$w" "$d" 0 --expect "$d/expect.txt" --skip '^(gas-field|part-field|part-coupling)\.tec$|\.bin$'
+
+LEFT=(part-coupling-x.part.tec gas-field-x.part.tec part-field-x.part.tec)
+a=$(variant cleanup-a "$cases/mpi-ice"); b=$(variant cleanup-b "$cases/mpi-ice"); prep "$a"; prep "$b"
+for f in "${LEFT[@]}"; do echo "left by a stopped run" > "$a/OUTPUT/$f"; echo "left by a stopped run" > "$b/OUTPUT/$f"; done
+pair "$a" "$b"; rc=$?
+expect "cleanup: the run ends on both ranks (exit $rc)" eval "[ $rc = 0 ] && ended '$a/run.log' && ended '$b/MI2-rank1.log'"
+v=''; for f in "${LEFT[@]}"; do [ -e "$a/OUTPUT/$f" ] && v="$v $f"; done
+expect "cleanup: rank 0's folder: ${LEFT[*]} removed (left:${v:- none})" [ -z "$v" ]
+expect "cleanup: rank 0 counts the coupler's one" \
+  grep -qxF " [MI2] 1 temporary file(s) of the coupler's files a stopped run left in OUTPUT/ removed" "$a/run.log"
+v=''; for f in "${LEFT[@]}"; do [ -f "$b/OUTPUT/$f" ] || v="$v $f"; done
+expect "cleanup: rank 1's folder: ${LEFT[*]} kept (removed:${v:- none})" [ -z "$v" ]
+expect "cleanup: rank 1 counts none in its log" eval "! grep -q 'temporary file(s)' '$b/MI2-rank1.log'"
+v=$(cd "$b/OUTPUT" && ls -A | grep -vxF -e "${LEFT[0]}" -e "${LEFT[1]}" -e "${LEFT[2]}" | tr '\n' ' ')
+expect "cleanup: rank 1's folder gets no hand-off (its OUTPUT/ holds besides them: [$v])" \
+  eval "[ ! -e '$b/OUTPUT/part-coupling.tec' ] && [ -z \"\$(cd '$b/OUTPUT' && ls -A | grep '^part-coupling' | grep -vxF '${LEFT[0]}')\" ]"
+expect "cleanup: rank 0's OUTPUT/ and [MI2-report] equal handoff's run" \
+  python3 "$M2/rank_compare.py" "$w" "$a" 0 --expect "$want"
+
+d=$(variant invalid "$cases/mpi-ice"); sed -i '/^\[HYDRA-IO\]/a atomic-output = sometimes' "$d/input.ini"
+[ "$(grep -c '^atomic-output = sometimes$' "$d/input.ini")" = 1 ] || ko "invalid: no [HYDRA-IO] line added"
+prep "$d"; go "$d" 2; rc=$?
+BAD='[ERROR] [HYDRA-IO] atomic-output = sometimes is not one of true, nosync, false'
+stopped "invalid: every rank stops at set-up, rank 0 naming the value" $rc "$d/run.log" "$BAD"
+expect "invalid: rank 1 names it in its log" grep -qF -- "$BAD" "$d/MI2-rank1.log"
+expect "invalid: before any step" eval "! grep -q -- '--- Cycle 1' '$d/run.log'"
 finish

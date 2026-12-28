@@ -984,7 +984,10 @@ or a full disk find the previous complete file. The value is the coupler's for i
 `[WARNING] <file> was not written (status N)`, and the run goes on with the previous file; the restart that follows
 reads the previous one (a field and the coupler's files of different outputs then follow the restart rules above).
 Every run removes at its start, a restart included, and at its normal end the temporary files of the coupler's files a
-stopped run left (a line counts them); each solver does the same for its own.
+stopped run left (a line counts them); each solver does the same for its own. On [MPI ranks](#mpi-ranks) rank 0 writes
+the coupler's files, warns when one cannot be written and removes their temporary files; a file that cannot be written
+stops no rank. Read again during the run (`[HYDRA-IO] ini-diter`), the key sets the coupler's next writes; the solvers
+keep the default they took at set-up.
 
 ### End-of-run balances
 

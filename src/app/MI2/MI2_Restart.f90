@@ -553,6 +553,7 @@ contains
   !> IGLOO's under-relaxation store to Relaxation_File, with MOSE's iteration, when it holds a source the gas received.
   !  Unformatted (exact), under the temporary name of Lib_AtomicFile and renamed when whole ([HYDRA-IO] atomic-output):
   !  a run killed during the write keeps the store it had. A failed write is a warning: the previous store stays.
+  !  A run with IGLOO only, which runs on one MPI rank (refused on more at set-up): that rank holds and writes it whole.
   subroutine Write_Relaxation ()
     use hydraMI2_Mod_Coupling, only: Write_Relaxation_Store, Relaxation_Store_Live
     use MOSE_Config_Types_m,   only: MOSE_sim => obj_sim_param
@@ -601,6 +602,7 @@ contains
   !  renamed when whole ([HYDRA-IO] atomic-output), so that a run killed during the write keeps the population it had;
   !  a failed write is a warning, the previous population stays. Nothing for a steady IGLOO, nor before the parcels
   !  have a time (IGLOO's first shared step, Align_IGLOO_Clock): the population is then the one IGLOO starts from.
+  !  IGLOO runs on one MPI rank (refused on more at set-up), which writes it.
   subroutine Write_Population ( IGLOO )
     use IGLOO_module,          only: obj_IGLOO
     use IGLOO_Mod_Step,        only: time_accurate, run_time, IGLOO_write_population => write_population
@@ -695,7 +697,8 @@ contains
 
   !> The temporary files of the coupler's own files (Relaxation_File, Population_File, ICE_Exchange_File) that a stopped
   !  run left: removed at the start of every run, the restarts included, once the solvers' prefixes are known, and at
-  !  the normal end, when no file is being written.
+  !  the normal end, when no file is being written. Rank 0, which writes these files: another rank could remove the
+  !  temporary file of a write rank 0 has not finished.
   subroutine Clean_Coupler_Files ()
     use Lib_AtomicFile, only: atomic_clean
     use MOSE_Global_m,   only: MOSE_phase_prefix
@@ -704,6 +707,7 @@ contains
     implicit none
     integer :: n(3)
 
+    if ( .not. mpi_is_root ) return
     call atomic_clean( 'OUTPUT/'//trim(MOSE_phase_prefix)//'igloo-relaxation', n(1) )
     call atomic_clean( 'OUTPUT/'//trim(IGLOO_phase_prefix)//'population', n(2) )
     call atomic_clean( 'OUTPUT/'//trim(ICE_phase_prefix)//'coupling', n(3) )
