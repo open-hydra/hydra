@@ -1012,8 +1012,8 @@ Every run removes at its start, a restart included, and at its normal end the te
 stopped run left (a line counts them); each solver does the same for its own. On [MPI ranks](#mpi-ranks) rank 0 writes
 the coupler's files (IGLOO's population, which IGLOO gathers on it, and the under-relaxation store, whose blocks it
 gathers when a re-read turns relaxation on in a cycle IGLOO sits out), warns when one cannot be written and removes
-their temporary files; a file that cannot be written stops no rank. Read again during the run (`[HYDRA-IO] ini-diter`), the key sets the coupler's next writes; the solvers keep
-the default they took at set-up.
+their temporary files; a file that cannot be written stops no rank. Read again during the run
+(`[HYDRA-IO] ini-diter`), the key sets the coupler's next writes; the solvers keep the default they took at set-up.
 
 ### End-of-run balances
 
