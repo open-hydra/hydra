@@ -26,9 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`nosync`: without the sync; `false`: in place), through ORION's `Lib_AtomicFile`; the value is also the default of
   each solver whose own `[<solver>-IO] atomic-output` is absent (MOSE and FUSS in `hydra-MF`, ARES and FUSS in `hydra-AF`, MOSE, ICE and IGLOO in `hydra-MI2`), handed over
   before its set-up. Another value stops the run. The temporary files of the coupler's files a stopped run left are removed at the start of every run, the
-  restarts included, and at its normal end. On MPI ranks rank 0 writes the coupler's files (IGLOO's population and the
-  under-relaxation store gathered on it), warns when one cannot be written and removes their temporary files: no rank
-  stops (`mpi-stops` legs `unwritable`, `cleanup`, `invalid`). See
+  restarts included, and at its normal end. On MPI ranks rank 0 writes the coupler's files (IGLOO's population, which
+  IGLOO gathers on it, and the under-relaxation store, whose blocks it gathers when a re-read turns relaxation on in a
+  cycle IGLOO sits out), warns when one cannot be written and removes their temporary files: no rank stops
+  (`mpi-stops` legs `unwritable`, `cleanup`, `invalid`, `relax`). See
   [How the files are written](docs/user/mi2.md#how-the-files-are-written).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them

@@ -633,6 +633,12 @@ The store is not carried from one coefficient to the next: a cycle whose coeffic
 it as it was, so a first cycle run with `relaxation-coeff = 1` only moves the ramp from zero to the next relaxed
 cycle.
 
+On [MPI ranks](#mpi-ranks) IGLOO is time-accurate, and `relaxation = true` is refused wherever a time-accurate IGLOO
+couples: the store is live there only when a re-read of `input.ini` turns relaxation on in a cycle IGLOO sits out
+(`IGLOO-coupling = none`, its sources frozen), each rank holding the store of its own blocks; rank 0 gathers every
+block's store and writes the whole file. No restart on ranks reads it: from that field IGLOO's population is of the
+earlier time it sat out from, and the restart stops before (with IGLOO coupling in no cycle, the store is not read).
+
 **A time-accurate IGLOO's population.** The parcels of a [time-accurate IGLOO](#mose-and-a-time-accurate-igloo) are
 not in MOSE's field file either. Once IGLOO has shared a step, MI2 writes them with IGLOO's own writer to
 `OUTPUT/<IGLOO prefix>population.bin` each time MOSE writes the field a restart reads (after a step IGLOO shares,
@@ -1004,9 +1010,9 @@ or a full disk find the previous complete file. The value is the coupler's for i
 reads the previous one (a field and the coupler's files of different outputs then follow the restart rules above).
 Every run removes at its start, a restart included, and at its normal end the temporary files of the coupler's files a
 stopped run left (a line counts them); each solver does the same for its own. On [MPI ranks](#mpi-ranks) rank 0 writes
-the coupler's files (IGLOO's population and the under-relaxation store gathered on it from the ranks that hold
-them), warns when one cannot be written and removes their temporary files; a file that cannot be written stops no
-rank. Read again during the run (`[HYDRA-IO] ini-diter`), the key sets the coupler's next writes; the solvers keep
+the coupler's files (IGLOO's population, which IGLOO gathers on it, and the under-relaxation store, whose blocks it
+gathers when a re-read turns relaxation on in a cycle IGLOO sits out), warns when one cannot be written and removes
+their temporary files; a file that cannot be written stops no rank. Read again during the run (`[HYDRA-IO] ini-diter`), the key sets the coupler's next writes; the solvers keep
 the default they took at set-up.
 
 ### End-of-run balances
