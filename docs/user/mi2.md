@@ -50,7 +50,6 @@ totals in the coupling report (`[MI2-Coupling] report`) are summed on each rank,
 from one rank's at round-off. Rank 0 writes the log of the run; the other ranks write their output, their errors
 included, to `MI2-rank<r>.log` in the case directory, as rank 0's log says at start.
 
-Refused at set-up on more than one rank: MOSE's grid levels (`[MOSE-Multigrid] levels` above 1) with ICE or IGLOO.
 IGLOO's own set-up stops on more than one rank at a 103 connection between two ranks' blocks, and at a chimera face
 (102) whose donor block another rank holds (`chimera across ranks is not supported`), not at one whose donor block the
 same rank holds. Any other partition of the blocks is allowed, at both gas orders: MOSE's partition balances the cells,
@@ -582,7 +581,10 @@ supported there.
 
 `[MOSE-Multigrid] levels` above 1 needs ATLAS's coarse boundary files (`[ATLAS-Parameters] MG-levels`) and
 `level1-iter`, MOSE's iteration limit of the finest grid when `levels` is above 1 (the value `iter-threshold` would
-have): without it the run stops after MOSE's set-up. IGLOO and ICE always see the finest grid.
+have): without it the run stops after MOSE's set-up. IGLOO and ICE always see the finest grid. On MPI ranks each rank
+restricts the sources of its own blocks (IGLOO's rates on every rank, its sweep leaving its deposits summed on every
+rank) and rank 0 prints the restriction's totals: on `test/MI2/cases/mpi-levels` the run on 2 ranks is one rank's byte
+for byte (with a steady IGLOO, once its hand-overs have run out).
 
 - Start on the coarse grids (`level<m>-iter` > 0 for an m > 1; steady runs): MOSE steps its coarsest level first and
   works down to the finest, as it does alone (a level until its `level<m>-iter`, or until its density residual has
