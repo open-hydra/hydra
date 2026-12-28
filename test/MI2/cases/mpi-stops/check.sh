@@ -46,7 +46,8 @@
 #            gfortran does not report at the write nor at the close), MOSE's field written at the end only
 #            (sol-diter = 1000), so that the store's one write is at the end of the run: the runs end, rank 0 warns
 #            that the store was not written, rank 1 warns nothing, and no store is left, neither a file nor the link
-#            renamed over its name.
+#            renamed over its name. Only a gfortran build reaches the coupler's size check here: built with ifx, the
+#            write itself reports the full disk.
 # The runs compared give the files and parts of run.log of mpi-ice/rank-files.txt.
 # MI2_MPIEXEC names the launcher (default mpiexec); one thread per rank.
 export LC_ALL=C OMP_NUM_THREADS=1
