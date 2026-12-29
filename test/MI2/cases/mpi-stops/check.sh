@@ -221,9 +221,9 @@ stopped "invalid: every rank stops at set-up, rank 0 naming the value" $rc "$d/r
 expect "invalid: rank 1 names it in its log" grep -qF -- "$BAD" "$d/MI2-rank1.log"
 expect "invalid: before any step" eval "! grep -q -- '--- Cycle 1' '$d/run.log'"
 
-# --- relax: IGLOO's under-relaxation store on ranks. relaxation = true is refused wherever a time-accurate IGLOO (the
-# only IGLOO on ranks) couples; a re-read can turn it on in a later cycle where IGLOO is frozen (IGLOO-coupling = none),
-# whose sources MOSE then blends, each rank in its own blocks
+# --- relax: IGLOO's under-relaxation store on ranks, of a time-accurate IGLOO (a steady IGLOO's: mpi-steady's leg
+# relax). relaxation = true is refused wherever a time-accurate IGLOO couples; a re-read can turn it on in a later cycle
+# where IGLOO is frozen (IGLOO-coupling = none), whose sources MOSE then blends, each rank in its own blocks
 STORE=OUTPUT/gas-igloo-relaxation.bin; PART=OUTPUT/gas-igloo-relaxation.part.bin
 relaxdeck() {  # relaxdeck <label>: rd, mpi-igloo in two cycles, 100 steps with IGLOO and 130 with IGLOO frozen, input.ini
   # read again at step 120 of a cycle (only in cycle 2)

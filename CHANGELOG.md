@@ -24,8 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   enters another rank's block and hands it over at the end of the sweep; on a gas that does not change, the sweeps
   equal one rank's from the (K + 1)-th on, K the most hand-overs of one parcel. IGLOO's generated mass, its law
   channels and its births work on the blocks of each rank; the under-relaxation store is gathered on rank 0 with
-  MOSE's field and read back on any number of ranks. Give the last cycle that runs IGLOO at least K + 1 coupling steps.
-  Test cases `mpi-steady` and `mpi-births`. See [A steady IGLOO on ranks](docs/user/mi2.md#a-steady-igloo-on-ranks).
+  MOSE's field and read back on any number of ranks, used on every rank or on none. Give the last cycle that runs
+  IGLOO at least K + 1 coupling steps. Test cases `mpi-steady` and `mpi-births`. See [A steady IGLOO on ranks](docs/user/mi2.md#a-steady-igloo-on-ranks).
 - `hydra-MI2` with `--use-mpi`: MOSE's grid levels (a start on its coarse grids, its multigrid cycle) with ICE and with
   IGLOO on several ranks. Each rank restricts ICE's rates and IGLOO's Eulerian fields on its own blocks (IGLOO's rates
   on every block, which its sweep leaves summed on every rank), and rank 0 prints the restriction's totals. Test case
@@ -39,9 +39,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   each solver whose own `[<solver>-IO] atomic-output` is absent (MOSE and FUSS in `hydra-MF`, ARES and FUSS in `hydra-AF`, MOSE, ICE and IGLOO in `hydra-MI2`), handed over
   before its set-up. Another value stops the run. The temporary files of the coupler's files a stopped run left are removed at the start of every run, the
   restarts included, and at its normal end. On MPI ranks rank 0 writes the coupler's files (IGLOO's population, which
-  IGLOO gathers on it, and the under-relaxation store, whose blocks it gathers when a re-read turns relaxation on in a
-  cycle IGLOO sits out), warns when one cannot be written and removes their temporary files: no rank stops
-  (`mpi-stops` legs `unwritable`, `cleanup`, `invalid`, `relax`, `relax-full`). See
+  IGLOO gathers on it, and the under-relaxation store, whose blocks it gathers), warns when one cannot be written and
+  removes their temporary files: no rank stops (`mpi-stops` legs `unwritable`, `cleanup`, `invalid`, `relax`,
+  `relax-full`). See
   [How the files are written](docs/user/mi2.md#how-the-files-are-written).
 - `hydra-MI2`, `[MI2-Channels]`: the end of the run counts the (species, cell, iteration) in which the channels whose
   mass IGLOO already holds got less than they asked while other channels of the species asked too, and those of them
