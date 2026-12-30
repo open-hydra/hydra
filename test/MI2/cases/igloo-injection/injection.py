@@ -27,7 +27,8 @@
   same <run> <run> <file>... every byte of the files equal
   same-tree <run> <run>      the same files in both OUTPUT/, every byte equal
   version <file> sites|plain the population file holds the sites' state (layout 3, or 4 with its injection section)
-                             or nothing after the slots (layout 1, or 4 without a section)
+                             or not (layout 1 or 2, or 4 without it: a wall window or the record section may follow
+                             the slots); a sections word with a bit other than 1, 2 and 4 fails both
   twin <one> <run> <K> --floor <twin>,... --roundoff <list> --leg <name> [--rule leg|column] [--log <name>] [--pop]
                              |  twin <one> <twin> --measure [--pop]
                              <run> (several MPI ranks) against <one> (one rank): the release and exit records and the
@@ -367,7 +368,8 @@ def books(st, Rtot, rel, ext, label):
 
 def slots(path):
     """The population file's time and its live slots, each (group, ID, the cell's four integers, the random state,
-    the twelve reals); layouts 1 to 4 (igloo-outputs' outputs.py reads the same layouts)."""
+    the twelve reals); layouts 1 to 4 (igloo-outputs' outputs.py reads the same layouts), read up to the last slot:
+    the sections after it are not read."""
     b = open(path, 'rb').read()
     ver = struct.unpack_from('<i', b, 8)[0] if b[:8] == b'IGLOOPOP' else None
     if ver not in (1, 2, 3, 4):
@@ -487,17 +489,22 @@ if mode == 'same-tree':
     m.done('igloo-injection')
 
 if mode == 'version':
-    # layouts 1 and 3 (IGLOO 2.3): 3 the sites' state; 4 (IGLOO 2.4: 64-bit IDs): its parts word after the material
-    # count, bit 1 the injection section, bit 2 the wall window
+    # layouts 1, 2 (the wall window) and 3 (IGLOO 2.3: the sites' state); 4 (IGLOO 2.4: 64-bit IDs): its parts word
+    # after the material count, bit 1 the injection section, bit 2 the wall window, bit 4 the record section (the
+    # file's last)
     path, want = args[0], args[1]
     if want not in ('sites', 'plain'):
         m.die('version <file> sites|plain')
     b = open(path, 'rb').read()
     v = struct.unpack_from('<i', b, 8)[0] if b[:8] == b'IGLOOPOP' else None
     parts = struct.unpack_from('<i', b, 24)[0] if v == 4 else None
-    ok = v in (3, 4) and (v == 3 or parts & 1) if want == 'sites' else v in (1, 4) and (v == 1 or parts == 0)
+    known = v != 4 or parts & ~7 == 0
+    if want == 'sites':
+        ok = known and v in (3, 4) and (v == 3 or parts & 1)
+    else:
+        ok = known and (v in (1, 2) or v == 4 and not parts & 1)
     m.claim(ok, '%s: population layout %s, sections %s (%s expected: %s)' % (os.path.basename(path), v, parts, want,
-            'the sites\' state' if want == 'sites' else 'nothing after the slots'))
+            'the sites\' state' if want == 'sites' else 'no sites\' state'))
     m.done('igloo-injection')
 
 if mode == 'continued':

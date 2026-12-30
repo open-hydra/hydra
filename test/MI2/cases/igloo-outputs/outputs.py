@@ -117,13 +117,15 @@ def half_unit(tok):
 
 #: IGLOO's population layouts: per version the bytes of a slot and what follows the slots (1: nothing; 2: the wall
 #  window; 3: a slot carries its birth record too, iInj(1:4) and fInj, and the injection sites follow; 4: 64-bit IDs
-#  and last IDs, and after the material count a parts word that says what follows, bit 1 the sites, bit 2 the window)
+#  and last IDs, and after the material count a parts word that says what follows, in this order: bit 1 the sites,
+#  bit 2 the window, bit 4 the record section, the file's last 8 + 32 x (number of materials) bytes)
 POP_LAYOUT = {1: (124, b''), 2: (124, b'IGLOOWIN'), 3: (144, b'IGLOOINJ'), 4: (148, None)}
 
 
 def population(path):
     """The binary population file: (time, [(group, ID, x, y, z, slot time)] of the slots in flight, in slot order).
-    Layout versions 1 to 4; the sections after the slots are not read."""
+    Layout versions 1 to 4; of the sections after the slots only the magic of the first is read, and with bit 4 that
+    of the record section, which must end the file."""
     b = open(path, 'rb').read()
     if b[:8] != b'IGLOOPOP':
         m.die('%s: no IGLOOPOP magic' % path)
@@ -140,7 +142,10 @@ def population(path):
     if ver == 4:
         parts, = struct.unpack_from('<i', b, o)
         o += 4
-        after = b'IGLOOINJ' if parts & 1 else b'IGLOOWIN' if parts & 2 else b''
+        if parts & ~7:
+            m.die('%s: version 4, sections word %d: a bit other than 1 (sites), 2 (wall window) and 4 (records)'
+                  % (path, parts))
+        after = b'IGLOOINJ' if parts & 1 else b'IGLOOWIN' if parts & 2 else b'IGLOOREC' if parts & 4 else b''
     live = []
     try:
         for _ in range(nmat):
@@ -162,6 +167,11 @@ def population(path):
         m.die('%s: version %d, no %s after the slots' % (path, ver, after.decode()))
     if not after and o != len(b):
         m.die('%s: version %d, %d bytes after the slots' % (path, ver, len(b) - o))
+    if ver == 4 and parts & 4:
+        r = len(b) - (8 + 32 * nmat)
+        if r < o or b[r:r + 8] != b'IGLOOREC' or (after == b'IGLOOREC' and r != o):
+            m.die('%s: version 4, sections word %d, %d bytes after the slots: its last %d are not the record section '
+                  '(IGLOOREC, then 32 bytes per material)' % (path, parts, len(b) - o, 8 + 32 * nmat))
     return t, live
 
 
