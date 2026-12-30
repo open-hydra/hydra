@@ -113,6 +113,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `hydra-MI2` built with ifx: on several MPI ranks the output of the ranks other than 0 goes to their `MI2-rank<r>.log`,
+  as with gfortran. It went to the output of rank 0's run, and those files were empty: ifx is now given
+  `-assume noold_unit_star` (`cmake/SetFortranFlags.cmake`). A build folder made before keeps its old options until it is
+  made anew (`figaro build`).
 - `hydra-MF` and `hydra-AF`: the coupled wall written as vtk (`[HYDRA-IO] coupling-format = vtk ascii` or `vtk raw`)
   spans its blocks. The sizes of the wall's blocks were never set (since 1.0.0), and ORION's vtk writer sizes a block
   file by them: built with gfortran the run stopped at the first write of the wall (a segmentation fault), built with

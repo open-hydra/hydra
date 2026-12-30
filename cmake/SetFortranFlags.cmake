@@ -58,6 +58,13 @@ SET_COMPILE_FLAG(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS}"
                  Fortran "-fno-underscoring")
 ENDIF()
 
+# On MPI ranks MI2 sends the standard output of every rank but the first to MI2-rank<r>.log by opening unit 6 on it. ifx
+# keeps WRITE(*) and PRINT on the launcher's output unless told that the unit * is the unit 6; gfortran takes it so
+IF(EXE_NAME STREQUAL "MI2")
+SET_COMPILE_FLAG(CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS}"
+                 Fortran "-assume noold_unit_star") # Intel
+ENDIF()
+
 # There is some bug where -march=native doesn't work on Mac
 IF(APPLE)
     SET(GNUNATIVE "-mtune=native")
