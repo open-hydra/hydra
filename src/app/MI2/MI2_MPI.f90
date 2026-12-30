@@ -107,9 +107,9 @@ contains
   end subroutine MI2_Stop_All
 
 
-  !> The stop on an error that one rank finds (on its own blocks, or rank 0 on the files it writes): MPI_ABORT ends every
-  !  rank. A rank other than 0 says on standard error where its message is. On one rank, and without MPI, error stop 1
-  !  (after MPI_FINALIZE in an MPI build).
+  !> The stop on an error that one rank finds on its own blocks: MPI_ABORT ends every rank (a file rank 0 cannot write
+  !  is a warning, not a stop). A rank other than 0 says on standard error where its message is. On one rank, and without
+  !  MPI, error stop 1 (after MPI_FINALIZE in an MPI build).
   subroutine MI2_Abort ()
     implicit none
 #ifdef USE_MPI

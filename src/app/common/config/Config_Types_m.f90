@@ -36,6 +36,7 @@ module hydra_Config_Types_m
     logical              :: coupling_wall
     integer              :: ini_diter              ! input.ini update
     integer              :: timer_diter            ! Coupling-step timing report (0 = off)
+    character(len=llen_) :: atomic_output          ! how a whole output file replaces the previous one (true, nosync, false)
     ! Useful variables
     character(len=hlen_) :: Owallnames
     integer              :: Onwall

@@ -19,7 +19,7 @@ contains
   subroutine Read_Inifile_MI2()
     use Finer,                only: file_ini
     use hydra_Read_Sim_Param, only: Register_Sim_Param
-    use hydra_Read_IO,        only: Register_IO_Fields
+    use hydra_Read_IO,        only: Register_IO_Fields, Atomic_Output_Refusal
     use hydra_Read_Numerics,  only: Register_Numerics
     use hydra_Backend_INI,    only: Load_Ini, Scan_Ini
     use hydra_Config_Types_m, only: hydra_obj_multigrid
@@ -29,6 +29,7 @@ contains
     type(file_ini) :: fini
     integer :: nmgl
     integer(int64) :: h(3)
+    character(len=:), allocatable :: refusal
 
     h = File_Digest( 'input.ini' )
     call fini%load(filename='input.ini')
@@ -47,6 +48,12 @@ contains
     call Release_Unused_Keys()
 
     call Load_Ini(fini)
+    ! every rank read the same input.ini: a value refused stops every rank together
+    refusal = Atomic_Output_Refusal()
+    if ( len(refusal) > 0 ) then
+      write(*,'(A)') refusal
+      call MI2_Stop_All ()
+    endif
 
     call Normalize_MI2_Params()
 

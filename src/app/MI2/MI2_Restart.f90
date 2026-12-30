@@ -16,7 +16,7 @@
 !          it, it takes the source of IGLOO's first sweep whole (Restore_Relaxation): blended from an empty store,
 !          the restored gas would lose IGLOO's source over the first iterations of its first block.
 module hydraMI2_Restart
-  use hydraMI2_MPI, only: MI2_Stop_All, MI2_Abort, mpi_is_root, is_local_block, Global_Any, Root_Gather, Same_Reason
+  use hydraMI2_MPI, only: MI2_Stop_All, mpi_is_root, is_local_block, Global_Any, Root_Gather, Same_Reason
   use iso_fortran_env, only: I4 => int32, R8 => real64
 
   implicit none
@@ -27,15 +27,7 @@ module hydraMI2_Restart
   public :: Made_No_Iteration, Output_Current
   public :: Restore_Relaxation, Remove_Stale_Relaxation, Save_Relaxation_If_Field_Current, Write_Relaxation
   public :: Check_IGLOO_Restart, Remove_Stale_Population, Save_Population_If_Field_Current, Write_Population
-
-  interface
-    !> libc rename(2): the hand-off's temporary file onto the hand-off, in one step
-    function c_rename ( from, to ) bind(C, name='rename') result( rc )
-      use, intrinsic :: iso_c_binding, only: c_char, c_int
-      character(kind=c_char), intent(in) :: from(*), to(*)
-      integer(c_int) :: rc
-    end function c_rename
-  end interface
+  public :: Clean_Coupler_Files
 
   !> A solver that restarts and resumes the counters of the run its field comes from: this run continues that one.
   logical :: MOSE_continues = .false., ICE_continues = .false.
@@ -157,7 +149,8 @@ contains
   !  first relaxed block blends IGLOO's new source with the one the gas had; without it (missing, not whole, of another
   !  mesh, or written at another MOSE iteration: an older binary, a field restored from a backup) that block takes
   !  IGLOO's source whole. Either way the restored gas keeps the source it had: no ramp from zero. After
-  !  Setup_IGLOO_Coupling, which allocates the store.
+  !  Setup_IGLOO_Coupling, which allocates the store. On MPI ranks every rank reads the file, and they take one outcome:
+  !  the store is used on every rank or on none (Same_Reason).
   subroutine Restore_Relaxation ()
     use hydraMI2_Config_Types_m, only: hydra_MI2_obj, IGLOO_NONE
     use hydraMI2_Mod_Coupling,   only: Read_Relaxation_Store, Drop_Relaxation_Store, Relaxation_Take_Whole
@@ -198,14 +191,21 @@ contains
         close(u)
       endif
     endif
+    ! one outcome on every rank: a store blended on one rank and taken whole on another would make the gas depend on
+    ! the number of ranks
+    call Same_Reason( why )
 
     if ( why == '' ) then
       write(*,'(A)') ' [MI2] IGLOO''s under-relaxation goes on from the source the gas had at MOSE iteration '// &
         Int_Text(MOSE_sim%iter_general)//', read from '//f
     else
+      ! a store this rank read whole is not kept, nor live: Write_Relaxation's gather needs one answer on every rank
+      call Drop_Relaxation_Store()
       call Relaxation_Take_Whole()
-      write(*,'(A)') ' [MI2] IGLOO''s under-relaxation store '//f//' is not used: '//why//'. The first relaxed MOSE '// &
+      write(*,*)
+      write(*,'(A)') ' [WARNING] MI2: IGLOO''s under-relaxation store '//f//' is not used: '//why//'. The first relaxed MOSE '// &
         'block takes the source of IGLOO''s sweep whole, not ramped from zero: the restored gas had IGLOO''s source'
+      write(*,*)
     endif
 
   contains
@@ -256,12 +256,8 @@ contains
     integer :: u
 
     if ( .not. MOSE_sim%newrun .or. .not. time_accurate(IGLOO) ) return
-    ! rank 0 removes them: another rank would find them gone between its inquire and its open
+    ! rank 0 removes it: another rank would find it gone between its inquire and its open
     if ( .not. mpi_is_root ) return
-    ! and the temporary file of a write that did not finish
-    inquire( file=Population_File()//'.part', exist=there )
-    if ( there ) open( newunit=u, file=Population_File()//'.part', status='old' )
-    if ( there ) close( u, status='delete' )
     inquire( file=Population_File(), exist=there )
     if ( .not. there ) return
     open( newunit=u, file=Population_File(), status='old' )
@@ -565,33 +561,42 @@ contains
 
 
   !> IGLOO's under-relaxation store to Relaxation_File, with MOSE's iteration, when it holds a source the gas received.
-  !  Unformatted (exact), to <file>.part then renamed: a run killed during the write keeps the store it had.
+  !  Unformatted (exact), under the temporary name of Lib_AtomicFile and renamed when whole ([HYDRA-IO] atomic-output):
+  !  a run killed during the write keeps the store it had. A failed write is a warning: the previous store stays.
+  !  On MPI ranks each rank holds the store of its own blocks: every rank calls it, rank 0 gathers the store of every
+  !  block (Gather_Relaxation_Store), writes it and warns.
   subroutine Write_Relaxation ()
-    use, intrinsic :: iso_c_binding, only: c_null_char
     use hydraMI2_Mod_Coupling, only: Write_Relaxation_Store, Relaxation_Store_Live, Gather_Relaxation_Store
     use MOSE_Config_Types_m,   only: MOSE_sim => obj_sim_param
+    use hydra_Config_Types_m,  only: hydra_obj_io
+    use Lib_AtomicFile,        only: atomic_part_name, atomic_commit, atomic_abort
+    use hydra_Mod_Close,       only: Close_Written
     implicit none
-    character(len=:), allocatable :: f
-    integer :: u, err
+    character(len=:), allocatable :: f, part
+    integer :: u, err, cerr
 
+    ! the same on every rank (the gather below is collective): IGLOOxMOSE makes the store live on every rank, and a
+    ! restart's read takes one outcome on every rank (Restore_Relaxation)
     if ( .not. Relaxation_Store_Live() ) return
-    f = Relaxation_File()
     call Gather_Relaxation_Store()
     if ( .not. mpi_is_root ) return
-    open( newunit=u, file=f//'.part', status='replace', form='unformatted', access='stream', action='write', iostat=err )
-    if ( err /= 0 ) then
-      write(*,'(A,I0,A)') ' [ERROR] MI2: cannot write '//f//'.part (error ', err, ')'
-      call MI2_Abort ()
+    f = Relaxation_File()
+    part = atomic_part_name( f, hydra_obj_io%atomic_output )
+    open( newunit=u, file=part, status='replace', form='unformatted', access='stream', action='write', iostat=err )
+    if ( err == 0 ) then
+      write(u, iostat=err) RELAX_HEAD, MOSE_sim%iter_general
+      if ( err == 0 ) call Write_Relaxation_Store( u, err )
+      if ( err == 0 ) write(u, iostat=err) RELAX_TAIL
+      ! a write gfortran lost (full disk) leaves the file shorter than the unit: a failed write too
+      cerr = Close_Written( u, part )
+      if ( err == 0 ) err = cerr
     endif
-    write(u) RELAX_HEAD, MOSE_sim%iter_general
-    call Write_Relaxation_Store( u )
-    write(u) RELAX_TAIL
-    close(u)
-    err = c_rename( f//'.part'//c_null_char, f//c_null_char )
-    if ( err /= 0 ) then
-      write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'
-      call MI2_Abort ()
+    if ( err == 0 ) then
+      err = atomic_commit( part, f, hydra_obj_io%atomic_output )
+    else
+      call atomic_abort( part, f )
     endif
+    call Warn_Unwritten( f, err )
 
   end subroutine Write_Relaxation
 
@@ -610,29 +615,35 @@ contains
 
 
   !> A time-accurate IGLOO's population to Population_File at IGLOO's clock (run_time: the time its parcels are at, the
-  !  gas's while IGLOO shares the steps, earlier once it sits them out): to <file>.part, then renamed, so that a run
-  !  killed during the write keeps the population it had. Nothing for a steady IGLOO, nor before the parcels have a
-  !  time (IGLOO's first shared step, Align_IGLOO_Clock): the population is then the one IGLOO starts from.
+  !  gas's while IGLOO shares the steps, earlier once it sits them out): under the temporary name of Lib_AtomicFile and
+  !  renamed when whole ([HYDRA-IO] atomic-output), so that a run killed during the write keeps the population it had;
+  !  a failed write is a warning, the previous population stays. Nothing for a steady IGLOO, nor before the parcels
+  !  have a time (IGLOO's first shared step, Align_IGLOO_Clock): the population is then the one IGLOO starts from.
+  !  On MPI ranks every rank calls it: IGLOO gathers the parcels on rank 0, which writes the file, and hands every rank
+  !  its status; rank 0 renames the file or removes it, and warns.
   subroutine Write_Population ( IGLOO )
-    use, intrinsic :: iso_c_binding, only: c_null_char
     use IGLOO_module,          only: obj_IGLOO
     use IGLOO_Mod_Step,        only: time_accurate, run_time, IGLOO_write_population => write_population
     use hydraMI2_Shared_Step,  only: iglooClock
+    use hydra_Config_Types_m,  only: hydra_obj_io
+    use Lib_AtomicFile,        only: atomic_part_name, atomic_commit, atomic_abort
     implicit none
     type(obj_IGLOO), intent(inout) :: IGLOO
-    character(len=:), allocatable :: f
+    character(len=:), allocatable :: f, part
     integer :: err
 
     if ( .not. (time_accurate(IGLOO) .and. iglooClock) ) return
     f = Population_File()
-    call IGLOO_write_population( IGLOO, f//'.part', run_time(IGLOO) )
+    part = atomic_part_name( f, hydra_obj_io%atomic_output )
     ! every rank calls write_population (it gathers the parcels); rank 0 wrote the file
+    call IGLOO_write_population( IGLOO, part, run_time(IGLOO), status=err )
     if ( .not. mpi_is_root ) return
-    err = c_rename( f//'.part'//c_null_char, f//c_null_char )
-    if ( err /= 0 ) then
-      write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'
-      call MI2_Abort ()
+    if ( err == 0 ) then
+      err = atomic_commit( part, f, hydra_obj_io%atomic_output )
+    else
+      call atomic_abort( part, f )
     endif
+    call Warn_Unwritten( f, err )
 
   end subroutine Write_Population
 
@@ -692,6 +703,39 @@ contains
   ! ---------------------------------------------------------------------------------------------
   ! The hand-off file
   ! ---------------------------------------------------------------------------------------------
+
+  !> The warning on a coupler's file that was not written (status nonzero): the run goes on, the previous file stays.
+  subroutine Warn_Unwritten ( f, status )
+    implicit none
+    character(len=*), intent(in) :: f
+    integer,          intent(in) :: status
+
+    if ( status /= 0 ) write(*,'(A,I0,A)') ' [WARNING] '//f//' was not written (status ', status, ')'
+
+  end subroutine Warn_Unwritten
+
+
+  !> The temporary files of the coupler's own files (Relaxation_File, Population_File, ICE_Exchange_File) that a stopped
+  !  run left: removed at the start of every run, the restarts included, once the solvers' prefixes are known, and at
+  !  the normal end, when no file is being written. Rank 0, which writes these files: another rank could remove the
+  !  temporary file of a write rank 0 has not finished.
+  subroutine Clean_Coupler_Files ()
+    use Lib_AtomicFile, only: atomic_clean
+    use MOSE_Global_m,   only: MOSE_phase_prefix
+    use ICE_Global_m,    only: ICE_phase_prefix
+    use IGLOO_variables, only: IGLOO_phase_prefix
+    implicit none
+    integer :: n(3)
+
+    if ( .not. mpi_is_root ) return
+    call atomic_clean( 'OUTPUT/'//trim(MOSE_phase_prefix)//'igloo-relaxation', n(1) )
+    call atomic_clean( 'OUTPUT/'//trim(IGLOO_phase_prefix)//'population', n(2) )
+    call atomic_clean( 'OUTPUT/'//trim(ICE_phase_prefix)//'coupling', n(3) )
+    if ( sum(n) > 0 ) write(*,'(A,I0,A)') ' [MI2] ', sum(n), ' temporary file(s) of the coupler''s files a stopped '// &
+                                          'run left in OUTPUT/ removed'
+
+  end subroutine Clean_Coupler_Files
+
 
   !> The file of IGLOO's under-relaxation store, beside MOSE's field.
   function Relaxation_File () result(f)
@@ -818,16 +862,17 @@ contains
 
   !> The arrays ICExMOSE and Open_Removals read and those ICE's next step starts from, to ICE_Exchange_File, with ICE's
   !  iteration (CYCLE), whether ICE has produced sources and MOSE's iteration. Tecplot ASCII through ORION: 17 digits,
-  !  read back exactly. quiet: no line in the log (the writes of the coupling steps). Written to <file>.part, then
-  !  renamed: a run killed during the write keeps the hand-off it had.
+  !  read back exactly. quiet: no line in the log (the writes of the coupling steps). ORION writes it under a temporary
+  !  name and renames it when whole ([HYDRA-IO] atomic-output): a run killed during the write keeps the hand-off it
+  !  had; a failed write is a warning, the previous hand-off stays.
   subroutine Write_ICE_Exchange ( ICE_sim, hasSources, iterMOSE, quiet )
-    use, intrinsic :: iso_c_binding, only: c_null_char
     use ICE_Advanced_Types_m, only: ICE_simulation_type
     use ICE_Global_m,         only: ngroups
     use ICE_Config_Types_m,   only: ice_sim_param => obj_sim_param
     use Lib_ORION_data,       only: orion_data, copyORION
     use Lib_Tecplot,          only: tec_write_structured_multiblock
     use hydraMI2_Mod_Coupling, only: Removals_Timed
+    use hydra_Config_Types_m, only: hydra_obj_io
     implicit none
     type(ICE_simulation_type), intent(inout) :: ICE_sim
     logical,                   intent(in) :: hasSources
@@ -868,17 +913,13 @@ contains
     enddo
     if ( .not. mpi_is_root ) return
     f = ICE_Exchange_File()
-    err = tec_write_structured_multiblock( orion=io, varnames=names, filename=f//'.part', &
+    err = tec_write_structured_multiblock( orion=io, varnames=names, filename=f, &
                                            cycle=int(ice_sim_param%iter_general, I4), fldnames=XAUX, &
-                                           fldvalues=[merge(1._R8, 0._R8, hasSources), real(iterMOSE, R8)] )
+                                           fldvalues=[merge(1._R8, 0._R8, hasSources), real(iterMOSE, R8)], &
+                                           mode=hydra_obj_io%atomic_output )
     if (err /= 0) then
-      write(*,'(A,I0,A)') ' [ERROR] MI2: cannot write '//f//'.part (error ', err, ' of the writer)'
-      call MI2_Abort ()
-    endif
-    err = c_rename( f//'.part'//c_null_char, f//c_null_char )
-    if (err /= 0) then
-      write(*,'(A,I0,A)') ' [ERROR] MI2: cannot rename '//f//'.part to '//f//' (error ', err, ' of rename)'
-      call MI2_Abort ()
+      call Warn_Unwritten( f, err )
+      return
     endif
     if (present(quiet)) then
       if (quiet) return

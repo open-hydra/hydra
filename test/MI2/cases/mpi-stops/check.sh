@@ -3,8 +3,6 @@
 # The refusals, the stops and the readings that every rank must take together, on 2 MPI ranks (an MPI build of
 # hydra-MI2), on mpi-ice's deck unless said. A refusal or a stop ends every rank with its message and an exit code that
 # is neither 0 nor the time limit's 124 (a rank left waiting for the others would reach the limit). Claims:
-#  abort   : OUTPUT/part-coupling.tec.part a folder: rank 0 cannot write ICE's hand-off and stops alone (MI2_Abort):
-#            MPI_ABORT ends the other rank;
 #  setup   : rank 0 runs in one folder, rank 1 in another whose input.ini differs (an allowed key that MI2 refuses):
 #            both ranks say that they did not read the same input.ini;
 #  start   : the same two folders, rank 1's INPUT/part-phase.txt written otherwise (the same value), its
@@ -22,7 +20,32 @@
 #  handoff : mpi-ice on 2 ranks leaves ICE's hand-off; restarted from it (newrun = false for MOSE and ICE) on 2 ranks,
 #            every rank reads it back, and OUTPUT/ and the report equal those of the restart on 1 rank; restarted with
 #            rank 1 in a copy without the hand-off, every rank goes without it (ICE iterates in a time-accurate cycle:
-#            every rank stops), with rank 1's reason and its number.
+#            every rank stops), with rank 1's reason and its number;
+#  unwritable: folders at the temporary names of ICE's hand-off, MOSE's field and ICE's field (part-coupling.part.tec,
+#            gas-field.part.tec, part-field.part.tec): rank 0 cannot write them and warns, '[WARNING] OUTPUT/<file> was
+#            not written (status N)', for the three and for no other file, rank 1 warns nothing; no rank stops (exit 0
+#            within the time limit: no rank waits for another; no launcher's abort line), both logs end, and
+#            the other files of OUTPUT/ and the report equal those of handoff's run on 2 ranks, which leaves no
+#            temporary file;
+#  cleanup : rank 0 in one folder, rank 1 in another, each OUTPUT/ holding regular files at temporary names of the
+#            hand-off, of MOSE's field and of ICE's field (part-coupling-x.part.tec, gas-field-x.part.tec,
+#            part-field-x.part.tec, as a stopped run leaves them): rank 0's three removed (the coupler's line counts
+#            its one), rank 1's three kept and no line in its log: rank 0, which writes the files, alone removes their
+#            temporary files, at the start and at the end; rank 1's folder gets no hand-off; rank 0's OUTPUT/ and report
+#            equal handoff's run;
+#  invalid : [HYDRA-IO] atomic-output = sometimes: every rank stops at set-up, naming the value, before any step;
+#  relax   : mpi-igloo (a time-accurate IGLOO on MOSE's partition) in two cycles, 100 steps with IGLOO and 130 with
+#            IGLOO frozen (IGLOO-coupling = none), input.ini given relaxation = true once cycle 1 has begun and read
+#            at cycle 2's step 120: MOSE blends IGLOO's frozen sources, each rank in its own blocks; the runs on 1
+#            and 2 ranks end, every block of each under-relaxation store holds a value, and rank 0 writes the store
+#            of every block: the store on 2 ranks equals the one-rank store byte for byte;
+#  relax-full: relax's run on 2 ranks with [HYDRA-IO] atomic-output = nosync and, once cycle 1 has begun, a symbolic
+#            link to /dev/full at the store's temporary name (gas-igloo-relaxation.part.bin; a full disk, which
+#            gfortran does not report at the write nor at the close), MOSE's field written at the end only
+#            (sol-diter = 1000), so that the store's one write is at the end of the run: the runs end, rank 0 warns
+#            that the store was not written, rank 1 warns nothing, and no store is left, neither a file nor the link
+#            renamed over its name. Only a gfortran build reaches the coupler's size check here: built with ifx, the
+#            write itself reports the full disk.
 # The runs compared give the files and parts of run.log of mpi-ice/rank-files.txt.
 # MI2_MPIEXEC names the launcher (default mpiexec); one thread per rank.
 export LC_ALL=C OMP_NUM_THREADS=1
@@ -49,12 +72,6 @@ restart() {  # restart <run dir> <dir>: a copy of the run, newrun = false for MO
   [ "$(grep -c '^newrun = false$' "$2/input.ini")" = 2 ] || ko "$(basename "$2"): newrun not set"
 }
 
-# --- abort
-d=$(variant abort "$cases/mpi-ice"); prep "$d"; mkdir "$d/OUTPUT/part-coupling.tec.part"; go "$d" 2; rc=$?
-stopped "abort: rank 0 cannot write the hand-off and ends every rank" $rc "$d/run.log" \
-  '[ERROR] MI2: cannot write OUTPUT/part-coupling.tec.part'
-expect "abort: by MPI_ABORT (the launcher's line: Open MPI's or Intel MPI's)" \
-  grep -qE 'MPI_ABORT was invoked on rank 0|MPI_Abort\(MPI_COMM_WORLD, 1\) - process 0' "$d/run.log"
 
 # --- setup
 a=$(variant setup-a "$cases/mpi-ice"); b=$(variant setup-b "$cases/mpi-ice")
@@ -155,4 +172,132 @@ MISS='OUTPUT/part-coupling.tec is missing'; WHO='(on MPI rank 1; another rank ha
 stopped "handoff: rank 1 without it: every rank goes without it and stops, rank 0 with rank 1's reason" $rc \
   "$run/miss-a/run.log" "$MISS" "$WHO"
 expect "handoff: rank 1 says the same in its log" eval "grep -qF -- '$MISS' '$run/miss-b/MI2-rank1.log' && grep -qF -- '$WHO' '$run/miss-b/MI2-rank1.log'"
+
+# --- the coupler's files on ranks ([HYDRA-IO] atomic-output): handoff's run on 2 ranks, $w, is the reference
+# warned <log>: the files the warnings of a failed write name, sorted
+warned() { sed -n 's/^ \[WARNING\] OUTPUT\/\([^ ]*\) was not written (status [1-9][0-9]*)\(: .*\)\{0,1\}$/\1/p' "$1" | sort -u | tr '\n' ' '; }
+expect "unwritable: handoff's run on 2 ranks leaves no temporary file in OUTPUT/" \
+  eval "ended '$w/run.log' && [ -z \"\$(find '$w/OUTPUT' -name '*.part*')\" ]"
+d=$(variant unwritable "$cases/mpi-ice"); prep "$d"
+for f in part-coupling.part.tec gas-field.part.tec part-field.part.tec; do mkdir "$d/OUTPUT/$f"; done; go "$d" 2; rc=$?
+expect "unwritable: no rank stops, none waits past the time limit (exit $rc)" [ "$rc" = 0 ]
+expect "unwritable: rank 0's log ends (GAME OVER, no [ERROR])" ended "$d/run.log"
+expect "unwritable: rank 1's log ends" ended "$d/MI2-rank1.log"
+expect "unwritable: no launcher's abort line" eval "! grep -qE 'MPI_ABORT was invoked|MPI_Abort\\(' '$d/run.log'"
+v=$(warned "$d/run.log")
+expect "unwritable: rank 0 warned [$v], expected gas-field.tec part-coupling.tec part-field.tec" \
+  [ "$v" = "gas-field.tec part-coupling.tec part-field.tec " ]
+v=$(warned "$d/MI2-rank1.log")
+expect "unwritable: rank 1 warned [$v] in a log that ends, expected none" eval "ended '$d/MI2-rank1.log' && [ -z '$v' ]"
+printf '%s\n' gas-residual-history.dat part-residual-history.dat '[MI2-report]' > "$d/expect.txt"
+expect "unwritable: the other files of OUTPUT/ and [MI2-report] equal handoff's run" \
+  python3 "$M2/rank_compare.py" "$w" "$d" 0 --expect "$d/expect.txt" --skip '^(gas-field|part-field|part-coupling)\.tec$|\.bin$'
+
+LEFT=(part-coupling-x.part.tec gas-field-x.part.tec part-field-x.part.tec)
+a=$(variant cleanup-a "$cases/mpi-ice"); b=$(variant cleanup-b "$cases/mpi-ice"); prep "$a"; prep "$b"
+for f in "${LEFT[@]}"; do echo "left by a stopped run" > "$a/OUTPUT/$f"; echo "left by a stopped run" > "$b/OUTPUT/$f"; done
+pair "$a" "$b"; rc=$?
+expect "cleanup: the run ends (exit $rc)" [ "$rc" = 0 ]
+expect "cleanup: rank 0's log ends" ended "$a/run.log"
+expect "cleanup: rank 1's log ends" ended "$b/MI2-rank1.log"
+v=''; for f in "${LEFT[@]}"; do [ -e "$a/OUTPUT/$f" ] && v="$v $f"; done
+expect "cleanup: rank 0's folder: ${LEFT[*]} removed (left:${v:- none})" [ -z "$v" ]
+expect "cleanup: rank 0 counts the coupler's one" \
+  grep -qxF " [MI2] 1 temporary file(s) of the coupler's files a stopped run left in OUTPUT/ removed" "$a/run.log"
+v=''; for f in "${LEFT[@]}"; do [ -f "$b/OUTPUT/$f" ] || v="$v $f"; done
+expect "cleanup: rank 1's folder: ${LEFT[*]} kept (removed:${v:- none})" [ -z "$v" ]
+expect "cleanup: rank 1 counts none, in a log that ends" eval "ended '$b/MI2-rank1.log' && ! grep -q 'temporary file(s)' '$b/MI2-rank1.log'"
+v=$(cd "$b/OUTPUT" && ls -A | grep -vxF -e "${LEFT[0]}" -e "${LEFT[1]}" -e "${LEFT[2]}" | tr '\n' ' ')
+expect "cleanup: rank 1's folder gets no hand-off (its OUTPUT/ holds besides them: [$v])" \
+  eval "[ ! -e '$b/OUTPUT/part-coupling.tec' ] && [ -z \"\$(cd '$b/OUTPUT' && ls -A | grep '^part-coupling' | grep -vxF '${LEFT[0]}')\" ]"
+expect "cleanup: rank 0's OUTPUT/ and [MI2-report] equal handoff's run" \
+  python3 "$M2/rank_compare.py" "$w" "$a" 0 --expect "$want"
+
+d=$(variant invalid "$cases/mpi-ice"); sed -i '/^\[HYDRA-IO\]/a atomic-output = sometimes' "$d/input.ini"
+[ "$(grep -c '^atomic-output = sometimes$' "$d/input.ini")" = 1 ] || ko "invalid: no [HYDRA-IO] line added"
+prep "$d"; go "$d" 2; rc=$?
+BAD='[ERROR] [HYDRA-IO] atomic-output = sometimes is not one of true, nosync, false'
+stopped "invalid: every rank stops at set-up, rank 0 naming the value" $rc "$d/run.log" "$BAD"
+expect "invalid: rank 1 names it in its log" grep -qF -- "$BAD" "$d/MI2-rank1.log"
+expect "invalid: before any step" eval "! grep -q -- '--- Cycle 1' '$d/run.log'"
+
+# --- relax: IGLOO's under-relaxation store on ranks, of a time-accurate IGLOO (a steady IGLOO's: mpi-steady's leg
+# relax). relaxation = true is refused wherever a time-accurate IGLOO couples; a re-read can turn it on in a later cycle
+# where IGLOO is frozen (IGLOO-coupling = none), whose sources MOSE then blends, each rank in its own blocks
+STORE=OUTPUT/gas-igloo-relaxation.bin; PART=OUTPUT/gas-igloo-relaxation.part.bin
+relaxdeck() {  # relaxdeck <label>: rd, mpi-igloo in two cycles, 100 steps with IGLOO and 130 with IGLOO frozen, input.ini
+  # read again at step 120 of a cycle (only in cycle 2)
+  rd=$(variant "$1" "$cases/mpi-igloo")
+  sed -i -e 's/^N-coupling *=.*/N-coupling    = 100 130/' -e 's/^MOSE-iter *=.*/MOSE-iter     = 1 1/' \
+         -e 's/^IGLOO-coupling *=.*/IGLOO-coupling = sources none/' -e 's/^ini-diter *=.*/ini-diter = 120/' "$rd/input.ini"
+  [ "$(grep -cxE 'N-coupling += 100 130|MOSE-iter += 1 1|IGLOO-coupling = sources none|ini-diter = 120' "$rd/input.ini")" = 4 ] \
+    || ko "$1: the deck's keys not set"
+  prep "$rd"
+}
+# relaxrun <dir> <ranks> [full]: the run; once cycle 1 has begun, input.ini given relaxation = true (0.5), which the
+# re-read at cycle 2's step 120 takes, and with full a link to /dev/full at the store's temporary name; rel: the report
+# lines of cycle 2 printed at the edit
+relaxrun() {
+  local d=$1 n=0 pid
+  ( cd "$d" && ulimit -s unlimited && KMP_STACKSIZE=100M timeout "$lim" "$mpx" -n "$2" "$exe" > run.log 2>&1 ) &
+  pid=$!
+  until grep -q -- '--- Cycle 1' "$d/run.log" 2> /dev/null || [ $n -ge 2400 ] || ! kill -0 $pid 2> /dev/null; do
+    sleep 0.05; n=$((n + 1))
+  done
+  [ "${3:-}" = full ] && ln -s /dev/full "$d/$PART"
+  sed -i 's/^relaxation *=.*/relaxation    = true\nrelaxation-coeff = 0.5/' "$d/input.ini"
+  rel=$(grep -c '\[MI2-report\] cycle 2 step ' "$d/run.log")
+  [ "$(grep -cxE 'relaxation += true|relaxation-coeff = 0\.5' "$d/input.ini")" = 2 ] || rel=edit-failed
+  wait $pid
+}
+# store_cmp <store> <store>: the same blocks and variables, every block of each holding a value other than zero, and
+# the largest difference of a variable, against its largest value, within RELAX_TOL (default 0)
+store_cmp() {
+  python3 - "$1" "$2" "${RELAX_TOL:-0}" << 'EOF'
+import struct, sys
+def load(p):
+    b = open(p, 'rb').read(); o = 0
+    def take(fmt):
+        nonlocal o
+        v = struct.unpack_from(fmt, b, o); o += struct.calcsize(fmt); return v
+    head, it = take('<8si'); nb, nv = take('<ii'); dims = [take('<3i') for _ in range(nb)]
+    has = [x != 0 for x in take('<%di' % nv)]; data = {}
+    for v in range(nv):
+        if not has[v]: continue
+        for k in range(nb):
+            n = dims[k][0] * dims[k][1] * dims[k][2]; data[v, k] = take('<%dd' % n)
+    tail = take('<8s')[0]
+    nz = sum(any(any(x != 0 for x in data[v, k]) for v in range(nv) if (v, k) in data) for k in range(nb))
+    return (head, it, nb, nv, dims, has, tail, o == len(b)), data, nz
+(ha, a, na), (hb, b, nbz), tol = load(sys.argv[1]), load(sys.argv[2]), float(sys.argv[3])
+worst = 0.0
+for (v, k), x in a.items():
+    top = max(abs(y) for (w, kk), z in a.items() if w == v for y in z) or 1.0
+    worst = max(worst, max(abs(p - q) for p, q in zip(x, b.get((v, k), [0.0] * len(x)))) / top)
+same = ha == hb and ha[7] and set(a) == set(b)
+print('%d blocks; holding a value other than zero: %d and %d; layout %s; largest difference %.3e' %
+      (ha[2], na, nbz, 'equal' if same else 'differs', worst))
+sys.exit(0 if same and na == ha[2] and nbz == hb[2] and worst <= tol else 1)
+EOF
+}
+relaxdeck relax-r1; r1=$rd; relaxdeck relax-r2; r2=$rd; relaxrun "$r1" 1; e1=$rel; relaxrun "$r2" 2; e2=$rel
+expect "relax: the runs on 1 and 2 ranks end, each with the store (cycle 2's report lines at the edit: $e1, $e2)" \
+  eval "[ '$e1' = 0 ] && [ '$e2' = 0 ] && ended '$r1/run.log' && ended '$r2/run.log' && ended '$r2/MI2-rank1.log' \
+        && [ -f '$r1/$STORE' ] && [ -f '$r2/$STORE' ]"
+v=$(store_cmp "$r1/$STORE" "$r2/$STORE"); rc=$?
+expect "relax: every block of each store holds a value other than zero, the values within ${RELAX_TOL:-0} ($v)" [ $rc = 0 ]
+expect "relax: rank 0 wrote the store of every block: the store on 2 ranks = the one-rank store, byte for byte" \
+  cmp -s "$r1/$STORE" "$r2/$STORE"
+
+# --- relax-full
+relaxdeck relax-full; rf=$rd
+sed -i -e '/^\[HYDRA-IO\]/a atomic-output = nosync' -e 's/^sol-diter *=.*/sol-diter     = 1000/' "$rf/input.ini"
+[ "$(grep -cxE 'atomic-output = nosync|sol-diter += 1000' "$rf/input.ini")" = 2 ] || ko "relax-full: the deck's keys not set"
+relaxrun "$rf" 2 full; ef=$rel
+UNW="^ \[WARNING\] $STORE was not written (status [1-9][0-9]*)$"
+w0=$(grep -c "$UNW" "$rf/run.log"); w1=$(grep -c "$UNW" "$rf/MI2-rank1.log")
+expect "relax-full: the runs end (cycle 2's report lines at the edit: $ef), rank 0 warns that the store was not written ($w0 warning(s)), rank 1 warns nothing ($w1)" \
+  eval "[ '$ef' = 0 ] && ended '$rf/run.log' && ended '$rf/MI2-rank1.log' && [ $w0 = 1 ] && [ $w1 = 0 ]"
+expect "relax-full: no store left, neither a file nor the link renamed over its name, nor the link at its temporary name" \
+  eval "[ ! -e '$rf/$STORE' ] && [ ! -L '$rf/$STORE' ] && [ ! -e '$rf/$PART' ] && [ ! -L '$rf/$PART' ]"
 finish

@@ -10,6 +10,12 @@
 # scratch on a local disk (on /data10, an NFS mount on pcprop4, the same case took 90 s to 189 s).
 # igloo-injection on pcprop4 (ifx 2024.1, Release), 2026-12-22, two runs of 5.3 s and 5.4 s with the tests and the
 # scratch on a local disk, the host at a load of about 4 on its 24 cores.
+# MI2.atomic-output, MF.atomic-output and AF.atomic-output on pcprop4 (ifx 2024.1, Release), 2026-12-23, the shorter
+# of two runs each (1.5 s and 1.6 s; 19.0 s and 19.3 s; 40.8 s and 41.8 s) at a load of 4.0 to 5.5 on 24 cores,
+# scratch on a local disk.
+# relax-restart with its four full-disk legs (ifx 2023.1, Release), 2026-12-28, 8 cores, the runs on a local disk:
+# 11.69 s and 11.74 s at a load of 0.7 to 0.9, earlier 11.72 s and 12.04 s at 1.7 to 2.0; the case before those
+# legs took 8.34 s and 8.36 s there (9.4 s and 9.5 s on 2026-12-23, 24 cores).
 # pyrolysis-wall-inlet on sprop2 (ifx 2023.1, RELEASE), 2026-12-17, one run of its three legs at a load of about 67 on
 # 48 cores.
 # The rank cases (an MPI build: gfortran 12.2, Open MPI 4.1.4, Release; one thread per rank), 2026-12-28, the cases as
@@ -60,10 +66,11 @@ MI2.mass-flux-inlet            heavy  141.5
 MI2.inlet-face-velocity        medium -
 MI2.pyrolysis-wall-inlet       light  1.9
 MI2.restart                    heavy  335.4
-MI2.relax-restart              medium 8.6
+MI2.relax-restart              medium 11.7
 MI2.output-cadence             medium 45.3
 MI2.igloo-outputs              medium 8.4
 MI2.igloo-injection            medium 5.3
+MI2.atomic-output              light  1.5
 # the rank cases (an MPI build only; seconds of the whole test, its ranks at one thread each)
 MI2.mpi-ice                    medium -
 MI2.mpi-shared                 medium -
@@ -94,3 +101,5 @@ MI2.fpe                        heavy  160
 MI2.validation.jpl             heavy  583
 MI2.validation.evap-box        heavy  633
 MI2.validation.JPL-3solver-hot-2micron heavy  2274
+MF.atomic-output               medium 19.0
+AF.atomic-output               medium 40.8

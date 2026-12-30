@@ -36,7 +36,10 @@
 #            (OUTPUT/gas-igloo-relaxation.bin, written by rank 0 with the field): part1, 5 sweeps on the frozen gas
 #            then 20 MOSE iterations, on 1 and 4 ranks; restarted (MOSE's newrun = false) for 4 sweeps on the gas it
 #            left, then 20 MOSE iterations on IGLOO's last sources blended with the store, the 4-rank part1 on 2 ranks
-#            and the 1-rank part1 on 1 rank.
+#            and the 1-rank part1 on 1 rank; apart: that restart on 2 ranks within 120 s, rank 0 in one copy of the
+#            4-rank part1, rank 1 in another without the store: the ranks read the store at set-up, and the run then
+#            stops at IGLOO's first merge of its rank files (rank 1 writes its own in its folder, where rank 0 does not
+#            look).
 # Claims, per leg:
 #  run    : each run ends (GAME OVER, no [ERROR]); rank: the runs on several ranks say so (MOSE's partition line);
 #  depth  : on each rank count the closed form's K and C equal those of the one-rank run's trajectories (steady_k.py;
@@ -73,7 +76,12 @@
 #  store  : relax: the store of part1 on 4 ranks against the one of part1 on 1 rank, every block holding values, within
 #           10 F of each variable's largest magnitude (F of three twins of part1 and its restart at MOSE's cfl); the
 #           restart on 2 ranks reads the store of 4 ranks (its message) and its OUTPUT/ and its report from the
-#           restart's step 4 on under that floor against the 1-rank restart of the 1-rank store.
+#           restart's step 4 on under that floor against the 1-rank restart of the 1-rank store; apart: the run stops by
+#           itself within its 120 s; rank 0 warns that it goes without the store, with rank 1's reason and number, in
+#           run.log, and no rank says that it goes on from the store; rank 1 warns the same: the warning twice over
+#           run.log and the MI2-rank*.log of both folders. Rank 1's lines are in its MI2-rank1.log where unit * is the
+#           reopened unit 6 (gfortran, ifx -assume noold_unit_star) and in the launcher's output, run.log, from ifx
+#           without that option: the claims hold for either build.
 # IGLOO_TOOLS names IGLOO's tests/tools (default src/lib/IGLOO/tests/tools of this tree: give the tools of the IGLOO the
 # executable was built with); MI2_MPIEXEC names the launcher (default mpiexec).
 export LC_ALL=C
@@ -357,6 +365,22 @@ again() {
      timeout "${RUN_TIMEOUT:-3600}" $MPIEXEC -n "$3" "$exe" > run.log 2>&1)
   expect "run    $1: the run ends" ended "$d/run.log"
 }
+# apart <a> <b> <part1>: again's restart of <part1> on 2 ranks within 120 s, rank 0 in the copy <a>, rank 1 in the copy
+# <b> without the store; arc: its exit status. The ranks read the store at set-up; the run then stops at IGLOO's first
+# merge of its rank files, rank 1's being in <b>
+apart() {
+  local a=$run/$1 b=$run/$2 n
+  for n in "$a" "$b"; do
+    rm -rf "$n"; cp -rp "$3" "$n"; rm -f "$n"/MI2-rank*.log
+    key "$n" HYDRA-Parameters N-coupling '4 1'; key "$n" HYDRA-Parameters MOSE-iter '0 20'
+    key "$n" HYDRA-Parameters IGLOO-coupling 'sources none'; key "$n" MOSE-Parameters newrun false
+    key "$n" MOSE-IO decomposition-map ranks-2.map
+    (cd "$n" && ls INPUT/*phase.txt > filelist.txt)
+  done
+  rm -f "$b/OUTPUT/gas-igloo-relaxation.bin"
+  (cd "$a" && ulimit -s unlimited && OMP_NUM_THREADS=1 KMP_STACKSIZE=100M timeout 120 \
+     $MPIEXEC -n 1 "$exe" : -n 1 bash -c "cd '$b' && exec '$exe'" > run.log 2>&1); arc=$?
+}
 relax() {
   local k f F=0 tf floors want s READ
   READ="IGLOO's under-relaxation goes on from the source the gas had at MOSE iteration 20, read from \
@@ -385,6 +409,18 @@ OUTPUT/gas-igloo-relaxation.bin"
       for (i = 1; i <= n; i++) if (c[i] < 1) bad = 1; ok = !bad && w[2] + 0 <= 10 * f} END {exit !ok}'"
   again rre-r2 "$run/rp1-r4" 2
   expect "store  relax r2: every rank reads the store of 4 ranks back" eval "grep -qF \"$READ\" '$run/rre-r2/run.log'"
+  apart rre-a0 rre-a1 "$run/rp1-r4"
+  WHOLE="[WARNING] MI2: IGLOO's under-relaxation store OUTPUT/gas-igloo-relaxation.bin is not used: it is missing \
+(on MPI rank 1; another rank had none)"
+  # rank 0's lines: run.log; those of both ranks: run.log (rank 1's too from an ifx build without -assume
+  # noold_unit_star) and the MI2-rank*.log of both folders
+  w0=$(grep -cF -- "$WHOLE" "$run/rre-a0/run.log" 2> /dev/null)
+  w=$(cat "$run/rre-a0/run.log" "$run"/rre-a[01]/MI2-rank*.log 2> /dev/null | grep -cF -- "$WHOLE")
+  r=$(cat "$run/rre-a0/run.log" "$run"/rre-a[01]/MI2-rank*.log 2> /dev/null | grep -cF -- "$READ")
+  expect "store  relax apart: the run stops by itself within its 120 s (exit $arc)" [ "$arc" != 124 ]
+  expect "store  relax apart: rank 0 warns with rank 1's reason (run.log: ${w0:-0}), no rank goes on from the store \
+(reads $r)" eval "[ '${w0:-0}' -ge 1 ] && [ '$r' = 0 ]"
+  expect "store  relax apart: rank 1 warns the same: the warning twice over the logs of both ranks ($w)" [ "$w" = 2 ]
   want=$run/rre-r2.expect
   { (cd "$run/rre-r1/OUTPUT" && ls) | grep -Ev "$PFILES|\.bin\$"; echo '[MI2-report]'; } > "$want"
   printf '%s\n' "$run/rre-r1" "$run/rre-r2" 10 --floor "$floors" --skip "$PFILES|\.bin\$" --expect "$want" \

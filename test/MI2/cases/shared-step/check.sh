@@ -466,11 +466,11 @@ frozen ice own; frozen ice common; frozen alone own; frozen alone common
 # a new run in an OUTPUT/ of an earlier run removes its population and the temporary file of a write it did not finish,
 # before its first step (the copy, at step 2, holds no population of the new run: no field written yet)
 d=$(alongside igloo-stale 20); go "$d"
-printf x > "$d/OUTPUT/part-population.bin.part"
+printf x > "$d/OUTPUT/part-population.part.bin"
 held "$d" "$d-start" ' [MI2-report] cycle 1 step 2 ' keep
 expect "igloo stale: a new run removes the population of an earlier run" \
   grep -q 'part-population.bin of an earlier run removed' "$d/run.log"
-expect "igloo stale: and the temporary file of a write it did not finish" [ ! -e "$d-start/OUTPUT/part-population.bin.part" ]
+expect "igloo stale: and the temporary file of a write it did not finish" [ ! -e "$d-start/OUTPUT/part-population.part.bin" ]
 
 # --- igloo clock ----------------------------------------------------------------------------------------------------
 # IGLOO's first shared cycle (60 steps) follows 30 steps of MOSE alone (alone) or of MOSE and ICE together (ice): its
