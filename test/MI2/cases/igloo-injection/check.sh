@@ -17,7 +17,7 @@
 #             face velocity of the restored gas, not of the step before)
 #   slip    : kV = 2, 250 steps: the books of every step, the run ends
 #   zero    : parcels-per-cell 0, 20 steps: no sites (igloo-injected zero at every step, no notice), nothing in
-#             flight, no release record, nothing after the population's slots; OUTPUT/ the bytes of the same deck with IGLOO's
+#             flight, no release record, no sites' state in the population; OUTPUT/ the bytes of the same deck with IGLOO's
 #             inlet records made walls (no output of a time-accurate IGLOO reads a boundary code without parcels)
 #   refuse  : the key absent: the set-up stops with IGLOO's message, before any step
 source "$(dirname "${BASH_SOURCE[0]}")/../../checklib.sh"

@@ -33,7 +33,7 @@ in 214 steps. IGLOO's step offer never binds: every step is MOSE's CFL step.
 | train, slip | every step: released + pending against the inflow since the start; released against the release record; in flight against released - exited; the change in flight | 1e-12 |
 | restart | 250 + 250 steps against 500: the gas field, the population, the exit and release records, byte for byte; the report lines of the same steps; released + pending against the inflow since the first run's start; no release at the restart's first step | exact; 1e-12 |
 | slip | kV = 2: the books above, releases and exits, the gas moved (its spread above a floor of 1e-3) | 1e-12 |
-| zero | `parcels-per-cell = 0`: no notice, nothing released or held, no release record, nothing after the population's slots (layout 1, or 4 without a section); `OUTPUT/` the bytes of the same deck with IGLOO's inlet records made walls (301) | exact |
+| zero | `parcels-per-cell = 0`: no notice, nothing released or held, no release record, no sites' state in the population (layout 1 or 2, or 4 without its injection section); `OUTPUT/` the bytes of the same deck with IGLOO's inlet records made walls (301) | exact |
 | refuse | the key absent: IGLOO's message at set-up, no step | text |
 
 The slip leg's floor, 1e-3, is a tenth of the spread of its first run (1.61e-2; pcprop4, ifx 2024.1, 2026-12-22).
